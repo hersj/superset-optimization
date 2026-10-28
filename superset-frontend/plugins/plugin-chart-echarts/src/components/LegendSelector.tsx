@@ -18,6 +18,7 @@
  */
 import { useState } from 'react';
 import { ensureIsArray, LegendState } from '@superset-ui/core';
+import { t } from '@apache-superset/core/translation';
 import {
   Button,
   Checkbox,
@@ -41,6 +42,8 @@ const Panel = styled.div`
   width: min(460px, calc(100vw - 48px));
   .legend-actions {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
     margin: 8px 0;
   }
@@ -140,55 +143,54 @@ export default function LegendSelector({
       <div className="legend-actions">
         <Button
           buttonSize="small"
+          disabled={!matches.length}
           onClick={() =>
             onChange({
-              selected: Object.fromEntries(
-                names.map(name => [
-                  name,
-                  itemLabel === 'SKU' && !matches.includes(name)
-                    ? selected[name]
-                    : true,
-                ]),
-              ),
+              selected: {
+                ...selected,
+                ...Object.fromEntries(matches.map(name => [name, true])),
+              },
             })
           }
         >
-          {itemLabel === 'SKU' ? '全选结果' : '显示全部'}
+          全选结果
         </Button>
-        {itemLabel === 'SKU' && (
-          <Button
-            buttonSize="small"
-            onClick={() =>
-              onChange({
-                selected: {
-                  ...selected,
-                  ...Object.fromEntries(matches.map(name => [name, false])),
-                },
-              })
-            }
-          >
-            取消结果
-          </Button>
-        )}
         <Button
           buttonSize="small"
+          disabled={!matches.length}
           onClick={() =>
             onChange({
-              selected: Object.fromEntries(
-                names.map(name => [
-                  name,
-                  itemLabel === 'SKU' && !matches.includes(name)
-                    ? selected[name]
-                    : !selected[name],
-                ]),
-              ),
+              selected: {
+                ...selected,
+                ...Object.fromEntries(matches.map(name => [name, false])),
+              },
             })
           }
         >
-          {itemLabel === 'SKU' ? '反选结果' : '反选全部'}
+          取消结果
+        </Button>
+        <Button
+          buttonSize="small"
+          disabled={!matches.length}
+          onClick={() =>
+            onChange({
+              selected: {
+                ...selected,
+                ...Object.fromEntries(
+                  matches.map(name => [name, !selected[name]]),
+                ),
+              },
+            })
+          }
+        >
+          反选结果
         </Button>
         <span>
-          {matches.length} / {names.length}
+          {t(
+            '匹配 %s 项 · 已选 %s 项',
+            matches.length,
+            matches.filter(name => selected[name]).length,
+          )}
         </span>
       </div>
       <div className="legend-list">

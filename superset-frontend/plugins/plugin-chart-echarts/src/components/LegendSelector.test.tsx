@@ -108,17 +108,20 @@ test('searches every legend page, toggles immediately and isolates the full char
   expect(
     screen.getByRole('button', { name: '指标选择（1/160）' }),
   ).toBeInTheDocument();
-  fireEvent.click(within(panel).getByRole('button', { name: '反选全部' }));
+  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
   expect(changed).toHaveBeenLastCalledWith(
     expect.objectContaining({
       'current:费用指标159': false,
-      'current:费用指标0': true,
+      'current:费用指标0': false,
     }),
   );
   expect(
-    screen.getByRole('button', { name: '指标选择（159/160）' }),
+    screen.getByRole('button', { name: '指标选择（0/160）' }),
   ).toBeInTheDocument();
-  fireEvent.click(within(panel).getByRole('button', { name: '显示全部' }));
+  fireEvent.change(within(panel).getByRole('textbox'), {
+    target: { value: '' },
+  });
+  fireEvent.click(within(panel).getByRole('button', { name: '全选结果' }));
   expect(Object.values(changed.mock.calls.at(-1)![0]).every(Boolean)).toBe(
     true,
   );
@@ -178,6 +181,14 @@ test('duplicate labels remain independently addressable', async () => {
   expect(
     screen.getByRole('checkbox', { name: '费用（Query B:费用）' }),
   ).not.toBeChecked();
+  const panel = screen.getByLabelText('指标选择面板');
+  fireEvent.change(within(panel).getByRole('textbox'), {
+    target: { value: '费用' },
+  });
+  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
+  expect(changed).toHaveBeenLastCalledWith({
+    selected: { 'Query A:费用': false, 'Query B:费用': true },
+  });
 });
 
 test('SKU panel searches full names and bulk changes only matching results', async () => {
@@ -217,4 +228,62 @@ test('SKU panel searches full names and bulk changes only matching results', asy
   expect(changed).toHaveBeenLastCalledWith({
     selected: { ...sku.selected, [black]: false },
   });
+});
+
+test('metric bulk actions affect every search match and preserve unmatched selection', async () => {
+  const panel = await openPanel();
+  const search = within(panel).getByRole('textbox');
+  fireEvent.change(search, { target: { value: '费用指标0' } });
+  fireEvent.click(within(panel).getByRole('button', { name: '取消结果' }));
+  fireEvent.change(search, { target: { value: '费用指标15' } });
+  expect(within(panel).getAllByRole('checkbox')).toHaveLength(11);
+  expect(panel).toHaveTextContent('匹配 11 项 · 已选 11 项');
+
+  fireEvent.click(within(panel).getByRole('button', { name: '取消结果' }));
+  const cancelled = changed.mock.calls.at(-1)![0];
+  expect(cancelled['current:费用指标0']).toBe(false);
+  expect(cancelled['current:费用指标1']).toBe(true);
+  expect(
+    Object.keys(cancelled)
+      .filter(key => key.includes('费用指标15'))
+      .every(key => !cancelled[key]),
+  ).toBe(true);
+  expect(panel).toHaveTextContent('匹配 11 项 · 已选 0 项');
+
+  fireEvent.click(within(panel).getByRole('button', { name: '全选结果' }));
+  const allMatches = changed.mock.calls.at(-1)![0];
+  expect(allMatches['current:费用指标0']).toBe(false);
+  expect(allMatches['current:费用指标1']).toBe(true);
+  expect(
+    Object.keys(allMatches)
+      .filter(key => key.includes('费用指标15'))
+      .every(key => allMatches[key]),
+  ).toBe(true);
+
+  fireEvent.click(within(panel).getByRole('checkbox', { name: '费用指标159' }));
+  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
+  expect(changed).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      'current:费用指标0': false,
+      'current:费用指标1': true,
+      'current:费用指标15': false,
+      'current:费用指标159': true,
+    }),
+  );
+});
+
+test('empty search results disable bulk actions without changing selection', async () => {
+  const panel = await openPanel();
+  fireEvent.change(within(panel).getByRole('textbox'), {
+    target: { value: '不存在' },
+  });
+  for (const name of ['全选结果', '取消结果', '反选结果']) {
+    const button = within(panel).getByRole('button', { name });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+  }
+  expect(changed).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole('button', { name: '指标选择（160/160）' }),
+  ).toBeInTheDocument();
 });

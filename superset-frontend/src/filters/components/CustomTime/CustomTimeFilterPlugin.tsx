@@ -66,6 +66,8 @@ function createStyles(theme: any) {
     container: {
       padding: 0,
       width: '100%',
+      minWidth: 0,
+      boxSizing: 'border-box',
       fontSize: 13,
       background: bg,
       color: text,
@@ -179,7 +181,7 @@ function createStyles(theme: any) {
       whiteSpace: 'nowrap' as const,
     } as React.CSSProperties,
     periodBtn: {
-      padding: '5px 8px',
+      padding: '5px 4px',
       borderRadius: 4,
       fontSize: 12,
       cursor: 'pointer',
@@ -188,10 +190,10 @@ function createStyles(theme: any) {
       color: text,
       textAlign: 'center' as const,
       lineHeight: '18px',
-      whiteSpace: 'nowrap' as const,
+      whiteSpace: 'normal' as const,
     } as React.CSSProperties,
     periodActive: {
-      padding: '5px 8px',
+      padding: '5px 4px',
       borderRadius: 4,
       fontSize: 12,
       cursor: 'pointer',
@@ -201,16 +203,18 @@ function createStyles(theme: any) {
       textAlign: 'center' as const,
       fontWeight: 600 as const,
       lineHeight: '18px',
-      whiteSpace: 'nowrap' as const,
+      whiteSpace: 'normal' as const,
     } as React.CSSProperties,
     nav: {
-      display: 'flex',
-      justifyContent: 'space-between',
+      display: 'grid',
+      gridTemplateColumns: '48px minmax(0, 1fr) 48px',
       alignItems: 'center',
       marginBottom: 8,
-      gap: 8,
+      gap: 4,
     } as React.CSSProperties,
     selectInput: {
+      width: '100%',
+      minWidth: 0,
       fontSize: 12,
       padding: '1px 4px',
       border: `1px solid ${border}`,
@@ -530,6 +534,7 @@ function getConfiguredTimeColumn(formData: any): string | undefined {
  */
 
 type CustomComparisonDraft = {
+  // Keep the saved-state off marker compatible without offering legacy shifts in the UI.
   customComparisonMode: 'original' | 'custom';
   comparisonStartDate: string;
   comparisonEndDate: string;
@@ -1056,7 +1061,9 @@ export default function CustomTimeFilterPlugin(props: any) {
               ? points.length
                 ? ['上一选中区间']
                 : []
-              : timeCompare,
+              : enableCustomComparison
+                ? []
+                : timeCompare,
           ...(enableCustomComparison
             ? { custom_form_data: { custom_period_comparison: customPeriod } }
             : {}),
@@ -1823,9 +1830,11 @@ export default function CustomTimeFilterPlugin(props: any) {
               : '不过滤';
   const currentGrain =
     TIME_GRAIN_OPTIONS.find(g => g.key === activeGrain)?.label || '日';
-  const currentRange = activePreset
-    ? getPresetTimeRange(activePreset)
-    : lastRangeRef.current;
+  const currentRange = onSelectStart
+    ? filterState?.value || ''
+    : activePreset
+      ? getPresetTimeRange(activePreset)
+      : lastRangeRef.current;
   const displayRanges =
     selectionMode === 'points' ? selectedRanges : [currentRange];
   const dateSelected = (date: string) =>
@@ -1895,14 +1904,17 @@ export default function CustomTimeFilterPlugin(props: any) {
     <div style={styles.nav}>
       <button
         type="button"
+        aria-label="上个月"
         onClick={() => canGoBack && setCalendarMonthOffset(o => o - 1)}
         disabled={!canGoBack}
         style={{
           ...styles.btn,
+          padding: '2px 0',
+          fontSize: 12,
           color: canGoBack ? styles.colors.primary : styles.colors.disabled,
         }}
       >
-        ← 上个月
+        上个月
       </button>
       <select
         aria-label="快速跳转月份"
@@ -1928,20 +1940,23 @@ export default function CustomTimeFilterPlugin(props: any) {
       </select>
       <button
         type="button"
+        aria-label="下个月"
         onClick={() => canGoForward && setCalendarMonthOffset(o => o + 1)}
         disabled={!canGoForward}
         style={{
           ...styles.btn,
+          padding: '2px 0',
+          fontSize: 12,
           color: canGoForward ? styles.colors.primary : styles.colors.disabled,
         }}
       >
-        下个月 →
+        下个月
       </button>
     </div>
   );
 
   const renderCalendarMonth = (monthStart: string) => (
-    <div style={{ minWidth: 'unset' }}>
+    <div style={{ minWidth: 0, width: '100%' }}>
       <div
         style={{
           textAlign: 'center',
@@ -1955,8 +1970,8 @@ export default function CustomTimeFilterPlugin(props: any) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(7, 26px)',
-          gap: 5,
+          gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+          gap: 2,
           color: styles.colors.textSecondary,
           fontSize: 12,
           marginBottom: 8,
@@ -1971,8 +1986,8 @@ export default function CustomTimeFilterPlugin(props: any) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(7, 26px)',
-          gap: 5,
+          gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+          gap: 2,
         }}
       >
         {getMonthDays(monthStart).map(day => {
@@ -1993,7 +2008,10 @@ export default function CustomTimeFilterPlugin(props: any) {
               disabled={capped}
               onClick={() => handleCalendarDayClick(day.date)}
               style={{
-                width: 26,
+                width: '100%',
+                maxWidth: 32,
+                padding: 0,
+                justifySelf: 'center',
                 height: 26,
                 border: 'none',
                 borderRadius: endpoint ? 13 : selected ? 2 : 0,
@@ -2022,7 +2040,7 @@ export default function CustomTimeFilterPlugin(props: any) {
   );
 
   const renderWeekCalendarMonth = (monthStart: string) => (
-    <div style={{ minWidth: 'unset' }}>
+    <div style={{ minWidth: 0, width: '100%' }}>
       <div
         style={{
           textAlign: 'center',
@@ -2036,8 +2054,8 @@ export default function CustomTimeFilterPlugin(props: any) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(7, 26px)',
-          gap: 5,
+          gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+          gap: 2,
           color: styles.colors.textSecondary,
           fontSize: 12,
           marginBottom: 8,
@@ -2052,8 +2070,8 @@ export default function CustomTimeFilterPlugin(props: any) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(7, 26px)',
-          gap: 5,
+          gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+          gap: 2,
         }}
       >
         {getMonthDays(monthStart, true).map(day => {
@@ -2085,7 +2103,10 @@ export default function CustomTimeFilterPlugin(props: any) {
               title={`周 ${weekStart} ~ ${addDays(weekStart, 6)}`}
               aria-pressed={selected}
               style={{
-                width: 26,
+                width: '100%',
+                maxWidth: 32,
+                padding: 0,
+                justifySelf: 'center',
                 height: 26,
                 border: 'none',
                 borderRadius: endpoint ? 13 : selected ? 2 : 0,
@@ -2610,115 +2631,127 @@ export default function CustomTimeFilterPlugin(props: any) {
           )}
         </summary>
         <div style={styles.grainColumn}>
-          <label>
-            对比方式{' '}
-            <select
-              aria-label="对比方式"
-              value={customComparisonMode}
-              onChange={event =>
-                changeComparison({
-                  comparisonStartDate,
-                  comparisonEndDate,
-                  comparisonEndMode,
-                  customComparisonMode: event.target
-                    .value as CustomComparisonDraft['customComparisonMode'],
-                })
+          <div style={{ display: 'grid', gap: 6 }}>
+            <button
+              type="button"
+              aria-label="修改对比开始日期"
+              aria-pressed={comparisonBoundary === 'start'}
+              style={
+                comparisonBoundary === 'start' ? styles.btnActive : styles.btn
               }
+              onClick={() => setComparisonBoundary('start')}
             >
-              <option value="original">原有对比</option>
-              <option value="custom">自定义期间</option>
-            </select>
-          </label>
+              开始：
+              {customComparisonMode === 'custom'
+                ? comparisonStartDate || '请选择'
+                : '请选择'}
+            </button>
+            <button
+              type="button"
+              aria-label="修改对比结束日期"
+              disabled={
+                customComparisonMode !== 'custom' ||
+                !isValidIsoDate(comparisonStartDate)
+              }
+              aria-pressed={comparisonBoundary === 'end'}
+              style={
+                comparisonBoundary === 'end' ? styles.btnActive : styles.btn
+              }
+              onClick={() => setComparisonBoundary('end')}
+            >
+              结束：
+              {customComparisonMode === 'custom' &&
+              comparisonEndMode === 'manual'
+                ? comparisonEndDate || '请选择'
+                : comparisonBounds.endExclusive
+                  ? subtractDays(comparisonBounds.endExclusive, 1)
+                  : '自动计算'}
+              {customComparisonMode === 'custom' &&
+              comparisonEndMode === 'manual'
+                ? ' · 手动'
+                : ' · 自动'}
+            </button>
+          </div>
+        </div>
+        <CustomTimeFilterPlugin
+          key={comparisonBoundary}
+          formData={{
+            ...formData,
+            enableCustomComparison: false,
+            defaultPreset: '',
+            defaultGrain: 'day',
+          }}
+          filterState={{
+            value:
+              customComparisonMode === 'custom'
+                ? comparisonDraft.period?.comparisonTimeRange ||
+                  (isValidIsoDate(comparisonStartDate)
+                    ? `${comparisonStartDate} : ${addDays(comparisonStartDate, 1)}`
+                    : null)
+                : null,
+          }}
+          ownState={{}}
+          setDataMask={ignorePickerDataMask}
+          selectionBoundary={comparisonBoundary}
+          onSelectStart={(date: string, end: string = date) =>
+            changeComparison({
+              customComparisonMode: 'custom',
+              comparisonStartDate:
+                comparisonBoundary === 'start' ? date : comparisonStartDate,
+              comparisonEndDate:
+                comparisonBoundary === 'end'
+                  ? end
+                  : customComparisonMode === 'custom'
+                    ? comparisonEndDate
+                    : '',
+              comparisonEndMode:
+                comparisonBoundary === 'end'
+                  ? 'manual'
+                  : customComparisonMode === 'custom'
+                    ? comparisonEndMode
+                    : 'auto',
+            })
+          }
+          width={props.width}
+        />
+        <div style={styles.grainColumn}>
           {customComparisonMode === 'custom' && (
-            <>
-              <div style={{ display: 'grid', gap: 6, margin: '8px 0' }}>
-                <button
-                  type="button"
-                  aria-label="修改对比开始日期"
-                  aria-pressed={comparisonBoundary === 'start'}
-                  style={
-                    comparisonBoundary === 'start'
-                      ? styles.btnActive
-                      : styles.btn
-                  }
-                  onClick={() => setComparisonBoundary('start')}
-                >
-                  开始：{comparisonStartDate || '请选择'}
-                </button>
-                <button
-                  type="button"
-                  aria-label="修改对比结束日期"
-                  aria-pressed={comparisonBoundary === 'end'}
-                  style={
-                    comparisonBoundary === 'end' ? styles.btnActive : styles.btn
-                  }
-                  onClick={() => setComparisonBoundary('end')}
-                >
-                  结束：
-                  {comparisonEndMode === 'manual'
-                    ? comparisonEndDate || '请选择'
-                    : comparisonBounds.endExclusive
-                      ? subtractDays(comparisonBounds.endExclusive, 1)
-                      : '自动计算'}
-                  {comparisonEndMode === 'auto' ? ' · 自动' : ' · 手动'}
-                </button>
-              </div>
-              <CustomTimeFilterPlugin
-                key={comparisonBoundary}
-                formData={{
-                  ...formData,
-                  enableCustomComparison: false,
-                  defaultPreset: '',
-                  defaultGrain: 'day',
-                }}
-                filterState={{
-                  value:
-                    comparisonDraft.period?.comparisonTimeRange ||
-                    (isValidIsoDate(comparisonStartDate)
-                      ? `${comparisonStartDate} : ${addDays(comparisonStartDate, 1)}`
-                      : null),
-                }}
-                ownState={{}}
-                setDataMask={ignorePickerDataMask}
-                selectionBoundary={comparisonBoundary}
-                onSelectStart={(date: string, end: string = date) =>
+            <button
+              type="button"
+              style={styles.btn}
+              onClick={() => {
+                setComparisonBoundary('start');
+                changeComparison({
+                  customComparisonMode: 'original',
+                  comparisonStartDate: '',
+                  comparisonEndDate: '',
+                  comparisonEndMode: 'auto',
+                });
+              }}
+            >
+              清除对比
+            </button>
+          )}
+          {customComparisonMode === 'custom' &&
+            comparisonEndMode === 'manual' && (
+              <button
+                type="button"
+                style={styles.btn}
+                onClick={() => {
+                  setComparisonBoundary('start');
                   changeComparison({
                     customComparisonMode,
-                    comparisonStartDate:
-                      comparisonBoundary === 'start'
-                        ? date
-                        : comparisonStartDate,
-                    comparisonEndDate:
-                      comparisonBoundary === 'end' ? end : comparisonEndDate,
-                    comparisonEndMode:
-                      comparisonBoundary === 'end'
-                        ? 'manual'
-                        : comparisonEndMode,
-                  })
-                }
-                width={props.width}
-              />
-              {comparisonEndMode === 'manual' && (
-                <button
-                  type="button"
-                  style={styles.btn}
-                  onClick={() => {
-                    setComparisonBoundary('start');
-                    changeComparison({
-                      customComparisonMode,
-                      comparisonStartDate,
-                      comparisonEndDate,
-                      comparisonEndMode: 'auto',
-                    });
-                  }}
-                >
-                  恢复跟随当前期间
-                </button>
-              )}
-              {comparisonDraft.error && (
-                <div role="alert">{comparisonDraft.error}</div>
-              )}
-            </>
+                    comparisonStartDate,
+                    comparisonEndDate,
+                    comparisonEndMode: 'auto',
+                  });
+                }}
+              >
+                恢复跟随当前期间
+              </button>
+            )}
+          {comparisonDraft.error && (
+            <div role="alert">{comparisonDraft.error}</div>
           )}
         </div>
       </details>

@@ -49,9 +49,6 @@ function chooseCustom() {
     .getByRole('group', { name: '对比期间' })
     .querySelector('details')!;
   if (!details.open) fireEvent.click(within(details).getByText('对比期间'));
-  fireEvent.change(screen.getByLabelText('对比方式'), {
-    target: { value: 'custom' },
-  });
 }
 function startDate(start: string) {
   const picker = within(screen.getByRole('group', { name: '对比开始日期' }));
@@ -73,8 +70,10 @@ function lastMask(mock: jest.Mock) {
 }
 
 test('existing CustomTime hides the opt-in comparison controls by default', () => {
-  mount(false);
+  const { setDataMask } = mount(false);
   expect(screen.queryByLabelText('对比方式')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '最近7天' }));
+  expect(lastMask(setDataMask).extraFormData.time_compare).toBe('1 day ago');
 });
 
 test('current period precedes comparison with concise controls', () => {
@@ -83,15 +82,82 @@ test('current period precedes comparison with concise controls', () => {
   const comparison = screen.getByRole('group', { name: '对比期间' });
   expect(current.compareDocumentPosition(comparison) & 4).toBeTruthy();
   expect(current).toHaveTextContent('2026-10-01 ～ 2026-10-13');
-  expect(within(comparison).getByLabelText('对比方式')).toHaveValue('original');
+  expect(
+    within(comparison).queryByLabelText('对比方式'),
+  ).not.toBeInTheDocument();
+  expect(comparison).not.toHaveTextContent('原有对比');
   expect(comparison).not.toHaveTextContent('请打开看板');
+});
+
+test('an old original-mode draft stays inactive without restoring legacy comparison shifts', () => {
+  const setDataMask = jest.fn();
+  render(
+    <CustomTimeFilterPlugin
+      formData={{ groupby: ['biz_date'], enableCustomComparison: true }}
+      filterState={{
+        value: range,
+        grain: 'day',
+        customComparisonMode: 'original',
+        comparisonStartDate: '2025-09-01',
+        comparisonEndDate: '2025-09-30',
+        comparisonEndMode: 'manual',
+      }}
+      ownState={{}}
+      setDataMask={setDataMask}
+      width={215}
+    />,
+  );
+  chooseCustom();
+  expect(
+    screen.getByRole('button', { name: '修改对比开始日期' }),
+  ).toHaveTextContent('请选择');
+  expect(
+    screen.getByRole('button', { name: '修改对比结束日期' }),
+  ).toBeDisabled();
+  expect(lastMask(setDataMask).extraFormData.time_compare).toEqual([]);
+  expect(
+    lastMask(setDataMask).extraFormData.custom_form_data
+      .custom_period_comparison,
+  ).toBeNull();
+  startDate('2026-08-05');
+  expect(lastMask(setDataMask).filterState).toMatchObject({
+    customComparisonMode: 'custom',
+    comparisonEndMode: 'auto',
+    comparisonEndDate: '2026-08-17',
+    validateStatus: undefined,
+  });
+});
+
+test('a saved custom comparison survives remount with its manual end and active dates', () => {
+  const first = mount();
+  chooseCustom();
+  startDate('2025-09-01');
+  endDate('2025-09-30');
+  const saved = lastMask(first.setDataMask);
+  first.unmount();
+  const restoredMask = jest.fn();
+  render(
+    <CustomTimeFilterPlugin
+      {...first.props}
+      filterState={saved.filterState}
+      ownState={saved.ownState}
+      setDataMask={restoredMask}
+    />,
+  );
+  chooseCustom();
+  expect(lastMask(restoredMask).extraFormData).toEqual(saved.extraFormData);
+  expect(
+    screen.getByRole('button', { name: '修改对比开始日期' }),
+  ).toHaveTextContent('2025-09-01');
+  expect(
+    screen.getByRole('button', { name: '修改对比结束日期' }),
+  ).toHaveTextContent('2025-09-30');
 });
 
 test('custom comparison derives an end until the user edits it', () => {
   const { setDataMask } = mount();
   chooseCustom();
-  expect(lastMask(setDataMask).filterState.validateStatus).toBe('error');
-  expect(lastMask(setDataMask).extraFormData.time_compare).toEqual([]);
+  expect(setDataMask).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('对比结束日期')).not.toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: '修改对比结束日期' }),
@@ -370,19 +436,23 @@ test('invalid restored start blocks Apply without an editable date input', () =>
   expect(document.querySelector('input[type="date"]')).not.toBeInTheDocument();
 });
 
-test('returning to original clears metadata and remembers only the comparison start', () => {
+test('clearing comparison removes the period and legacy shifts without changing current dates', () => {
   const { setDataMask } = mount();
   chooseCustom();
   startDate('2026-08-05');
-  fireEvent.change(screen.getByLabelText('对比方式'), {
-    target: { value: 'original' },
-  });
+  fireEvent.click(screen.getByRole('button', { name: '清除对比' }));
   expect(
     lastMask(setDataMask).extraFormData.custom_form_data
       .custom_period_comparison,
   ).toBeNull();
-  expect(lastMask(setDataMask).extraFormData.time_compare).toBe('1 day ago');
-  chooseCustom();
+  expect(lastMask(setDataMask).extraFormData.time_compare).toEqual([]);
+  expect(lastMask(setDataMask).extraFormData.time_range).toBe(range);
+  expect(lastMask(setDataMask).filterState.comparisonStartDate).toBe('');
+  expect(lastMask(setDataMask).filterState.validateStatus).toBeUndefined();
+  expect(
+    screen.getByRole('button', { name: '修改对比开始日期' }),
+  ).toHaveTextContent('请选择');
+  startDate('2026-08-05');
   expect(
     within(screen.getByRole('group', { name: '对比开始日期' })).getByRole(
       'button',

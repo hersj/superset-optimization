@@ -27,6 +27,10 @@ This plugin provides Echarts viz plugins for Superset:
 - Timeseries Chart (combined line, area bar with support for predictive analytics)
 - Pie Chart
 
+### 指标与 SKU 批量选择
+
+选择面板中的「全选结果」「取消结果」「反选结果」统一只作用于当前搜索命中项；搜索为空时作用于全部项目。面板同时显示命中数量和已选数量，未命中的选择保持不变，结果为空时禁用批量按钮。每次选择沿用原图例更新及个人选择保存链路，完整名称、不同 SKU 和历史分组的标识不变。
+
 ### Usage
 
 Configure `key`, which can be any `string`, and register the plugin. This `key` will be used to
