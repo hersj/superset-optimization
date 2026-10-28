@@ -2234,16 +2234,19 @@ export default function CustomTimeFilterPlugin(props: any) {
             <button
               key={month}
               type="button"
+              aria-label={month}
+              title={month}
               disabled={capped}
               onClick={() => handleMonthClick(month)}
               aria-pressed={selected}
               style={{
                 ...(selected ? styles.periodActive : styles.periodBtn),
+                whiteSpace: 'nowrap',
                 opacity: capped ? 0.45 : 1,
                 cursor: capped ? 'not-allowed' : 'pointer',
               }}
             >
-              {month}
+              {Number(month.slice(5))}月
             </button>
           );
         })}

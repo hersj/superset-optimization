@@ -734,3 +734,28 @@ test('restored calendar grain wins over stale ownState and matches the published
     '2026-04-01 ～ 2026-06-30（91天）',
   );
 });
+
+test('month cells keep compact labels and full dates when a long range is selected', () => {
+  const { setDataMask } = mount(true, '2026-01-01 : 2026-10-01', 'month');
+  const current = within(screen.getByRole('group', { name: '当前期间' }));
+  const months = current.getAllByRole('button', { name: /^2026-\d{2}$/ });
+  expect(months).toHaveLength(12);
+  expect(
+    months.filter(button => button.getAttribute('aria-pressed') === 'true'),
+  ).toHaveLength(9);
+  for (let index = 0; index < months.length; index += 1) {
+    expect(months[index]).toHaveTextContent(`${index + 1}月`);
+    expect(months[index]).toHaveAttribute(
+      'title',
+      `2026-${String(index + 1).padStart(2, '0')}`,
+    );
+  }
+  fireEvent.click(current.getByRole('button', { name: '2026-01' }));
+  fireEvent.click(current.getByRole('button', { name: '2026-09' }));
+  expect(lastMask(setDataMask).extraFormData.time_range).toBe(
+    '2026-01-01 : 2026-10-01',
+  );
+  expect(current.getByRole('button', { name: '2026-09' })).toHaveTextContent(
+    '9月',
+  );
+});
