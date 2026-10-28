@@ -109,6 +109,7 @@ export default function EchartsTimeseries({
   const extraControlRef = useRef<HTMLDivElement>(null);
   const [extraControlHeight, setExtraControlHeight] = useState(0);
   const [skuDetail, setSkuDetail] = useState<string>();
+  const [selectionOpen, setSelectionOpen] = useState(false);
   useEffect(() => {
     const element = extraControlRef.current;
     if (!element) {
@@ -573,11 +574,18 @@ export default function EchartsTimeseries({
           <Popover
             trigger="click"
             placement="bottomRight"
+            open={selectionOpen}
+            onOpenChange={setSelectionOpen}
             content={
-              <div style={{ maxHeight: '70vh', overflowY: 'auto' }}>
+              <div
+                key={String(selectionOpen)}
+                style={{ maxHeight: '70vh', overflowY: 'auto' }}
+              >
                 {skuSelection && (
                   <LegendSelector
                     inline
+                    confirmOnApply={false}
+                    onClose={() => setSelectionOpen(false)}
                     itemLabel="SKU"
                     fullLabels={skuSelection.values}
                     options={{
@@ -601,6 +609,7 @@ export default function EchartsTimeseries({
                 )}
                 <LegendSelector
                   inline
+                  onClose={() => setSelectionOpen(false)}
                   options={
                     minCategoryHeight
                       ? {

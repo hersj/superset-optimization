@@ -18,6 +18,7 @@
  */
 import { useState } from 'react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -47,9 +48,6 @@ jest.mock('react-js-cron', () => ({ __esModule: true, default: () => null }), {
 });
 
 const names = Array.from({ length: 160 }, (_, i) => `费用指标${i}`);
-const groups = buildLegendGroupMetadata(
-  names.map(name => ({ name, currentLabel: name })),
-);
 const changed = jest.fn();
 const dispatchAction = jest.fn();
 const echartRef = {
@@ -57,17 +55,24 @@ const echartRef = {
     getEchartInstance: () => ({ dispatchAction }) as unknown as EChartsType,
   },
 };
-function Harness() {
+function Harness({ count = 160 }: { count?: number }) {
+  const selectedNames = names.slice(0, count);
+  const selectionGroups = buildLegendGroupMetadata(
+    selectedNames.map(name => ({ name, currentLabel: name })),
+  );
   const [selected, setSelected] = useState<LegendState>({});
   return (
     <LegendSelector
       options={{
-        legend: { data: names, selected: resolveLegendState(selected, groups) },
+        legend: {
+          data: selectedNames,
+          selected: resolveLegendState(selected, selectionGroups),
+        },
       }}
-      groups={groups}
+      groups={selectionGroups}
       echartRef={echartRef}
       onChange={payload => {
-        const next = getLegendStateChange(payload.selected, groups);
+        const next = getLegendStateChange(payload.selected, selectionGroups);
         changed(next);
         setSelected(next);
       }}
@@ -75,30 +80,43 @@ function Harness() {
   );
 }
 beforeEach(() => {
+  jest.useFakeTimers();
   changed.mockClear();
   dispatchAction.mockClear();
 });
-async function openPanel() {
-  render(<Harness />);
-  fireEvent.click(screen.getByRole('button', { name: '指标选择（160/160）' }));
+afterEach(() => {
+  act(() => jest.runOnlyPendingTimers());
+  jest.useRealTimers();
+});
+async function openPanel(count = 160) {
+  render(<Harness count={count} />);
+  fireEvent.click(
+    screen.getByRole('button', { name: `指标选择（${count}/${count}）` }),
+  );
   return screen.findByLabelText('指标选择面板');
 }
-test('searches every legend page, toggles immediately and isolates the full chart', async () => {
+test('metric edits remain a draft and confirmation commits every legend page once', async () => {
   const panel = await openPanel();
   fireEvent.change(within(panel).getByRole('textbox'), {
     target: { value: '费用指标159' },
   });
   expect(within(panel).getAllByRole('checkbox')).toHaveLength(1);
   fireEvent.click(within(panel).getByRole('checkbox', { name: '费用指标159' }));
-  expect(changed).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      'current:费用指标159': false,
-      'current:费用指标0': true,
-    }),
-  );
+  expect(
+    within(panel).getByRole('checkbox', { name: '费用指标159' }),
+  ).not.toBeChecked();
+  expect(changed).not.toHaveBeenCalled();
   fireEvent.click(
     within(panel).getByRole('button', { name: '仅看此项：费用指标159' }),
   );
+  expect(
+    within(panel).getByRole('checkbox', { name: '费用指标159' }),
+  ).toBeChecked();
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith(
     expect.objectContaining({
       'current:费用指标159': true,
@@ -108,27 +126,6 @@ test('searches every legend page, toggles immediately and isolates the full char
   expect(
     screen.getByRole('button', { name: '指标选择（1/160）' }),
   ).toBeInTheDocument();
-  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
-  expect(changed).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      'current:费用指标159': false,
-      'current:费用指标0': false,
-    }),
-  );
-  expect(
-    screen.getByRole('button', { name: '指标选择（0/160）' }),
-  ).toBeInTheDocument();
-  fireEvent.change(within(panel).getByRole('textbox'), {
-    target: { value: '' },
-  });
-  fireEvent.click(within(panel).getByRole('button', { name: '全选结果' }));
-  expect(Object.values(changed.mock.calls.at(-1)![0]).every(Boolean)).toBe(
-    true,
-  );
-  fireEvent.change(within(panel).getByRole('textbox'), {
-    target: { value: '不存在' },
-  });
-  expect(within(panel).getByRole('status')).toHaveTextContent('没有匹配的指标');
 });
 test('hover only highlights and closing restores emphasis without changing selection', async () => {
   const panel = await openPanel();
@@ -185,7 +182,14 @@ test('duplicate labels remain independently addressable', async () => {
   fireEvent.change(within(panel).getByRole('textbox'), {
     target: { value: '费用' },
   });
-  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /反\s*选/, exact: true }),
+  );
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith({
     selected: { 'Query A:费用': false, 'Query B:费用': true },
   });
@@ -200,6 +204,7 @@ test('SKU panel searches full names and bulk changes only matching results', asy
   render(
     <LegendSelector
       itemLabel="SKU"
+      confirmOnApply={false}
       fullLabels={sku.values}
       options={{ legend: { data: sku.names, selected: sku.selected } }}
       groups={{
@@ -219,49 +224,48 @@ test('SKU panel searches full names and bulk changes only matching results', asy
     target: { value: '黑色' },
   });
   expect(within(panel).getAllByRole('checkbox')).toHaveLength(1);
-  fireEvent.click(within(panel).getByRole('button', { name: '取消结果' }));
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /清\s*除/, exact: true }),
+  );
   const black = sku.names.find(key => sku.values[key].includes('黑色'))!;
   expect(changed).toHaveBeenLastCalledWith({
     selected: { ...sku.selected, [black]: false },
   });
-  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /反\s*选/, exact: true }),
+  );
   expect(changed).toHaveBeenLastCalledWith({
     selected: { ...sku.selected, [black]: false },
   });
 });
 
-test('metric bulk actions affect every search match and preserve unmatched selection', async () => {
+test('metric bulk drafts affect every match and preserve unmatched selection until confirmation', async () => {
   const panel = await openPanel();
   const search = within(panel).getByRole('textbox');
   fireEvent.change(search, { target: { value: '费用指标0' } });
-  fireEvent.click(within(panel).getByRole('button', { name: '取消结果' }));
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /清\s*除/, exact: true }),
+  );
   fireEvent.change(search, { target: { value: '费用指标15' } });
   expect(within(panel).getAllByRole('checkbox')).toHaveLength(11);
-  expect(panel).toHaveTextContent('匹配 11 项 · 已选 11 项');
-
-  fireEvent.click(within(panel).getByRole('button', { name: '取消结果' }));
-  const cancelled = changed.mock.calls.at(-1)![0];
-  expect(cancelled['current:费用指标0']).toBe(false);
-  expect(cancelled['current:费用指标1']).toBe(true);
-  expect(
-    Object.keys(cancelled)
-      .filter(key => key.includes('费用指标15'))
-      .every(key => !cancelled[key]),
-  ).toBe(true);
-  expect(panel).toHaveTextContent('匹配 11 项 · 已选 0 项');
-
-  fireEvent.click(within(panel).getByRole('button', { name: '全选结果' }));
-  const allMatches = changed.mock.calls.at(-1)![0];
-  expect(allMatches['current:费用指标0']).toBe(false);
-  expect(allMatches['current:费用指标1']).toBe(true);
-  expect(
-    Object.keys(allMatches)
-      .filter(key => key.includes('费用指标15'))
-      .every(key => allMatches[key]),
-  ).toBe(true);
-
+  expect(panel).toHaveTextContent('匹配 11 项 · 本次已选 11 项');
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /清\s*除/, exact: true }),
+  );
+  expect(panel).toHaveTextContent('匹配 11 项 · 本次已选 0 项');
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /全\s*选/, exact: true }),
+  );
+  expect(panel).toHaveTextContent('匹配 11 项 · 本次已选 11 项');
   fireEvent.click(within(panel).getByRole('checkbox', { name: '费用指标159' }));
-  fireEvent.click(within(panel).getByRole('button', { name: '反选结果' }));
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /反\s*选/, exact: true }),
+  );
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith(
     expect.objectContaining({
       'current:费用指标0': false,
@@ -277,8 +281,10 @@ test('empty search results disable bulk actions without changing selection', asy
   fireEvent.change(within(panel).getByRole('textbox'), {
     target: { value: '不存在' },
   });
-  for (const name of ['全选结果', '取消结果', '反选结果']) {
-    const button = within(panel).getByRole('button', { name });
+  for (const name of ['全选', '反选', '清除']) {
+    const button = within(panel).getByRole('button', {
+      name: new RegExp(name.split('').join('\\s*')),
+    });
     expect(button).toBeDisabled();
     fireEvent.click(button);
   }
@@ -286,4 +292,246 @@ test('empty search results disable bulk actions without changing selection', asy
   expect(
     screen.getByRole('button', { name: '指标选择（160/160）' }),
   ).toBeInTheDocument();
+});
+
+test('bulk controls are exactly ordered and clearing an empty search confirms a remembered zero selection', async () => {
+  const panel = await openPanel(4);
+  const actionNames = ['全选', '反选', '清除'];
+  expect(
+    within(panel)
+      .getAllByRole('button')
+      .map(button => button.textContent?.replace(/\s/g, ''))
+      .filter(name => actionNames.includes(name ?? '')),
+  ).toEqual(actionNames);
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /清\s*除/, exact: true }),
+  );
+  expect(
+    within(panel)
+      .getAllByRole('checkbox')
+      .every(checkbox => !(checkbox as HTMLInputElement).checked),
+  ).toBe(true);
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(
+    Object.values(changed.mock.calls[0][0]).every(value => value === false),
+  ).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '指标选择（0/4）' }));
+  const reopened = await screen.findByLabelText('指标选择面板');
+  expect(
+    within(reopened)
+      .getAllByRole('checkbox')
+      .every(checkbox => !(checkbox as HTMLInputElement).checked),
+  ).toBe(true);
+});
+
+test('cancel and closing the popover discard metric drafts without publishing', async () => {
+  const panel = await openPanel(4);
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /清\s*除/, exact: true }),
+  );
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /取\s*消/, exact: true }),
+  );
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '指标选择（4/4）' }));
+  const reopened = await screen.findByLabelText('指标选择面板');
+  expect(
+    within(reopened).getByRole('checkbox', { name: '费用指标0' }),
+  ).toBeChecked();
+  fireEvent.click(
+    within(reopened).getByRole('checkbox', { name: '费用指标0' }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: '指标选择（4/4）' }));
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '指标选择（4/4）' }));
+  const afterClose = await screen.findByLabelText('指标选择面板');
+  expect(
+    within(afterClose).getByRole('checkbox', { name: '费用指标0' }),
+  ).toBeChecked();
+});
+
+test('search batches accumulate FBA and promotion metrics before one confirmation', () => {
+  const metricNames = ['FBA配送费', 'FBA仓储费', '促销折扣', '平台佣金'];
+  const metadata = buildLegendGroupMetadata(
+    metricNames.map(name => ({ name, currentLabel: name })),
+  );
+  const close = jest.fn();
+  render(
+    <LegendSelector
+      inline
+      options={{
+        legend: {
+          data: metricNames,
+          selected: resolveLegendState(
+            Object.fromEntries(
+              metricNames.map(name => [`current:${name}`, false]),
+            ),
+            metadata,
+          ),
+        },
+      }}
+      groups={metadata}
+      echartRef={echartRef}
+      onChange={changed}
+      onClose={close}
+    />,
+  );
+  const panel = screen.getByLabelText('指标选择面板');
+  const search = within(panel).getByRole('textbox');
+  fireEvent.change(search, { target: { value: 'FBA' } });
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /全\s*选/, exact: true }),
+  );
+  expect(
+    within(panel).getByRole('checkbox', { name: 'FBA配送费' }),
+  ).toBeChecked();
+  expect(
+    within(panel).getByRole('checkbox', { name: 'FBA仓储费' }),
+  ).toBeChecked();
+  fireEvent.change(search, { target: { value: '促销' } });
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /全\s*选/, exact: true }),
+  );
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({
+    selected: expect.objectContaining({
+      FBA配送费: true,
+      FBA仓储费: true,
+      促销折扣: true,
+      平台佣金: false,
+    }),
+  });
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('Enter selects the search batch while Chinese composition Enter cannot alter the draft', () => {
+  const metricNames = ['FBA配送费', '促销折扣'];
+  const metadata = buildLegendGroupMetadata(
+    metricNames.map(name => ({ name, currentLabel: name })),
+  );
+  render(
+    <LegendSelector
+      inline
+      options={{
+        legend: {
+          data: metricNames,
+          selected: resolveLegendState(
+            { 'current:FBA配送费': false, 'current:促销折扣': false },
+            metadata,
+          ),
+        },
+      }}
+      groups={metadata}
+      echartRef={echartRef}
+      onChange={changed}
+    />,
+  );
+  const panel = screen.getByLabelText('指标选择面板');
+  const search = within(panel).getByRole('textbox');
+  fireEvent.change(search, { target: { value: 'FBA' } });
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  expect(
+    within(panel).getByRole('checkbox', { name: 'FBA配送费' }),
+  ).toBeChecked();
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter' });
+  fireEvent.compositionStart(search);
+  fireEvent.change(search, { target: { value: '促销' } });
+  fireEvent.keyDown(search, {
+    key: 'Enter',
+    code: 'Enter',
+    keyCode: 13,
+    isComposing: true,
+  });
+  expect(
+    within(panel).getByRole('checkbox', { name: '促销折扣' }),
+  ).not.toBeChecked();
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter' });
+  fireEvent.compositionEnd(search);
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', keyCode: 229 });
+  expect(
+    within(panel).getByRole('checkbox', { name: '促销折扣' }),
+  ).not.toBeChecked();
+  fireEvent.keyUp(search, { key: 'Enter', code: 'Enter' });
+  fireEvent.keyDown(search, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  expect(
+    within(panel).getByRole('checkbox', { name: '促销折扣' }),
+  ).toBeChecked();
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({
+    selected: expect.objectContaining({ FBA配送费: true, 促销折扣: true }),
+  });
+});
+
+test('automatic refresh preserves edited logical keys while untouched choices follow committed state', () => {
+  const firstNames = ['FBA旧代表', '促销代表', '平台代表'];
+  const labels = ['FBA配送费', '促销折扣', '平台佣金'];
+  const firstGroups = buildLegendGroupMetadata(
+    firstNames.map((name, index) => ({ name, currentLabel: labels[index] })),
+  );
+  const { rerender } = render(
+    <LegendSelector
+      inline
+      options={{
+        legend: {
+          data: firstNames,
+          selected: resolveLegendState({}, firstGroups),
+        },
+      }}
+      groups={firstGroups}
+      echartRef={echartRef}
+      onChange={changed}
+    />,
+  );
+  fireEvent.click(screen.getByRole('checkbox', { name: 'FBA配送费' }));
+  expect(screen.getByRole('checkbox', { name: 'FBA配送费' })).not.toBeChecked();
+  expect(changed).not.toHaveBeenCalled();
+  const refreshedNames = ['FBA新代表', '促销代表', '平台代表'];
+  const refreshedGroups = buildLegendGroupMetadata(
+    refreshedNames.map((name, index) => ({
+      name,
+      currentLabel: labels[index],
+    })),
+  );
+  rerender(
+    <LegendSelector
+      inline
+      options={{
+        legend: {
+          data: refreshedNames,
+          selected: resolveLegendState(
+            { 'current:促销折扣': false },
+            refreshedGroups,
+          ),
+        },
+      }}
+      groups={refreshedGroups}
+      echartRef={echartRef}
+      onChange={changed}
+    />,
+  );
+  expect(screen.getByRole('checkbox', { name: 'FBA配送费' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '促销折扣' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '平台佣金' })).toBeChecked();
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /确\s*认/, exact: true }));
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({
+    selected: expect.objectContaining({
+      FBA新代表: false,
+      促销代表: false,
+      平台代表: true,
+    }),
+  });
 });
