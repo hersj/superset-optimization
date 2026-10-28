@@ -574,6 +574,7 @@ export default function EchartsTimeseries({
           <Popover
             trigger="click"
             placement="bottomRight"
+            align={{ overflow: { adjustX: true, adjustY: true, shiftY: true } }}
             open={selectionOpen}
             onOpenChange={setSelectionOpen}
             content={

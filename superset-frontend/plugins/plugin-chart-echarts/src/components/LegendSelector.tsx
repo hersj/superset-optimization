@@ -331,6 +331,7 @@ export default function LegendSelector({
       <Popover
         trigger="click"
         placement="bottomRight"
+        align={{ overflow: { adjustX: true, adjustY: true, shiftY: true } }}
         open={open}
         onOpenChange={open => {
           setOpen(open);
