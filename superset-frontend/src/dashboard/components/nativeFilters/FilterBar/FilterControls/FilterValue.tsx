@@ -138,18 +138,21 @@ export const shouldLoadFilterOptions = ({
   isFilterActive,
   isBatchableFilter = false,
   isRangeFilter = false,
+  isTimeFilter = false,
 }: {
   defaultToFirstItem: boolean;
   hasLoadedOptions: boolean;
   isFilterActive: boolean;
   isBatchableFilter?: boolean;
   isRangeFilter?: boolean;
+  isTimeFilter?: boolean;
 }) =>
   defaultToFirstItem ||
   hasLoadedOptions ||
   isFilterActive ||
   isBatchableFilter ||
-  isRangeFilter;
+  isRangeFilter ||
+  isTimeFilter;
 
 export const shouldApplyFilterOptionsRequestResult = ({
   requestId,
@@ -468,6 +471,7 @@ const FilterValue: FC<FilterValueProps> = ({
       isFilterActive,
       isBatchableFilter,
       isRangeFilter: filterType === 'filter_range',
+      isTimeFilter: filterType === 'filter_custom_time',
     });
     if (!shouldLoadOptions) {
       if (formDataChanged) {
@@ -483,7 +487,7 @@ const FilterValue: FC<FilterValueProps> = ({
       shouldStartFilterOptionsRequest({
         isRefreshing,
         formDataChanged,
-        ownStateChanged,
+        ownStateChanged: filterType !== 'filter_custom_time' && ownStateChanged,
         shouldRefresh,
         shouldLoadOptions,
         hasLoadedOptions,
@@ -519,7 +523,7 @@ const FilterValue: FC<FilterValueProps> = ({
       const loadChartData = () =>
         getChartDataRequest({
           formData: newFormData,
-          force: shouldRefresh,
+          force: shouldRefresh || filterType === 'filter_custom_time',
           ownState: filterOwnState,
         })
           .then(({ response, json }) => {
@@ -760,10 +764,18 @@ const FilterValue: FC<FilterValueProps> = ({
     [orientation, overflow, matchModeContainer, previewSearch],
   );
 
-  if (error) {
+  const queryError =
+    error ||
+    (filterType === 'filter_custom_time' &&
+    hasDataSource &&
+    state.length > 0 &&
+    state[0].data?.[0]?.latest_date == null
+      ? getNativeFilterDependencyError('数据集中没有可用日期，请核对日期来源。')
+      : undefined);
+  if (queryError) {
     return (
       <ErrorMessageWithStackTrace
-        error={error.errors?.[0]}
+        error={queryError.errors?.[0]}
         compact
         fallback={
           <ErrorAlert

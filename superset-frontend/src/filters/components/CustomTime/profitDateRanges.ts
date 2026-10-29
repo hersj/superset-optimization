@@ -61,9 +61,9 @@ function range(start: Date, endExclusive: Date): string {
 /**
  * 功能审计（可重写规格）：利润数据可用截止日
  * - 功能目的与触发方式：为自定义时间筛选器计算数据日历的安全截止日。
- * - 输入契约：now 为 Date、ISO 日期字符串或省略；dataLagDays 默认2，BSR显式配置0。
+ * - 输入契约：now 为 Date、ISO 日期字符串或省略；dataLagDays 默认2，BSR显式配置0；latestDataDate 为已规范化的表内日期。
  * - 输出契约：返回上海时间 YYYY-MM-DD；利润维持T-2，当日来源允许T。
- * - 处理流程：统一输入类型，转换上海日期，再扣除配置的延迟天数。
+ * - 处理流程：转换上海日期并扣除延迟天数；绑定来源时取该上限与表内日期的较早值。
  * - 业务规则：无效日期返回空字符串，避免筛选器渲染阶段抛出类型异常。
  * - 状态与副作用：纯计算，不写入数据库或缓存。
  * - 外部依赖：依赖 JavaScript Date 和既有日期格式化函数。
@@ -74,6 +74,7 @@ function range(start: Date, endExclusive: Date): string {
 export function getProfitDataEndDate(
   now: Date | string = new Date(),
   dataLagDays: 0 | 2 = 2,
+  latestDataDate?: string,
 ): string {
   const date = now instanceof Date ? now : new Date(now);
   if (Number.isNaN(date.getTime())) {
@@ -87,15 +88,28 @@ export function getProfitDataEndDate(
       shanghaiNow.getUTCDate(),
     ),
   );
-  return fmtDate(addDays(businessToday, -dataLagDays));
+  const safetyCap = fmtDate(addDays(businessToday, -dataLagDays));
+  return latestDataDate && latestDataDate < safetyCap
+    ? latestDataDate
+    : safetyCap;
+}
+
+/** Use the same configured lower bound for the query and the existing calendar. */
+export function getConfiguredCalendarStartDate(value: unknown): string {
+  if (typeof value !== 'string') return '2022-01-01';
+  const parsed = parseDate(value);
+  return parsed && fmtDate(parsed) === value ? value : '2022-01-01';
 }
 
 export function getProfitPresetRange(
   presetKey: string,
   now: Date = new Date(),
   dataLagDays: 0 | 2 = 2,
+  latestDataDate?: string,
 ): ProfitPresetRange | null {
-  const dataEnd = parseDate(getProfitDataEndDate(now, dataLagDays));
+  const dataEnd = parseDate(
+    getProfitDataEndDate(now, dataLagDays, latestDataDate),
+  );
   if (!dataEnd) {
     return null;
   }

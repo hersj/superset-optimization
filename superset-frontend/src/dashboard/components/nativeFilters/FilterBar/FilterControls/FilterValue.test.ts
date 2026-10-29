@@ -220,6 +220,17 @@ describe('FilterValue request lifecycle guards', () => {
     ).toBe(true);
   });
 
+  test('preloads the latest date without opening the custom time filter', () => {
+    expect(
+      shouldLoadFilterOptions({
+        defaultToFirstItem: false,
+        hasLoadedOptions: false,
+        isFilterActive: false,
+        isTimeFilter: true,
+      }),
+    ).toBe(true);
+  });
+
   test('starts the first options request when a filter is opened', () => {
     expect(
       shouldLoadFilterOptions({
@@ -708,9 +719,17 @@ test.each([false, true])(
       .getByRole('group', { name: '对比期间' })
       .querySelector('details')!;
     fireEvent.click(within(details).getByText('对比期间'));
-    fireEvent.change(screen.getByLabelText('对比方式'), {
-      target: { value: 'custom' },
+    const picker = within(screen.getByRole('group', { name: '对比开始日期' }));
+    fireEvent.change(picker.getByLabelText('快速跳转月份'), {
+      target: { value: '2026-10-01' },
     });
+    fireEvent.click(picker.getByRole('button', { name: '2026-10-09' }));
+    fireEvent.click(screen.getByRole('button', { name: '修改对比结束日期' }));
+    const endPicker = within(screen.getByRole('group', { name: '对比结束日期' }));
+    fireEvent.change(endPicker.getByLabelText('快速跳转月份'), {
+      target: { value: '2026-10-01' },
+    });
+    fireEvent.click(endPicker.getByRole('button', { name: '2026-10-08' }));
     await waitFor(() =>
       expect(
         screen.getByText('Custom comparison period is invalid'),
@@ -719,11 +738,7 @@ test.each([false, true])(
     expect(emitted.mock.calls.at(-1)[0].filterState.validateStatus).toBe(
       'error',
     );
-    const picker = within(screen.getByRole('group', { name: '对比开始日期' }));
-    fireEvent.change(picker.getByLabelText('快速跳转月份'), {
-      target: { value: '2026-10-01' },
-    });
-    fireEvent.click(picker.getByRole('button', { name: '2026-10-09' }));
+    fireEvent.click(endPicker.getByRole('button', { name: '2026-10-15' }));
     await waitFor(() => {
       expect(
         emitted.mock.calls.at(-1)[0].filterState.validateStatus,
@@ -732,7 +747,7 @@ test.each([false, true])(
         screen.queryByText('Custom comparison period is invalid'),
       ).not.toBeInTheDocument();
     });
-    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(2);
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(3);
     expect(screen.getByLabelText('selected shops')).toHaveTextContent(
       '["Shop A"]',
     );
@@ -756,9 +771,6 @@ test.each([false, true])(
         .comparison_time_ranges,
     ).toEqual(['2026-10-09 : 2026-10-16']);
     fireEvent.click(screen.getByRole('button', { name: '修改对比结束日期' }));
-    const endPicker = within(
-      screen.getByRole('group', { name: '对比结束日期' }),
-    );
     fireEvent.change(endPicker.getByLabelText('快速跳转月份'), {
       target: { value: '2026-10-01' },
     });
@@ -774,6 +786,6 @@ test.each([false, true])(
         screen.queryByText('Custom comparison period is invalid'),
       ).not.toBeInTheDocument(),
     );
-    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(3);
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(4);
   },
 );

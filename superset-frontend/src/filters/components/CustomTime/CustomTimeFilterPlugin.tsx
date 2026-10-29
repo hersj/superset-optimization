@@ -29,6 +29,7 @@ import {
   getProfitDataEndDate,
   getProfitFiscalYearRange,
   getProfitPresetRange,
+  getConfiguredCalendarStartDate,
 } from './profitDateRanges';
 
 function token(theme: any, key: string, fallback: string): string {
@@ -272,8 +273,6 @@ function monthStartFromMonth(month: string): string {
   return `${month}-01`;
 }
 
-const DEFAULT_CALENDAR_START_DATE = '2022-01-01';
-
 function isValidIsoDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -285,10 +284,6 @@ function isValidIsoDate(value: unknown): value is string {
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day
   );
-}
-
-function getConfiguredCalendarStartDate(value: unknown): string {
-  return isValidIsoDate(value) ? value : DEFAULT_CALENDAR_START_DATE;
 }
 
 function nextMonthStart(month: string): string {
@@ -675,9 +670,14 @@ export default function CustomTimeFilterPlugin(props: any) {
   } = formData || {};
   // Only explicitly configured same-day sources bypass the profit T-2 cap.
   const dataLagDays = formData?.dataLagDays === 0 ? 0 : 2;
+  const latestDataDate = props.latestDataDate as string | null | undefined;
+  const calendarLatestDate =
+    latestDataDate === null && isValidIsoDate(ownState.profitDataEndDate)
+      ? ownState.profitDataEndDate
+      : latestDataDate ?? undefined;
   const getDataEndDate = useCallback(
-    () => getProfitDataEndDate(new Date(), dataLagDays),
-    [dataLagDays],
+    () => getProfitDataEndDate(new Date(), dataLagDays, calendarLatestDate),
+    [dataLagDays, calendarLatestDate],
   );
   const minimumCalendarDate = getConfiguredCalendarStartDate(
     formData?.calendarStartDate,
@@ -737,7 +737,10 @@ export default function CustomTimeFilterPlugin(props: any) {
     setComparisonEndMode(restoredComparison.comparisonEndMode);
   }, [restoredComparison]);
 
-  const currentYear = Number(getDataEndDate().substring(0, 4));
+  const [calendarAnchorDate, setCalendarAnchorDate] = useState(getDataEndDate);
+  const calendarBaseDate =
+    latestDataDate === undefined ? getDataEndDate() : calendarAnchorDate;
+  const currentYear = Number(calendarBaseDate.substring(0, 4));
   const savedRange =
     (ownState.lastRange as string | undefined) ||
     (!isPresetKey(filterState?.value) ? (filterState?.value as string) : '') ||
@@ -865,17 +868,19 @@ export default function CustomTimeFilterPlugin(props: any) {
 
   const getPresetTimeRange = useCallback(
     (presetKey: string): string => {
+      if (latestDataDate === null) return lastRangeRef.current;
       const profitPreset = getProfitPresetRange(
         presetKey,
         new Date(),
         dataLagDays,
+        latestDataDate,
       );
       if (profitPreset) {
         return profitPreset.timeRange;
       }
       return DEFAULT_PRESETS.find(p => p.key === presetKey)?.duration || '';
     },
-    [dataLagDays],
+    [dataLagDays, latestDataDate],
   );
 
   const buildOwnState = useCallback(
@@ -943,6 +948,7 @@ export default function CustomTimeFilterPlugin(props: any) {
     ],
   );
 
+  const appliedLatestDate = useRef<string | null | undefined>();
   const applyFilter = useCallback(
     (
       timeRange: string,
@@ -950,6 +956,7 @@ export default function CustomTimeFilterPlugin(props: any) {
       presetKey?: string | null,
       stateOverrides: Record<string, unknown> = {},
     ) => {
+      if (latestDataDate === null && presetKey) return;
       // 恢复入口显式传入模式/集合；点击入口才使用本地交互状态，不按包络相等猜测恢复。
       const mode =
         (stateOverrides.selectionMode as SelectionMode | undefined) ??
@@ -1035,6 +1042,7 @@ export default function CustomTimeFilterPlugin(props: any) {
                 1,
               )
             : '';
+      appliedLatestDate.current = latestDataDate;
       setDataMask({
         extraFormData: {
           ...(timeColumn
@@ -1109,6 +1117,7 @@ export default function CustomTimeFilterPlugin(props: any) {
       comparisonStartDate,
       comparisonEndDate,
       comparisonEndMode,
+      latestDataDate,
     ],
   );
 
@@ -1122,6 +1131,7 @@ export default function CustomTimeFilterPlugin(props: any) {
   const initializedFilter = useRef(false);
   useEffect(() => {
     if (initializedFilter.current) return;
+    if (latestDataDate === null && initialPreset) return;
     initializedFilter.current = true;
     if (filterState?.value === null) {
       const grainKey = getEffectiveGrain(
@@ -1224,6 +1234,49 @@ export default function CustomTimeFilterPlugin(props: any) {
     defaultGrain,
     getPresetTimeRange,
     ownState.fiscalYear,
+    latestDataDate,
+    initialPreset,
+  ]);
+
+  const previousLatestDate = useRef(latestDataDate);
+  useEffect(() => {
+    if (previousLatestDate.current === latestDataDate) return;
+    previousLatestDate.current = latestDataDate;
+    if (
+      latestDataDate === null ||
+      !activePreset ||
+      selectionMode === 'points' ||
+      onSelectStart
+    ) {
+      return;
+    }
+    // A refreshed anchor must not move a calendar the user is browsing.
+    if (
+      !calendarMonthOffset &&
+      !monthYearOffset &&
+      !quarterYearOffset &&
+      !yearDecadeOffset &&
+      !fiscalYearOffset
+    ) {
+      setCalendarAnchorDate(getDataEndDate());
+    }
+    if (appliedLatestDate.current !== latestDataDate) {
+      applyFilter(getPresetTimeRange(activePreset), activeGrain, activePreset);
+    }
+  }, [
+    latestDataDate,
+    activePreset,
+    activeGrain,
+    selectionMode,
+    onSelectStart,
+    calendarMonthOffset,
+    monthYearOffset,
+    quarterYearOffset,
+    yearDecadeOffset,
+    fiscalYearOffset,
+    getDataEndDate,
+    getPresetTimeRange,
+    applyFilter,
   ]);
 
   const prevFSValue = useRef(filterState?.value);
@@ -1840,21 +1893,22 @@ export default function CustomTimeFilterPlugin(props: any) {
   const dateSelected = (date: string) =>
     displayRanges.some(range => isDateInRange(date, range));
 
-  const baseMonth = getMonthStart(getDataEndDate());
+  const baseMonth = getMonthStart(calendarBaseDate);
+  const latestMonth = getMonthStart(getDataEndDate());
   const calendarStartMonth =
     minimumCalendarMonth > baseMonth ? baseMonth : minimumCalendarMonth;
   const firstCalendarMonth = addMonths(baseMonth, calendarMonthOffset);
   const calendarMonthCount = Math.max(
     1,
-    (Number(baseMonth.substring(0, 4)) -
+    (Number(latestMonth.substring(0, 4)) -
       Number(calendarStartMonth.substring(0, 4))) *
       12 +
-      Number(baseMonth.substring(5, 7)) -
+      Number(latestMonth.substring(5, 7)) -
       Number(calendarStartMonth.substring(5, 7)) +
       1,
   );
   const canGoBack = firstCalendarMonth > calendarStartMonth;
-  const canGoForward = firstCalendarMonth < baseMonth;
+  const canGoForward = firstCalendarMonth < latestMonth;
 
   const displayYearStart = Math.max(
     minimumSelectableYear,
@@ -2397,7 +2451,7 @@ export default function CustomTimeFilterPlugin(props: any) {
     </>
   );
 
-  const fiscalYearStart = fiscalYearStartFromDate(getDataEndDate());
+  const fiscalYearStart = fiscalYearStartFromDate(calendarBaseDate);
   const displayFiscalYearStart = Math.max(
     minimumFiscalYear,
     fiscalYearStart + fiscalYearOffset * 12,
@@ -2678,6 +2732,7 @@ export default function CustomTimeFilterPlugin(props: any) {
         </div>
         <CustomTimeFilterPlugin
           key={comparisonBoundary}
+          latestDataDate={latestDataDate}
           formData={{
             ...formData,
             enableCustomComparison: false,

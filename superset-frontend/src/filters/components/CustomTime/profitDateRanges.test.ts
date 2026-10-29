@@ -90,3 +90,12 @@ describe('profitDateRanges', () => {
     expect(getProfitComparisonRanges('Last 7 days')).toBeNull();
   });
 });
+
+
+test('uses the latest available table date while retaining the profit safety cap', () => {
+  const clock = new Date('2026-10-29T10:00:00+08:00');
+  expect(getProfitDataEndDate(clock, 2, '2026-10-20')).toBe('2026-10-20');
+  expect(getProfitDataEndDate(clock, 2, '2026-10-29')).toBe('2026-10-27');
+  expect(getProfitPresetRange('this_month', clock, 2, '2026-09-01'))
+    .toEqual({ label: '本月', timeRange: '2026-09-01 : 2026-09-02' });
+});

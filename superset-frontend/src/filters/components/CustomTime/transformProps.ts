@@ -10,6 +10,7 @@ export default function transformProps(chartProps: ChartProps) {
     width,
     behaviors,
     filterState,
+    ownState,
     inputRef,
     displaySettings,
   } = chartProps;
@@ -24,9 +25,28 @@ export default function transformProps(chartProps: ChartProps) {
   } = hooks;
 
   const data = queriesData?.[0]?.data || [];
+  let latestDataDate: string | null | undefined;
+  if (formData.datasource && formData.groupby?.length) {
+    const value = data[0]?.latest_date;
+    const parsed =
+      typeof value === 'string' || typeof value === 'number'
+        ? new Date(value)
+        : null;
+    latestDataDate =
+      parsed && !Number.isNaN(parsed.getTime())
+        ? new Intl.DateTimeFormat('sv-SE', {
+            timeZone: 'Asia/Shanghai',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(parsed)
+        : null;
+  }
 
   return {
     data,
+    latestDataDate,
+    ownState,
     filterState,
     formData,
     height,
