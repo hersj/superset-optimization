@@ -185,3 +185,12 @@
 日历上限和现有快捷日期改用该数据日期。刷新仅重新计算仍处于快捷日期模式的范围；手动绝对范围、多段点选、自定义历史起止、粒度和浏览位置继续保留。没有新增按钮、开关或样式，没有改变本期/历史汇总或财年边界口径。
 
 首次打开以及看板手动/自动刷新检查真实日期，单纯改变日期或历史选择不重复查询。空日期结果使用既有错误展示并保留原选择，不用系统时钟冒充数据最新日期。未绑定来源的旧筛选器保持既有时钟行为。
+
+
+### V2 日期查询的索引维护
+
+数据源 98 的 `public.profit_dws_daily_v2` 按月分区；原日期 BRIN 索引无法提供 `MAX(earliest_ship_date)` 所需的有序末端定位。最新日期查询使用日期首列 B-tree；原有 shop/date 与 BRIN 索引保留，不修改业务行。
+
+生产索引名为 `ix_profit_v2_latest_date_btree`，索引列仅 `earliest_ship_date`。对子分区先逐个 `CREATE INDEX CONCURRENTLY`，验证样本使用该索引，再完成其余分区并 `ATTACH PARTITION` 到 `CREATE INDEX ... ON ONLY public.profit_dws_daily_v2 USING btree (earliest_ship_date)` 的父索引。附着完成须核对父索引与全部子索引 `indisvalid/indisready`；未来分区由父索引约束自动创建对应索引。
+
+此次执行记录在发布目录中，包含逐条 SQL、时间、样本计划、索引大小和前后查询结果；单条 DDL 设置 1 秒锁等待、90 秒语句上限、32 MB 维护内存并关闭并行索引构建。失败后检查已生成索引，不盲目重跑或删除既有索引。普通看板查询仍使用标准数据集权限和 RLS。
