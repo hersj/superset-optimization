@@ -20,7 +20,7 @@ from typing import Any, cast, TYPE_CHECKING
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import QueryObject
-from superset.common.utils.time_range_utils import get_since_until_from_time_range
+from superset.common.utils.time_range_utils import get_since_until_from_query_object
 from superset.constants import NO_TIME_RANGE
 from superset.exceptions import QueryObjectValidationError
 from superset.superset_typing import Column
@@ -83,19 +83,18 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             for flt in kwargs.get("filters") or []
         ):
             time_range = processed_time_range
-        from_dttm, to_dttm = get_since_until_from_time_range(
-            processed_time_range, time_shift, processed_extras
-        )
-        kwargs["from_dttm"] = from_dttm
-        kwargs["to_dttm"] = to_dttm
-        return QueryObject(
+        query_object = QueryObject(
             datasource=datasource_model_instance,
-            extras=extras,
+            extras=processed_extras,
             row_limit=row_limit,
             time_range=time_range,
             time_shift=time_shift,
             **kwargs,
         )
+        query_object.from_dttm, query_object.to_dttm = (
+            get_since_until_from_query_object(query_object)
+        )
+        return query_object
 
     def _convert_to_model(self, datasource: DatasourceDict) -> BaseDatasource:
         return self._datasource_dao.get_datasource(

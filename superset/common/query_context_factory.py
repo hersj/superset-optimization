@@ -24,6 +24,7 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
+from superset.constants import NO_TIME_RANGE
 from superset.daos.chart import ChartDAO
 from superset.daos.datasource import DatasourceDAO
 from superset.explorables.base import Explorable
@@ -322,7 +323,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 ]
 
     def _apply_filters(self, query_object: QueryObject) -> None:
-        if query_object.time_range:
+        if query_object.time_range and query_object.time_range != NO_TIME_RANGE:
             for filter_object in query_object.filter:
                 if filter_object["op"] == "TEMPORAL_RANGE" and not isinstance(
                     filter_object.get("val"), list

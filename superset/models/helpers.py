@@ -65,6 +65,7 @@ from sqlalchemy_utils import UUIDType
 
 from superset import db, is_feature_enabled
 from superset.advanced_data_type.types import AdvancedDataTypeResponse
+from superset.commands.chart.exceptions import TimeDeltaAmbiguousError
 from superset.common.db_query_status import QueryStatus
 from superset.common.personal_sort_query import remap_personal_sort_cohort
 from superset.common.personal_sort_sql import (
@@ -77,7 +78,13 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_time_range,
 )
-from superset.constants import CacheRegion, EMPTY_STRING, NULL_STRING, TimeGrain
+from superset.constants import (
+    CacheRegion,
+    EMPTY_STRING,
+    NO_TIME_RANGE,
+    NULL_STRING,
+    TimeGrain,
+)
 from superset.db_engine_specs.base import TimestampExpression
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -1413,6 +1420,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             query_for_bounds
         )
         if not outer_from_dttm or not outer_to_dttm:
+            if (
+                outer_from_dttm is None
+                and outer_to_dttm is None
+                and query_object.time_range in (None, "", NO_TIME_RANGE)
+                and all(
+                    flt.get("val") in (None, "", NO_TIME_RANGE)
+                    for flt in query_object.filter
+                    if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                )
+                and all(
+                    offset != PREVIOUS_SELECTED_PERIOD
+                    and not self.is_valid_date_range(offset)
+                    for offset in query_object.time_offsets
+                )
+            ):
+                # Saved relative comparisons have no period when dates are cleared.
+                # Keep current results and null history, without inventing dates.
+                try:
+                    for offset in query_object.time_offsets:
+                        normalize_time_delta(offset)
+                except TimeDeltaAmbiguousError as ex:
+                    raise QueryObjectValidationError(str(ex)) from ex
+                return CachedTimeOffset(
+                    df=df.assign(
+                        **{
+                            TIME_COMPARISON.join([metric, offset]): np.nan
+                            for metric in get_metric_names(query_object.metrics)
+                            for offset in query_object.time_offsets
+                        }
+                    ),
+                    queries=[],
+                    cache_keys=[],
+                )
             raise QueryObjectValidationError(
                 _(
                     "An enclosed time range (both start and end) must be specified "
@@ -1809,7 +1849,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             and isinstance(flt.get("col"), str)
         ]
         temporal_columns = {flt["col"] for flt in temporal_filters}
-        for candidate in [query_object.granularity, x_axis_label]:
+        for candidate in [
+            query_object.granularity, x_axis_label, getattr(self, "main_dttm_col", None)
+        ]:
+            if not isinstance(candidate, str):
+                continue
             column = (
                 self.get_column(candidate)
                 if candidate and hasattr(self, "get_column")

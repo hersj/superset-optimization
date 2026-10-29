@@ -28,6 +28,8 @@ def bounds(range_):
 
 
 class Query(SimpleNamespace):
+    personal_sort = None
+
     def to_dict(self):
         return {
             key: copy.deepcopy(value)
@@ -130,6 +132,9 @@ class Contract(unittest.TestCase):
                 config={"TIME_GRAIN_JOIN_COLUMN_PRODUCERS": {}, "ROW_LIMIT": 50000}
             ),
             "get_metric_names": lambda metrics: list(metrics),
+            # Sorting is covered separately; these scenarios use no personal sort.
+            "remap_personal_sort_cohort": lambda *args, **kwargs: None,
+            "enforce_personal_row_limit": lambda *args, **kwargs: None,
             "get_base_axis_labels": lambda columns: tuple(
                 col["label"]
                 for col in columns
