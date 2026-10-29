@@ -107,24 +107,17 @@ test('metric edits remain a draft and confirmation commits every legend page onc
   ).not.toBeChecked();
   expect(changed).not.toHaveBeenCalled();
   fireEvent.click(
-    within(panel).getByRole('button', { name: '仅看此项：费用指标159' }),
-  );
-  expect(
-    within(panel).getByRole('checkbox', { name: '费用指标159' }),
-  ).toBeChecked();
-  expect(changed).not.toHaveBeenCalled();
-  fireEvent.click(
     within(panel).getByRole('button', { name: /确\s*认/, exact: true }),
   );
   expect(changed).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      'current:费用指标159': true,
-      'current:费用指标0': false,
+      'current:费用指标159': false,
+      'current:费用指标0': true,
     }),
   );
   expect(
-    screen.getByRole('button', { name: '指标选择（1/160）' }),
+    screen.getByRole('button', { name: '指标选择（159/160）' }),
   ).toBeInTheDocument();
 });
 test('hover only highlights and closing restores emphasis without changing selection', async () => {
@@ -535,3 +528,77 @@ test('automatic refresh preserves edited logical keys while untouched choices fo
     }),
   });
 });
+
+test('only this item overrides the draft, applies once, closes and reopens from the committed choice', async () => {
+  const panel = await openPanel(4);
+  fireEvent.click(within(panel).getByRole('checkbox', { name: '费用指标0' }));
+  fireEvent.change(within(panel).getByRole('textbox'), {
+    target: { value: '费用指标1' },
+  });
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: '仅看此项：费用指标1' }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      'current:费用指标0': false,
+      'current:费用指标1': true,
+      'current:费用指标2': false,
+      'current:费用指标3': false,
+    }),
+  );
+  await waitFor(() => expect(panel).not.toBeVisible());
+  fireEvent.click(screen.getByRole('button', { name: '指标选择（1/4）' }));
+  const reopened = await screen.findByLabelText('指标选择面板');
+  expect(within(reopened).getAllByRole('checkbox')).toHaveLength(4);
+  expect(
+    within(reopened).getByRole('checkbox', { name: '费用指标1' }),
+  ).toBeChecked();
+  expect(
+    within(reopened).getByRole('checkbox', { name: '费用指标0' }),
+  ).not.toBeChecked();
+  fireEvent.click(
+    within(reopened).getByRole('button', { name: /取\s*消/, exact: true }),
+  );
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test.each([true, false])(
+  'inline only-this applies and closes directly when confirmOnApply is %s',
+  confirmOnApply => {
+    const metricNames = ['销售额', '毛利润', '毛利率'];
+    const metadata = buildLegendGroupMetadata(
+      metricNames.map(name => ({ name, currentLabel: name })),
+    );
+    const closed = jest.fn();
+    render(
+      <LegendSelector
+        inline
+        confirmOnApply={confirmOnApply}
+        itemLabel={confirmOnApply ? '指标' : 'SKU'}
+        options={{
+          legend: {
+            data: metricNames,
+            selected: { 销售额: true, 毛利润: false, 毛利率: false },
+          },
+        }}
+        groups={metadata}
+        echartRef={echartRef}
+        onChange={changed}
+        onClose={closed}
+      />,
+    );
+    if (confirmOnApply) {
+      fireEvent.click(screen.getByRole('checkbox', { name: '毛利润' }));
+      expect(changed).not.toHaveBeenCalled();
+    }
+    fireEvent.click(screen.getByRole('button', { name: '仅看此项：毛利率' }));
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenLastCalledWith({
+      selected: { 销售额: false, 毛利润: false, 毛利率: true },
+    });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(dispatchAction).toHaveBeenLastCalledWith({ type: 'downplay' });
+  },
+);

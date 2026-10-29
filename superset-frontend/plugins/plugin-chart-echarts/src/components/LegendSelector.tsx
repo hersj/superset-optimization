@@ -292,9 +292,12 @@ export default function LegendSelector({
                   name,
                   'focus',
                 );
-                changeSelection(
-                  Object.fromEntries(names.map(key => [key, focused[key]])),
-                );
+                onChange({
+                  selected: Object.fromEntries(
+                    names.map(key => [key, focused[key]]),
+                  ),
+                });
+                close();
               }}
             >
               仅看此项
