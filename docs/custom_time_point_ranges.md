@@ -193,4 +193,4 @@
 
 生产索引名为 `ix_profit_v2_latest_date_btree`，索引列仅 `earliest_ship_date`。对子分区先逐个 `CREATE INDEX CONCURRENTLY`，验证样本使用该索引，再完成其余分区并 `ATTACH PARTITION` 到 `CREATE INDEX ... ON ONLY public.profit_dws_daily_v2 USING btree (earliest_ship_date)` 的父索引。附着完成须核对父索引与全部子索引 `indisvalid/indisready`；未来分区由父索引约束自动创建对应索引。
 
-此次执行记录在发布目录中，包含逐条 SQL、时间、样本计划、索引大小和前后查询结果；单条 DDL 设置 1 秒锁等待、90 秒语句上限、32 MB 维护内存并关闭并行索引构建。失败后检查已生成索引，不盲目重跑或删除既有索引。普通看板查询仍使用标准数据集权限和 RLS。
+此次执行记录在发布目录中，包含逐条 SQL、时间、样本计划、索引大小和前后查询结果；单条 DDL 设置 10 秒锁等待、90 秒语句上限、32 MB 维护内存并关闭并行索引构建。失败后检查已生成索引，不盲目重跑或删除既有索引。普通看板查询仍使用标准数据集权限和 RLS。
