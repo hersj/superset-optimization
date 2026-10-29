@@ -769,7 +769,7 @@ const FilterValue: FC<FilterValueProps> = ({
     (filterType === 'filter_custom_time' &&
     hasDataSource &&
     state.length > 0 &&
-    state[0].data?.[0]?.latest_date == null
+    state[0].data?.[0]?.[groupby as string] == null
       ? getNativeFilterDependencyError('数据集中没有可用日期，请核对日期来源。')
       : undefined);
   if (queryError) {

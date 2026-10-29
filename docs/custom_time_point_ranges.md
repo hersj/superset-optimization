@@ -189,7 +189,7 @@
 
 ### V2 日期查询的索引维护
 
-数据源 98 的 `public.profit_dws_daily_v2` 按月分区；原日期 BRIN 索引无法提供 `MAX(earliest_ship_date)` 所需的有序末端定位。最新日期查询使用日期首列 B-tree；原有 shop/date 与 BRIN 索引保留，不修改业务行。
+数据源 98 的 `public.profit_dws_daily_v2` 按月分区；原日期 BRIN 索引无法提供 `MAX(earliest_ship_date)` 所需的有序末端定位。最新日期查询使用日期首列 B-tree，并按绑定日期列降序只取一条，避免对全历史分区执行聚合扫描；原有 shop/date 与 BRIN 索引保留，不修改业务行。
 
 生产索引名为 `ix_profit_v2_latest_date_btree`，索引列仅 `earliest_ship_date`。对子分区先逐个 `CREATE INDEX CONCURRENTLY`，验证样本使用该索引，再完成其余分区并 `ATTACH PARTITION` 到 `CREATE INDEX ... ON ONLY public.profit_dws_daily_v2 USING btree (earliest_ship_date)` 的父索引。附着完成须核对父索引与全部子索引 `indisvalid/indisready`；未来分区由父索引约束自动创建对应索引。
 

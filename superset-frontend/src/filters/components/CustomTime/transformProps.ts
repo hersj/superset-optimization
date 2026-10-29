@@ -27,7 +27,7 @@ export default function transformProps(chartProps: ChartProps) {
   const data = queriesData?.[0]?.data || [];
   let latestDataDate: string | null | undefined;
   if (formData.datasource && formData.groupby?.length) {
-    const value = data[0]?.latest_date;
+    const value = data[0]?.[formData.groupby[0]];
     const parsed =
       typeof value === 'string' || typeof value === 'number'
         ? new Date(value)

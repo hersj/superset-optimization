@@ -30,7 +30,7 @@ test.each([
       width: 320,
       height: 32,
       formData: { datasource: '184__table', groupby: ['biz_day'] },
-      queriesData: [{ data: [{ latest_date: value }] }],
+      queriesData: [{ data: [{ biz_day: value }] }],
     }),
   );
   expect(result).toHaveProperty('latestDataDate', expected);

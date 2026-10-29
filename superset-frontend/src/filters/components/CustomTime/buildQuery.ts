@@ -17,7 +17,6 @@
  * under the License.
  */
 import { buildQueryContext, QueryFormData } from '@superset-ui/core';
-import { GenericDataType } from '@apache-superset/core/common';
 import {
   getConfiguredCalendarStartDate,
   getProfitDataEndDate,
@@ -48,21 +47,10 @@ export default function buildQuery(formData: QueryFormData) {
         ? [
             {
               ...baseQuery,
-              columns: [],
+              columns: [column],
               granularity: column,
               time_range: sourceRange,
-              metrics: [
-                {
-                  expressionType: 'SIMPLE',
-                  aggregate: 'MAX',
-                  column: {
-                    column_name: column,
-                    type_generic: GenericDataType.Temporal,
-                  },
-                  hasCustomLabel: true,
-                  label: 'latest_date',
-                },
-              ],
+              metrics: [],
               filters: [
                 ...(baseQuery.filters || []),
                 {
@@ -71,7 +59,7 @@ export default function buildQuery(formData: QueryFormData) {
                   val: sourceRange,
                 },
               ],
-              orderby: [],
+              orderby: [[column, false]],
               is_timeseries: false,
               row_limit: 1,
               time_offsets: [],

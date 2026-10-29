@@ -37,19 +37,13 @@ test('requests one maximum date within the existing business safety boundary', (
   expect(context.queries).toHaveLength(1);
   expect(context.queries[0]).toEqual(
     expect.objectContaining({
-      columns: [],
+      columns: ['biz_day'],
+      metrics: [],
+      orderby: [['biz_day', false]],
       granularity: 'biz_day',
       time_range: '2022-01-01 : 2026-10-28',
       row_limit: 1,
       is_timeseries: false,
-      metrics: [
-        expect.objectContaining({
-          aggregate: 'MAX',
-          expressionType: 'SIMPLE',
-          column: expect.objectContaining({ column_name: 'biz_day' }),
-          label: 'latest_date',
-        }),
-      ],
       filters: [
         {
           col: 'biz_day',

@@ -52,7 +52,7 @@ beforeEach(() => {
   request.mockReset();
   request.mockResolvedValue({
     response: { status: 200 },
-    json: { result: [{ data: [{ latest_date: '2026-10-20' }] }] },
+    json: { result: [{ data: [{ biz_day: '2026-10-20' }] }] },
   } as Awaited<ReturnType<typeof getChartDataRequest>>);
 });
 
@@ -129,7 +129,7 @@ test('loads an unopened date filter freshly without requerying for a historical 
 test('an empty source uses the existing error presentation and never clears a saved selection', async () => {
   request.mockResolvedValueOnce({
     response: { status: 200 },
-    json: { result: [{ data: [{ latest_date: null }] }] },
+    json: { result: [{ data: [] }] },
   } as Awaited<ReturnType<typeof getChartDataRequest>>);
   const { tree, onChange } = fixture();
   render(tree());
