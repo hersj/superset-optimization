@@ -3007,6 +3007,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         - 流程：先解析列、验证模板没有移除该过滤，再严格解析所有区间，复用 get_time_filter 按数据源方言生成谓词。
         - 边界：缺列/非日期列/非法日期/SQL模板移除/相对time_shift均拒绝，不能忽略过滤或替换为包络。
         - 副作用与依赖：只构造既有查询；后续执行与权限/数据库生命周期不变，不增加查询或缓存对象。
+        - 比较宏可将外层日期限定为选中日期加前期；指标内仍排除空档，其它过滤和RLS不变。
         - 不变量：任何坏项使整个请求失败；SQL空档记录与RLS范围外记录不能进入聚合。
         - 验证：helpers_test 点选测试实际执行 SQLite 数据、RLS、空集、非法列及完整比较处理链。
         """
@@ -3055,6 +3056,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         applied_template_filters: list[str] = []
         template_kwargs["removed_filters"] = removed_filters
         template_kwargs["applied_filters"] = applied_template_filters
+        time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] = {}
+        template_kwargs["time_filter_overrides"] = time_filter_overrides
         template_processor = self.get_template_processor(**template_kwargs)
         prequeries: list[str] = []
         orderby = orderby or []
@@ -3300,6 +3303,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             should_skip_time_filter = (
                 dttm_col.column_name in removed_filters
                 or utils.DTTM_ALIAS in removed_filters
+                or dttm_col.column_name in time_filter_overrides
             )
 
             if not should_skip_time_filter:
@@ -3569,7 +3573,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 "without a relative shift"
                             )
                         try:
-                            selected_ranges = parse_selected_time_ranges(val)
+                            selected_ranges = (
+                                time_filter_overrides[col_obj.column_name]
+                                if col_obj.column_name in time_filter_overrides
+                                else parse_selected_time_ranges(val)
+                            )
                         except ValueError as ex:
                             raise QueryObjectValidationError(str(ex)) from ex
                         target_clause_list.append(

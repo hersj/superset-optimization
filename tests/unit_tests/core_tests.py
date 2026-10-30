@@ -233,3 +233,45 @@ def test_get_time_filter_status_no_temporal_col():
             }
         ],
     )
+
+
+@pytest.mark.parametrize("source", ["query", "extra_form_data", "extra_filters"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "selected", [["2026-10-02 : 2026-10-03", "2026-10-27 : 2026-10-28"], []]
+)
+def test_point_selection_does_not_gain_a_scalar_envelope(source, reverse, selected):
+    from superset.utils.core import merge_extra_filters, simple_filter_to_adhoc
+
+    point = {"col": "biz_day", "op": "TEMPORAL_RANGE", "val": selected}
+    placeholder = {"col": "biz_day", "op": "TEMPORAL_RANGE", "val": "No filter"}
+    form = {
+        "time_range": "2026-10-02 : 2026-10-28",
+        "adhoc_filters": [simple_filter_to_adhoc(placeholder)],
+    }
+    if source == "query":
+        form["adhoc_filters"].append(simple_filter_to_adhoc(point))
+        if reverse:
+            form["adhoc_filters"].reverse()
+    else:
+        form[source] = {"filters": [point]} if source == "extra_form_data" else [point]
+    merge_extra_filters(form)
+    filters = [f for f in form["adhoc_filters"] if f.get("subject") == "biz_day"]
+    assert len(filters) == 1
+    assert filters[0]["comparator"] == selected
+    assert form["time_range"] == "2026-10-02 : 2026-10-28"
+
+
+def test_continuous_time_override_keeps_existing_semantics():
+    from superset.utils.core import merge_extra_filters, simple_filter_to_adhoc
+
+    form = {
+        "time_range": "2026-10-02 : 2026-10-28",
+        "adhoc_filters": [
+            simple_filter_to_adhoc(
+                {"col": "biz_day", "op": "TEMPORAL_RANGE", "val": "No filter"}
+            )
+        ],
+    }
+    merge_extra_filters(form)
+    assert form["adhoc_filters"][0]["comparator"] == "2026-10-02 : 2026-10-28"

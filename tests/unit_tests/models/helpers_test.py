@@ -2349,3 +2349,109 @@ def test_personal_date_cohort_real_base_axis_compiles_postgres(database, grain):
     )
     assert "2026-10-07" in sql
     assert "2026-10-08" in sql
+
+
+@pytest.mark.parametrize(
+    "selected,shop_a,expected",
+    [
+        (["2026-01-12 : 2026-01-13", "2026-01-10 : 2026-01-11"], 10, [(40,)]),
+        (
+            [
+                "2026-01-10 : 2026-01-11",
+                "2026-01-10 : 2026-01-11",
+                "2026-01-12 : 2026-01-13",
+            ],
+            10,
+            [(40,)],
+        ),
+        ([], 10, []),
+        (["2026-01-10 : 2026-01-11", "2026-01-12 : 2026-01-13"], 9, []),
+    ],
+)
+def test_selected_day_growth_keeps_gaps_rls_and_thresholds(
+    database, selected, shop_a, expected
+):
+    from datetime import datetime
+    from pathlib import Path
+    from runpy import run_path
+
+    from sqlalchemy import text
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.utils import json
+
+    with database.get_sqla_engine() as engine:
+        engine.raw_connection().create_function("btrim", 1, lambda value: value.strip())
+        engine.execute(
+            text(
+                "CREATE TABLE growth (earliest_ship_date DATETIME, shop TEXT, "
+                "kk_sku TEXT, shipped_num INTEGER)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO growth VALUES "
+                "('2026-01-08 00:00:00','A','sku',:previous),"
+                "('2026-01-09 00:00:00','A','sku',:previous),"
+                "('2026-01-10 00:00:00','A','sku',30),"
+                "('2026-01-11 00:00:00','A','sku',10000),"
+                "('2026-01-12 00:00:00','A','sku',30),"
+                "('2026-01-10 00:00:00','B','sku',9000)"
+            ),
+            {"previous": shop_a},
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="growth",
+        columns=[
+            TableColumn(
+                column_name="earliest_ship_date", type="DATETIME", is_dttm=True
+            ),
+            TableColumn(column_name="shop", type="TEXT"),
+            TableColumn(column_name="kk_sku", type="TEXT"),
+            TableColumn(column_name="shipped_num", type="INTEGER"),
+        ],
+    )
+    # Migration leaves continuous SQL verbatim; this query exercises its point branch.
+    old = {
+        "metrics": [
+            {
+                "label": "销量增量",
+                "expressionType": "SQL",
+                "sqlExpression": "get_time_filter metric",
+            }
+        ],
+        "adhoc_filters": [
+            {
+                "expressionType": "SQL",
+                "clause": clause,
+                "sqlExpression": "get_time_filter " + clause,
+            }
+            for clause in ["WHERE", "HAVING"]
+        ],
+    }
+    runner = (
+        Path(__file__).parents[3] / "deploy/selected-time-calendar/update_metrics.py"
+    )
+    params, _ = run_path(str(runner))["rewrite"](774, json.dumps(old), "{}")
+    params = json.loads(params)
+    with patch.object(
+        table, "get_sqla_row_level_filters", return_value=[text("shop='A'")]
+    ):
+        query = table.get_sqla_query(
+            columns=[],
+            metrics=params["metrics"],
+            is_timeseries=False,
+            granularity="earliest_ship_date",
+            from_dttm=datetime(2026, 1, 10),
+            to_dttm=datetime(2026, 1, 13),
+            filter=[
+                {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": selected}
+            ],
+            extras={
+                "where": params["adhoc_filters"][0]["sqlExpression"],
+                "having": params["adhoc_filters"][1]["sqlExpression"],
+            },
+        )
+        with database.get_sqla_engine() as engine:
+            assert engine.execute(query.sqla_query).fetchall() == expected

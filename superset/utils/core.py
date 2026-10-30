@@ -1100,6 +1100,39 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     time_range = form_data.get("time_range")
     chart_has_granularity_sqla = bool(form_data.get("granularity_sqla"))
 
+    point_columns = {
+        flt.get("subject")
+        for flt in adhoc_filters
+        if flt.get("operator") == FilterOperator.TEMPORAL_RANGE
+        and isinstance(flt.get("comparator"), list)
+    }
+    point_columns.update(
+        flt.get("col")
+        for flt in form_data.get("extra_filters", [])
+        if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+        and isinstance(flt.get("val"), list)
+    )
+    # A chart's unfiltered placeholder must not become a second, scalar envelope.
+    adhoc_filters[:] = [
+        flt
+        for flt in adhoc_filters
+        if not (
+            flt.get("operator") == FilterOperator.TEMPORAL_RANGE
+            and flt.get("subject") in point_columns
+            and flt.get("comparator") == NO_TIME_RANGE
+        )
+    ]
+    if "extra_filters" in form_data:
+        form_data["extra_filters"] = [
+            flt
+            for flt in form_data["extra_filters"]
+            if not (
+                flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                and flt.get("col") in point_columns
+                and flt.get("val") == NO_TIME_RANGE
+            )
+        ]
+
     temporal_filters = [
         adhoc_filter
         for adhoc_filter in adhoc_filters
@@ -1174,7 +1207,10 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif filtr["val"]:
+            elif filtr["val"] or (
+                filtr.get("op") == FilterOperator.TEMPORAL_RANGE
+                and isinstance(filtr["val"], list)
+            ):
                 # Merge column filters
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
                     # Check if the filter already exists

@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache, partial
 from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
 
@@ -142,6 +142,8 @@ class ExtraCache:
         database: Database | None = None,
         dialect: Dialect | None = None,
         table: SqlaTable | None = None,
+        query_filters: list[dict[str, Any]] | None = None,
+        time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ):
         self.extra_cache_keys = extra_cache_keys
         self.applied_filters = applied_filters if applied_filters is not None else []
@@ -149,6 +151,10 @@ class ExtraCache:
         self.database = database
         self.dialect = dialect
         self.table = table
+        self.query_filters = query_filters or []
+        self.time_filter_overrides = (
+            time_filter_overrides if time_filter_overrides is not None else {}
+        )
 
     def current_user_id(self, add_to_cache_keys: bool = True) -> int | None:
         """
@@ -554,21 +560,6 @@ class ExtraCache:
                 )
             except ValueError as ex:
                 raise SupersetTemplateException(str(ex)) from ex
-            predicate = or_(
-                false(),
-                *(
-                    self.table.get_time_filter(time_col, start, end)
-                    for start, end in ranges
-                ),
-            )
-            dialect = self.dialect or self.database.get_dialect()
-            sql = str(
-                predicate.compile(
-                    dialect=dialect, compile_kwargs={"literal_binds": True}
-                )
-            )
-            if dialect.identifier_preparer._double_percents:
-                sql = sql.replace("%%", "%")
             if flt:
                 if column not in self.applied_filters:
                     self.applied_filters.append(column)
@@ -578,7 +569,7 @@ class ExtraCache:
                     and column not in self.removed_filters
                 ):
                     self.removed_filters.append(column)
-            return f"({sql})"
+            return self._compile_time_ranges(time_col, ranges)
 
         from_expr, to_expr = get_since_until_from_time_range(time_range)
         if flt:
@@ -601,6 +592,71 @@ class ExtraCache:
             to_expr=_format_dttm(to_expr),
             time_range=time_range,
         )
+
+    def _compile_time_ranges(self, time_col: Any, ranges: Any) -> str:
+        predicate = or_(
+            false(),
+            *(
+                self.table.get_time_filter(time_col, start, end)
+                for start, end in ranges
+            ),
+        )
+        dialect = self.dialect or cast("Database", self.database).get_dialect()
+        sql = str(
+            predicate.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+        )
+        if dialect.identifier_preparer._double_percents:
+            sql = sql.replace("%%", "%")
+        return f"({sql})"
+
+    def get_selected_day_comparison(self, column: str) -> dict[str, Any] | None:
+        """Compare selected days with the equally long period before the first day.
+
+        Only this explicit comparison expands the outer time predicate to include
+        history; the current predicate keeps selection gaps out of the numerator.
+        Other filters and RLS remain in the normal query path. Continuous filters
+        return None so existing continuous comparison SQL can remain unchanged.
+        """
+        values = [
+            flt["val"]
+            for flt in self.query_filters
+            if flt.get("col") == column
+            and flt.get("op") == FilterOperator.TEMPORAL_RANGE
+            and isinstance(flt.get("val"), list)
+        ]
+        if not values:
+            return None
+        time_col = (
+            next(
+                (
+                    col
+                    for col in self.table.columns
+                    if col.column_name == column and col.is_dttm
+                ),
+                None,
+            )
+            if self.table
+            else None
+        )
+        if time_col is None or self.database is None:
+            raise SupersetTemplateException("Comparison requires a dataset time column")
+        try:
+            ranges = parse_selected_time_ranges(values[0])
+            if any(parse_selected_time_ranges(value) != ranges for value in values[1:]):
+                raise ValueError("Comparison requires matching selected time ranges")
+        except ValueError as ex:
+            raise SupersetTemplateException(str(ex)) from ex
+        days = sum((end - start).days for start, end in ranges)
+        previous = (
+            [(ranges[0][0] - timedelta(days=days), ranges[0][0])] if ranges else []
+        )
+        result = {
+            "days": days,
+            "current": self._compile_time_ranges(time_col, ranges),
+            "previous": self._compile_time_ranges(time_col, previous),
+        }
+        self.time_filter_overrides[column] = ranges + previous
+        return result
 
 
 def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -745,6 +801,7 @@ class BaseTemplateProcessor:
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
+        time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] | None = None,
         **kwargs: Any,
     ) -> None:
         self._database = database
@@ -758,6 +815,7 @@ class BaseTemplateProcessor:
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters
         self._removed_filters = removed_filters
+        self._time_filter_overrides = time_filter_overrides
         self._context: dict[str, Any] = {}
         self.env: Environment = SandboxedEnvironment(undefined=DebugUndefined)
         self.set_context(**kwargs)
@@ -887,6 +945,8 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
             database=self._database,
             dialect=self._database.get_dialect(),
             table=self._table,
+            query_filters=self._context.get("filter"),
+            time_filter_overrides=self._time_filter_overrides,
         )
 
         from_dttm = (
@@ -925,6 +985,9 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
                 "get_filters": partial(safe_proxy, extra_cache.get_filters),
                 "dataset": partial(safe_proxy, dataset_macro_with_context),
                 "get_time_filter": partial(safe_proxy, extra_cache.get_time_filter),
+                "get_selected_day_comparison": partial(
+                    safe_proxy, extra_cache.get_selected_day_comparison
+                ),
             }
         )
 

@@ -1797,3 +1797,34 @@ def test_undefined_template_variable_not_function(mocker: MockerFixture) -> None
 )
 def test_extra_cache_regex(sql: str, expected: bool) -> None:
     assert bool(ExtraCache.regex.search(sql)) is expected
+
+
+@pytest.mark.parametrize("value", ["2026-01-01 : 2026-02-01", [], ["bad"]])
+def test_selected_day_comparison_continuous_empty_and_invalid(value):
+    database = Database(database_name="isolated", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="comparison",
+        database=database,
+        columns=[TableColumn(column_name="dt", type="DATETIME", is_dttm=True)],
+    )
+    overrides = {}
+    cache = ExtraCache(
+        database=database,
+        table=table,
+        time_filter_overrides=overrides,
+        query_filters=[{"col": "dt", "op": "TEMPORAL_RANGE", "val": value}],
+    )
+    if value == ["bad"]:
+        with pytest.raises(SupersetTemplateException):
+            cache.get_selected_day_comparison("dt")
+        assert overrides == {}
+    elif isinstance(value, str):
+        assert cache.get_selected_day_comparison("dt") is None
+        assert overrides == {}
+    else:
+        assert cache.get_selected_day_comparison("dt") == {
+            "days": 0,
+            "current": "(0 = 1)",
+            "previous": "(0 = 1)",
+        }
+        assert overrides == {"dt": []}
