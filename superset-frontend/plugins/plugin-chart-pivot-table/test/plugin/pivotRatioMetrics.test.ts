@@ -94,3 +94,40 @@ test('keeps a ratio row when its displayed value is null so components reach tot
     ]),
   );
 });
+
+test('calendar averages request a separate full-selection denominator and keep helper labels unique', () => {
+  const configuration = getPivotRatioConfiguration({
+    daily: {
+      pivotRatioNumerator: 'SUM(shipped)',
+      pivotRatioDenominator: 'bucket_days',
+      pivotRatioTotalDenominator: 'selected_days',
+    },
+  });
+  expect(
+    new Set(configuration.helperMetrics.map(metric => metric.label)).size,
+  ).toBe(3);
+  const ratio = configuration.metricRatioComponents.daily;
+  const totalLabel = ratio.totalDenominatorLabel as string;
+  expect(totalLabel).toBe('__pivot_ratio_total_0');
+  const records = unpivotPivotTableData(
+    [
+      {
+        daily: 5,
+        [ratio.numeratorLabel]: 10,
+        [ratio.denominatorLabel]: 2,
+        [totalLabel]: 7,
+      },
+    ],
+    ['daily'],
+    configuration.metricRatioComponents,
+    'Metric',
+    undefined,
+    'date',
+  );
+  expect(records[0]).toEqual(
+    expect.objectContaining({
+      __pivotRatioTotalDays: 7,
+      __pivotRatioCalendarColumn: 'date',
+    }),
+  );
+});

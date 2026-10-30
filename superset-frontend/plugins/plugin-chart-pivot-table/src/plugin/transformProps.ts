@@ -52,6 +52,7 @@ import type { DimensionLabelConfig } from '../utils/dimensionLabelConfig';
 import {
   getPivotRatioConfiguration,
   PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION,
+  PIVOT_CALENDAR_AVERAGE_FUNCTION,
   PIVOT_RATIO_AGGREGATE_FUNCTION,
   type PivotRatioComponentLabels,
   type PivotRatioColumnConfig,
@@ -187,11 +188,13 @@ function getMetricAggregateFunctions(
       )
       .map(([metricName, config]) => [
         metricName,
-        metricRatioComponents[metricName]
-          ? config.pivotRatioUseAbsoluteNumerator
-            ? PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION
-            : PIVOT_RATIO_AGGREGATE_FUNCTION
-          : (config.pivotAggregateFunction as string),
+        metricRatioComponents[metricName]?.totalDenominatorLabel
+          ? PIVOT_CALENDAR_AVERAGE_FUNCTION
+          : metricRatioComponents[metricName]
+            ? config.pivotRatioUseAbsoluteNumerator
+              ? PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION
+              : PIVOT_RATIO_AGGREGATE_FUNCTION
+            : (config.pivotAggregateFunction as string),
       ]),
   );
 }
@@ -386,9 +389,10 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     }
   }
   const helperLabels = Object.values(metricRatioComponents).flatMap(
-    ({ numeratorLabel, denominatorLabel }) => [
+    ({ numeratorLabel, denominatorLabel, totalDenominatorLabel }) => [
       numeratorLabel,
       denominatorLabel,
+      ...(totalDenominatorLabel ? [totalDenominatorLabel] : []),
     ],
   );
   const data = period
@@ -528,6 +532,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     currencyFormats: mergedCurrencyFormats,
     metricAggregateFunctions,
     metricRatioComponents,
+    calendarTimeColumn: temporalDimensions[0],
     metricLayoutState: {
       ordered_metric_ids: reconciledMetricLayout.orderedMetricIds,
       hidden_metric_ids: reconciledMetricLayout.hiddenMetricIds,

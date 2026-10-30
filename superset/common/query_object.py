@@ -337,6 +337,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return False
 
     def _sanitize_filters(self) -> None:
+        from superset.connectors.sqla.models import SqlaTable
         from superset.jinja_context import get_template_processor
 
         needs_transpilation = self.extras.get("transpile_to_dialect", False)
@@ -346,7 +347,13 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             if clause and self.datasource:
                 try:
                     database = self.datasource.database
-                    processor = get_template_processor(database=database)
+                    processor = get_template_processor(
+                        database=database,
+                        table=self.datasource
+                        if isinstance(self.datasource, SqlaTable)
+                        else None,
+                        filter=self.filter,
+                    )
                     try:
                         clause = processor.process_template(clause, force=True)
                     except TemplateError as ex:

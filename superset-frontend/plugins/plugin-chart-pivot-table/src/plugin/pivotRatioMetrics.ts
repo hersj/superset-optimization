@@ -23,16 +23,21 @@ export const PIVOT_RATIO_AGGREGATE_FUNCTION = 'Ratio of sums';
 export const PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION = 'Absolute ratio of sums';
 export const PIVOT_RATIO_NUMERATOR_FIELD = '__pivotRatioNumerator';
 export const PIVOT_RATIO_DENOMINATOR_FIELD = '__pivotRatioDenominator';
+export const PIVOT_CALENDAR_AVERAGE_FUNCTION = 'Calendar daily average';
+export const PIVOT_TOTAL_DAYS_FIELD = '__pivotRatioTotalDays';
+export const PIVOT_CALENDAR_COLUMN_FIELD = '__pivotRatioCalendarColumn';
 
 export type PivotRatioColumnConfig = {
   pivotRatioNumerator?: string;
   pivotRatioDenominator?: string;
+  pivotRatioTotalDenominator?: string;
   pivotRatioUseAbsoluteNumerator?: boolean;
 };
 
 export type PivotRatioComponentLabels = {
   numeratorLabel: string;
   denominatorLabel: string;
+  totalDenominatorLabel?: string;
 };
 
 export type PivotRatioConfiguration = {
@@ -50,21 +55,28 @@ export function unpivotPivotTableData(
   metricRatioComponents: Record<string, PivotRatioComponentLabels>,
   metricKey: string,
   currencyCodeColumn?: string,
+  calendarTimeColumn?: string,
 ) {
   return data.flatMap(record =>
     metricNames
-      .map(name => ({
-        ...record,
-        [metricKey]: name,
-        value: record[name],
-        [PIVOT_RATIO_NUMERATOR_FIELD]: metricRatioComponents[name]
-          ? record[metricRatioComponents[name].numeratorLabel]
-          : undefined,
-        [PIVOT_RATIO_DENOMINATOR_FIELD]: metricRatioComponents[name]
-          ? record[metricRatioComponents[name].denominatorLabel]
-          : undefined,
-        __currencyColumn: currencyCodeColumn,
-      }))
+      .map(name => {
+        const components = metricRatioComponents[name];
+        const totalLabel = components?.totalDenominatorLabel;
+        return {
+          ...record,
+          [metricKey]: name,
+          value: record[name],
+          [PIVOT_RATIO_NUMERATOR_FIELD]: components
+            ? record[components.numeratorLabel]
+            : undefined,
+          [PIVOT_RATIO_DENOMINATOR_FIELD]: components
+            ? record[components.denominatorLabel]
+            : undefined,
+          [PIVOT_TOTAL_DAYS_FIELD]: totalLabel ? record[totalLabel] : undefined,
+          [PIVOT_CALENDAR_COLUMN_FIELD]: calendarTimeColumn,
+          __currencyColumn: currencyCodeColumn,
+        };
+      })
       .filter(
         record =>
           record.value !== null ||
@@ -90,6 +102,7 @@ const createHelperMetric = (
  * - 输出契约：交互式图表查询返回不展示的 AdhocMetric 查询项，以及“可见指标标签 -> 分子结果列/分母结果列”的映射；未配置率指标时返回空数组与空映射，旧图表查询保持不变；CSV/XLSX/原始 JSON 下载不附加内部列。
  * - 处理流程：按 column_config 的稳定遍历顺序筛选完整配置，为每个率指标生成短且保留前缀的内部结果列，将分子、分母表达式跨角色去重后加入同一次交互式图表查询，并把结果列映射交给前端聚合器；展开查询结果时，率指标即使展示值为 NULL 也保留其组件记录。
  * - 业务规则：率指标的小计和总计必须为范围内 SUM(分子) / SUM(分母)，不能平均明细率；费用率可配置为 ABS(SUM(有符号分子)) / SUM(分母)，禁止先对每个时间桶取 ABS 再相加；ROI 等利润率默认保留正负号；普通 Sum、Average 等指标继续使用原聚合规则；显式率配置优先于 pivotAggregateFunction。
+ * - 日历日均：配置 pivotRatioTotalDenominator 时，日期桶使用桶天数，小计/总计使用完整所选日历天数；天数不随部门或LT重复累加。
  * - 状态与副作用：仅扩展交互式图表查询的 SELECT 聚合列和前端内存记录，不写数据库、不新增查询次数、不把辅助列渲染或导出成用户指标。
  * - 外部依赖：依赖 Superset buildQueryContext 执行 AdhocMetric SQL、查询响应保留自定义标签，以及 PivotData 对同一范围记录逐条 push 的既有行为。
  * - 异常与边界：空白、不完整或已从图表移除的指标配置被忽略；组件 NULL 按 SQL SUM 规则忽略；聚合后分母为 0 时显示空值；SQL 表达式非法时沿用图表查询原有错误，不静默改写或降级为错误平均值。
@@ -122,7 +135,7 @@ export function getPivotRatioConfiguration(
     // 同一 SQL 即使跨分子/分母角色出现也只查询一次。
     const getOrCreateHelperLabel = (
       sqlExpression: string,
-      role: 'num' | 'den',
+      role: 'num' | 'den' | 'total',
     ) => {
       const existingLabel = helperLabelsBySql.get(sqlExpression);
       if (existingLabel) {
@@ -135,11 +148,19 @@ export function getPivotRatioConfiguration(
     };
     const numeratorLabel = getOrCreateHelperLabel(numerator, 'num');
     const denominatorLabel = getOrCreateHelperLabel(denominator, 'den');
-    ratioIndex += 1;
     metricRatioComponents[metricName] = {
       numeratorLabel,
       denominatorLabel,
+      ...(config.pivotRatioTotalDenominator?.trim()
+        ? {
+            totalDenominatorLabel: getOrCreateHelperLabel(
+              config.pivotRatioTotalDenominator.trim(),
+              'total',
+            ),
+          }
+        : {}),
     };
+    ratioIndex += 1;
   });
 
   return { helperMetrics, metricRatioComponents };

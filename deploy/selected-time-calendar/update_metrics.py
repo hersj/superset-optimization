@@ -38,50 +38,69 @@ CHARTS = {
 TEMPLATE = Path(__file__).with_name("calendar_days.sql")
 
 
+def growth_replacements(data: dict[str, Any]) -> dict[str, str]:
+    current = (
+        "SUM(CASE WHEN {{ comparison.current }} "
+        "THEN COALESCE(shipped_num,0) ELSE 0 END)"
+    )
+    previous = (
+        "SUM(CASE WHEN {{ comparison.previous }} "
+        "THEN COALESCE(shipped_num,0) ELSE 0 END)"
+    )
+    growth = next(metric for metric in data["metrics"] if metric["label"] == "销量增量")
+    expressions = [(growth["sqlExpression"], current + " - " + previous)]
+    for flt in data["adhoc_filters"]:
+        if flt.get("expressionType") != "SQL":
+            continue
+        if flt["clause"] == "WHERE":
+            new = "kk_sku IS NOT NULL AND NULLIF(btrim(kk_sku),'') IS NOT NULL"
+        else:
+            new = (
+                "COUNT(DISTINCT earliest_ship_date)=2*{{ comparison.days }} AND "
+                + previous
+                + ">=20 AND "
+                + current
+                + ">"
+                + previous
+            )
+        expressions.append((flt["sqlExpression"], new))
+    assert len(expressions) == 3, 774
+    prefix = (
+        "{% set comparison = "
+        "get_selected_day_comparison('earliest_ship_date') %}"
+        "{% if comparison is not none %}"
+    )
+    replacements = {}
+    for old, new in expressions:
+        assert "get_time_filter" in old
+        if old.startswith(prefix):
+            original = old.split("{% else %}", 1)[1][: -len("{% endif %}")]
+            replacements[original] = old
+        else:
+            replacements[old] = prefix + new + "{% else %}" + old + "{% endif %}"
+    return replacements
+
+
+def replace_sql_copies(value: Any, replacements: dict[str, str]) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: replace_sql_copies(item, replacements) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [replace_sql_copies(item, replacements) for item in value]
+    if isinstance(value, str):
+        for old, new in replacements.items():
+            if new not in value:
+                value = value.replace(old, new)
+    return value
+
+
 def rewrite(chart_id: int, params: str, query_context: str) -> tuple[str, str]:
-    """Replace exact SQL copies, preserving chart controls and helper metric labels."""
+    """Update embedded SQL copies and calendar totals, preserving other controls."""
     data = json.loads(params)
     replacements = {}
     if chart_id == 774:
-        current = (
-            "SUM(CASE WHEN {{ comparison.current }} "
-            "THEN COALESCE(shipped_num,0) ELSE 0 END)"
-        )
-        previous = (
-            "SUM(CASE WHEN {{ comparison.previous }} "
-            "THEN COALESCE(shipped_num,0) ELSE 0 END)"
-        )
-        growth = next(
-            metric for metric in data["metrics"] if metric["label"] == "销量增量"
-        )
-        expressions = [(growth["sqlExpression"], current + " - " + previous)]
-        for flt in data["adhoc_filters"]:
-            if flt.get("expressionType") != "SQL":
-                continue
-            if flt["clause"] == "WHERE":
-                new = "kk_sku IS NOT NULL AND NULLIF(btrim(kk_sku),'') IS NOT NULL"
-            else:
-                new = (
-                    "COUNT(DISTINCT earliest_ship_date)=2*{{ comparison.days }} AND "
-                    + previous
-                    + ">=20 AND "
-                    + current
-                    + ">"
-                    + previous
-                )
-            expressions.append((flt["sqlExpression"], new))
-        assert len(expressions) == 3, chart_id
-        for old, new in expressions:
-            assert "get_time_filter" in old, chart_id
-            replacements[old] = (
-                "{% set comparison = "
-                "get_selected_day_comparison('earliest_ship_date') %}"
-                "{% if comparison is not none %}"
-                + new
-                + "{% else %}"
-                + old
-                + "{% endif %}"
-            )
+        replacements = growth_replacements(data)
     else:
         column = "biz_day" if CHARTS[chart_id] == 184 else "earliest_ship_date"
         days = TEMPLATE.read_text().replace("__TIME_COLUMN__", column)
@@ -96,17 +115,41 @@ def rewrite(chart_id: int, params: str, query_context: str) -> tuple[str, str]:
             replacements[old] = numerator if metric["label"] == "日均销量" else days
         assert len(replacements) == 2, chart_id
 
-    def replace(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {key: replace(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [replace(item) for item in value]
-        return replacements.get(value, value) if isinstance(value, str) else value
-
-    return (
-        json.dumps(replace(data)),
-        json.dumps(replace(json.loads(query_context))),
+    updated, context = (
+        replace_sql_copies(data, replacements),
+        replace_sql_copies(json.loads(query_context), replacements),
     )
+    if chart_id != 774:
+        daily = updated.setdefault("column_config", {}).setdefault("日均销量", {})
+        daily.setdefault("pivotRatioNumerator", "SUM(COALESCE(shipped_num, 0))")
+        daily["pivotRatioDenominator"] = days
+        daily["pivotRatioTotalDenominator"] = (
+            "{% set total_calendar_days = true %}" + days
+        )
+        active = {m["label"] if isinstance(m, dict) else m for m in updated["metrics"]}
+        ratios = [
+            name
+            for name, config in updated["column_config"].items()
+            if name in active
+            and (config.get("pivotRatioNumerator") or "").strip()
+            and (config.get("pivotRatioDenominator") or "").strip()
+        ]
+        label = "__pivot_ratio_total_" + str(ratios.index("日均销量"))
+        helper = {
+            "expressionType": "SQL",
+            "hasCustomLabel": True,
+            "label": label,
+            "sqlExpression": daily["pivotRatioTotalDenominator"].strip(),
+        }
+        for query in context.get("queries", []):
+            query["metrics"] = [
+                m
+                for m in query["metrics"]
+                if not (isinstance(m, dict) and m.get("label") == label)
+            ] + [helper]
+        if context.get("form_data"):
+            context["form_data"]["column_config"] = updated["column_config"]
+    return json.dumps(updated), json.dumps(context)
 
 
 def main() -> None:

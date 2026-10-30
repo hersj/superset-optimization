@@ -68,3 +68,50 @@ def test_daily_average_replaces_all_copies_and_keeps_chart_controls(chart_id, co
         k: v for k, v in params.items() if k not in ("metrics", "column_config")
     }
     assert new["metrics"][2] == params["metrics"][2]
+
+    total = new["column_config"]["日均销量"]["pivotRatioTotalDenominator"]
+    assert total == "{% set total_calendar_days = true %}" + denominator
+    assert new_context["queries"][0]["metrics"][-1]["sqlExpression"] == total.strip()
+    assert new_context["queries"][0]["metrics"][-1]["label"] == "__pivot_ratio_total_0"
+    again = run_path(str(RUNNER))["rewrite"](chart_id, a, b)
+    assert [json.loads(value) for value in again] == [new, new_context]
+
+
+def test_growth_rewrites_wrapped_where_having_and_is_idempotent():
+    metric = {"label": "销量增量", "sqlExpression": "get_time_filter metric"}
+    filters = [
+        {
+            "expressionType": "SQL",
+            "clause": clause,
+            "sqlExpression": "get_time_filter " + clause,
+        }
+        for clause in ["WHERE", "HAVING"]
+    ]
+    params = {"metrics": [metric], "adhoc_filters": filters}
+    context = {
+        "form_data": params,
+        "queries": [
+            {
+                "metrics": [metric],
+                "extras": {
+                    "where": "(" + filters[0]["sqlExpression"] + ")",
+                    "having": "(" + filters[1]["sqlExpression"] + ")",
+                },
+            }
+        ],
+    }
+    rewrite = run_path(str(RUNNER))["rewrite"]
+    first = rewrite(774, json.dumps(params), json.dumps(context))
+    new, ctx = [json.loads(value) for value in first]
+    assert (
+        ctx["queries"][0]["extras"]["where"]
+        == "(" + new["adhoc_filters"][0]["sqlExpression"] + ")"
+    )
+    assert (
+        ctx["queries"][0]["extras"]["having"]
+        == "(" + new["adhoc_filters"][1]["sqlExpression"] + ")"
+    )
+    # Also repair the partially migrated context produced by the first release.
+    partial = json.dumps(new), json.dumps(context)
+    assert [json.loads(value) for value in rewrite(774, *partial)] == [new, ctx]
+    assert [json.loads(value) for value in rewrite(774, *first)] == [new, ctx]

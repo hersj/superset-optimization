@@ -351,3 +351,25 @@ test.each([{ row_offset: 1 }, { series_limit: 2 }, { limit: 2 }])(
     );
   },
 );
+
+test('calendar totals add the full-selection day helper to the same query', () => {
+  const context = buildQuery({
+    ...formData,
+    column_config: {
+      metric1: {
+        pivotRatioNumerator: 'SUM(shipped)',
+        pivotRatioDenominator: 'bucket_days',
+        pivotRatioTotalDenominator: 'selected_days',
+      },
+    },
+  } as PivotTableQueryFormData);
+  expect(context.queries).toHaveLength(1);
+  expect(context.queries[0].metrics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        label: '__pivot_ratio_total_0',
+        sqlExpression: 'selected_days',
+      }),
+    ]),
+  );
+});

@@ -30,7 +30,7 @@ permissions and limitations under the License.
   'P1Y': ("DATE_TRUNC('year', MIN(__TIME_COLUMN__))", '1 year'),
   'P1Y_FISCAL': ("DATE_TRUNC('year', MIN(__TIME_COLUMN__) - INTERVAL '3 months') + INTERVAL '3 months'", '1 year')
 } %}
-{% if axis.present %}
+{% if axis.present and not (total_calendar_days | default(false)) %}
   {% set bucket, span = buckets[time_grain | default('P1D', true)] %}
   {% set bucket_start = '(' ~ bucket ~ ')::date' %}
   {% set bucket_end = '(' ~ bucket ~ " + INTERVAL '" ~ span ~ "')::date" %}

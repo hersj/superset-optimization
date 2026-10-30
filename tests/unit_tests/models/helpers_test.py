@@ -253,7 +253,10 @@ def test_point_ranges_survive_query_context_factory(
         ],
         granularity=legacy_granularity,
         time_range=envelope,
-        filters=[{"col": "event_date", "op": "TEMPORAL_RANGE", "val": selected}],
+        filters=[
+            {"col": "event_date", "op": "TEMPORAL_RANGE", "val": selected},
+            {"col": "event_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+        ],
     )
     with (
         patch(
@@ -2368,8 +2371,9 @@ def test_personal_date_cohort_real_base_axis_compiles_postgres(database, grain):
         (["2026-01-10 : 2026-01-11", "2026-01-12 : 2026-01-13"], 9, []),
     ],
 )
+@pytest.mark.parametrize("placeholder_first", [False, True])
 def test_selected_day_growth_keeps_gaps_rls_and_thresholds(
-    database, selected, shop_a, expected
+    database, selected, shop_a, expected, placeholder_first
 ):
     from datetime import datetime
     from pathlib import Path
@@ -2435,6 +2439,38 @@ def test_selected_day_growth_keeps_gaps_rls_and_thresholds(
     )
     params, _ = run_path(str(runner))["rewrite"](774, json.dumps(old), "{}")
     params = json.loads(params)
+    from superset.common.query_context_factory import QueryContextFactory
+
+    filters = [
+        {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": selected},
+        {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+    ]
+    if placeholder_first:
+        filters.reverse()
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [],
+                    "metrics": params["metrics"],
+                    "filters": filters,
+                    "extras": {
+                        "where": "("
+                        + params["adhoc_filters"][0]["sqlExpression"]
+                        + ")",
+                        "having": "("
+                        + params["adhoc_filters"][1]["sqlExpression"]
+                        + ")",
+                    },
+                }
+            ],
+            form_data={"x_axis": "kk_sku"},
+        )
+    query_object = context.queries[0]
+    query_object.validate()
     with patch.object(
         table, "get_sqla_row_level_filters", return_value=[text("shop='A'")]
     ):
@@ -2448,10 +2484,7 @@ def test_selected_day_growth_keeps_gaps_rls_and_thresholds(
             filter=[
                 {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": selected}
             ],
-            extras={
-                "where": params["adhoc_filters"][0]["sqlExpression"],
-                "having": params["adhoc_filters"][1]["sqlExpression"],
-            },
+            extras=query_object.extras,
         )
         with database.get_sqla_engine() as engine:
             assert engine.execute(query.sqla_query).fetchall() == expected

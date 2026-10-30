@@ -27,6 +27,11 @@ const aggregatorsFactory = (valueFormatter = formatter) => ({
   Sum: aggregatorTemplates.sum(valueFormatter),
   Average: aggregatorTemplates.average(valueFormatter),
   'Ratio of sums': aggregatorTemplates.sumOverSum(valueFormatter),
+  'Calendar daily average': aggregatorTemplates.sumOverSum(
+    valueFormatter,
+    false,
+    true,
+  ),
   'Absolute ratio of sums': aggregatorTemplates.sumOverSum(
     valueFormatter,
     true,
@@ -129,4 +134,106 @@ test('uses metric-specific aggregation when a metric overrides the chart default
   expect(pivotData.getAggregator(['A'], ['sales']).value()).toBe(300);
   expect(pivotData.getAggregator(['A'], ['rate']).value()).toBeCloseTo(0.15);
   expect(pivotData.getAggregator([], ['rate']).value()).toBeCloseTo(0.15);
+});
+
+const calendarRows = [
+  {
+    day: '2026-10-02',
+    department: 'A',
+    numerator: 10,
+    denominator: 1,
+    __pivotRatioTotalDays: 2,
+    __pivotRatioCalendarColumn: 'day',
+  },
+  {
+    day: '2026-10-27',
+    department: 'A',
+    numerator: 30,
+    denominator: 1,
+    __pivotRatioTotalDays: 2,
+    __pivotRatioCalendarColumn: 'day',
+  },
+  {
+    day: '2026-10-02',
+    department: 'B',
+    numerator: 20,
+    denominator: 1,
+    __pivotRatioTotalDays: 2,
+    __pivotRatioCalendarColumn: 'day',
+  },
+];
+
+test.each([
+  [['department', 'day'], []],
+  [['day', 'department'], []],
+  [['department'], ['day']],
+  [['day'], ['department']],
+  [['department'], []],
+])(
+  'calendar total counts dates once across dimensions and layouts: %j %j',
+  (rows, cols) => {
+    const pivot = new PivotData(
+      {
+        data: calendarRows,
+        rows,
+        cols,
+        vals: ['numerator', 'denominator'],
+        aggregatorName: 'Calendar daily average',
+        aggregatorsFactory,
+        defaultFormatter: formatter,
+      },
+      { rowEnabled: true, colEnabled: true },
+    );
+    expect(pivot.getAggregator([], []).value()).toBe(30);
+  },
+);
+
+test('calendar subtotals count selected dates with no records for that department', () => {
+  const create = (rows: string[]) =>
+    new PivotData(
+      {
+        data: calendarRows,
+        rows,
+        cols: [],
+        vals: ['numerator', 'denominator'],
+        aggregatorName: 'Calendar daily average',
+        aggregatorsFactory,
+        defaultFormatter: formatter,
+      },
+      { rowEnabled: true },
+    );
+  const departments = create(['department', 'day']);
+  expect(departments.getAggregator(['A'], []).value()).toBe(20);
+  expect(departments.getAggregator(['B'], []).value()).toBe(10);
+  expect(departments.getAggregator(['B', '2026-10-02'], []).value()).toBe(20);
+  const dates = create(['day', 'department']);
+  expect(dates.getAggregator(['2026-10-02'], []).value()).toBe(30);
+  expect(dates.getAggregator(['2026-10-27'], []).value()).toBe(30);
+  const monthly = new PivotData({
+    data: [
+      {
+        day: '2026-10',
+        department: 'A',
+        numerator: 40,
+        denominator: 2,
+        __pivotRatioTotalDays: 2,
+        __pivotRatioCalendarColumn: 'day',
+      },
+      {
+        day: '2026-10',
+        department: 'B',
+        numerator: 20,
+        denominator: 2,
+        __pivotRatioTotalDays: 2,
+        __pivotRatioCalendarColumn: 'day',
+      },
+    ],
+    rows: ['day', 'department'],
+    cols: [],
+    vals: ['numerator', 'denominator'],
+    aggregatorName: 'Calendar daily average',
+    aggregatorsFactory,
+    defaultFormatter: formatter,
+  });
+  expect(monthly.getAggregator([], []).value()).toBe(30);
 });

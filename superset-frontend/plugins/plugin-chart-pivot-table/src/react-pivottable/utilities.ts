@@ -535,16 +535,37 @@ const baseAggregatorTemplates = {
     };
   },
 
-  sumOverSum(formatter = usFmt, useAbsoluteNumerator = false) {
+  sumOverSum(
+    formatter = usFmt,
+    useAbsoluteNumerator = false,
+    calendarDays = false,
+  ) {
     return function ([num, denom]: string[]) {
-      return function () {
+      return function (
+        data?: PivotData,
+        rowKey: string[] = [],
+        colKey: string[] = [],
+      ) {
         return {
           sumNum: 0,
           sumDenom: 0,
           currencySet: new Set<string>(),
           push(record: PivotRecord) {
             const numerator = record[num];
-            const denominator = record[denom];
+            const constrainedDimensions =
+              calendarDays && data
+                ? [
+                    ...(data.props.rows as string[]).slice(0, rowKey.length),
+                    ...(data.props.cols as string[]).slice(0, colKey.length),
+                  ]
+                : [];
+            const denominator =
+              calendarDays &&
+              !constrainedDimensions.includes(
+                String(record.__pivotRatioCalendarColumn),
+              )
+                ? record.__pivotRatioTotalDays
+                : record[denom];
             // SQL SUM 会忽略 NULL；这里也只累计实际存在的有限数值，避免
             // Number(null) === 0 但 parseFloat('null') === NaN 污染整个总计。
             if (
@@ -561,7 +582,10 @@ const baseAggregatorTemplates = {
               denominator !== '' &&
               Number.isFinite(Number(denominator))
             ) {
-              this.sumDenom += Number(denominator);
+              // Calendar days are shared by departments/LTs, including missing-row dates.
+              this.sumDenom = calendarDays
+                ? Math.max(this.sumDenom, Number(denominator))
+                : this.sumDenom + Number(denominator);
             }
             if (
               record.__currencyColumn &&

@@ -79,6 +79,7 @@ interface PivotTableCustomizeProps {
   currencyFormats: Record<string, Currency>;
   metricAggregateFunctions: Record<string, string>;
   metricRatioComponents?: Record<string, PivotRatioComponentLabels>;
+  calendarTimeColumn?: string;
   customPeriodComparison?: boolean;
   customPeriodComparisonLabel?: string;
   customPeriodTemporalDimensions?: string[];

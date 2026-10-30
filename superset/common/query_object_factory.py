@@ -73,6 +73,26 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             row_limit, result_type, server_pagination=server_pagination
         )
 
+        point_columns = {
+            flt.get("col")
+            for flt in kwargs.get("filters") or []
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+            and isinstance(flt.get("val"), list)
+            and isinstance(flt.get("col"), str)
+        }
+        if point_columns:
+            # A placeholder must not become an envelope that clips comparison history.
+            kwargs["filters"] = [
+                flt
+                for flt in kwargs["filters"]
+                if not (
+                    flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                    and flt.get("val") == NO_TIME_RANGE
+                    and isinstance(flt.get("col"), str)
+                    and flt["col"] in point_columns
+                )
+            ]
+
         processed_time_range = self._process_time_range(
             time_range, kwargs.get("filters"), kwargs.get("columns")
         )

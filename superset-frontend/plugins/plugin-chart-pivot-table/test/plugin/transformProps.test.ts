@@ -845,3 +845,40 @@ test.each([
 test('accepts a complete result exactly at its original row limit', () => {
   expect(transformProps(limitedCustomPeriodProps(2, 2)).data).toHaveLength(2);
 });
+
+test('calendar averages keep the date axis and full-selection denominator', () => {
+  const configured = new ChartProps<QueryFormData>({
+    formData: {
+      ...formData,
+      groupbyRows: ['date', 'row1'],
+      columnConfig: {
+        metric1: {
+          pivotRatioNumerator: 'SUM(shipped)',
+          pivotRatioDenominator: 'bucket_days',
+          pivotRatioTotalDenominator: 'selected_days',
+        },
+      },
+    },
+    width: 800,
+    height: 600,
+    queriesData: [
+      {
+        data: [{ date: '2026-10-02', row1: 'A', metric1: 10 }],
+        colnames: ['date', 'row1', 'metric1'],
+        coltypes: [2, 1, 0],
+      },
+    ],
+    hooks: { setDataMask },
+    filterState: { selectedFilters: {} },
+    datasource: { verboseMap: {}, columnFormats: {} },
+    theme: supersetTheme,
+  });
+  const result = transformProps(configured);
+  expect(result.metricAggregateFunctions.metric1).toBe(
+    'Calendar daily average',
+  );
+  expect(result.calendarTimeColumn).toBe('date');
+  expect(result.metricRatioComponents.metric1.totalDenominatorLabel).toBe(
+    '__pivot_ratio_total_0',
+  );
+});

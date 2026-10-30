@@ -62,6 +62,7 @@ import {
 } from './types';
 import {
   PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION,
+  PIVOT_CALENDAR_AVERAGE_FUNCTION,
   PIVOT_RATIO_AGGREGATE_FUNCTION,
   PIVOT_RATIO_DENOMINATOR_FIELD,
   PIVOT_RATIO_NUMERATOR_FIELD,
@@ -207,6 +208,12 @@ const aggregatorsFactory = (formatter: NumberFormatter) => ({
       PIVOT_RATIO_NUMERATOR_FIELD,
       PIVOT_RATIO_DENOMINATOR_FIELD,
     ]),
+  [PIVOT_CALENDAR_AVERAGE_FUNCTION]: () =>
+    aggregatorTemplates.sumOverSum(
+      formatter,
+      false,
+      true,
+    )([PIVOT_RATIO_NUMERATOR_FIELD, PIVOT_RATIO_DENOMINATOR_FIELD]),
   [PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION]: () =>
     aggregatorTemplates.sumOverSum(
       formatter,
@@ -286,6 +293,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     currencyFormats,
     metricAggregateFunctions,
     metricRatioComponents = {},
+    calendarTimeColumn,
     customPeriodComparison = false,
     customPeriodComparisonLabel,
     customPeriodTemporalDimensions = [],
@@ -458,6 +466,7 @@ export default function PivotTableChart(props: PivotTableProps) {
         metricRatioComponents,
         METRIC_KEY,
         currencyCodeColumn,
+        calendarTimeColumn,
       ),
     [
       data,
@@ -465,6 +474,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       currencyCodeColumn,
       metricRatioComponents,
       customPeriodComparison,
+      calendarTimeColumn,
     ],
   );
   const groupbyRows = useMemo(
