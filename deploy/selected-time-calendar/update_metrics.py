@@ -121,6 +121,7 @@ def main() -> None:
     app = create_app()
     with app.app_context():
         from sqlalchemy import text  # pylint: disable=import-outside-toplevel
+        from sqlalchemy.orm import lazyload  # pylint: disable=import-outside-toplevel
 
         from superset import db  # pylint: disable=import-outside-toplevel
         from superset.models.slice import (
@@ -128,9 +129,11 @@ def main() -> None:
         )
 
         db.session.execute(text("SET LOCAL lock_timeout='2s'"))
+        # PostgreSQL cannot lock the DISTINCT subquery used by eager loaders.
         charts = {
             chart.id: chart
             for chart in db.session.query(Slice)
+            .options(lazyload("*"))
             .filter(Slice.id.in_(CHARTS))
             .with_for_update()
             .all()
