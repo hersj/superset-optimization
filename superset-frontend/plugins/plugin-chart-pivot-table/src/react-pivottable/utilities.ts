@@ -538,7 +538,7 @@ const baseAggregatorTemplates = {
   sumOverSum(
     formatter = usFmt,
     useAbsoluteNumerator = false,
-    calendarDays = false,
+    calendarDays: boolean | 'count' = false,
   ) {
     return function ([num, denom]: string[]) {
       return function (
@@ -600,6 +600,9 @@ const baseAggregatorTemplates = {
             // 与 SQL NULLIF(denominator, 0) 保持一致，禁止把无定义的率渲染为 Infinity。
             if (this.sumDenom === 0) {
               return null;
+            }
+            if (calendarDays === 'count') {
+              return this.sumDenom;
             }
             const numerator = useAbsoluteNumerator
               ? Math.abs(this.sumNum)

@@ -69,6 +69,7 @@ def test_daily_average_replaces_all_copies_and_keeps_chart_controls(chart_id, co
     }
     assert new["metrics"][2] == params["metrics"][2]
 
+    assert new["column_config"]["计算天数"]["pivotAggregateFunction"] == "Calendar days"
     total = new["column_config"]["日均销量"]["pivotRatioTotalDenominator"]
     assert total == "{% set total_calendar_days = true %}" + denominator
     assert new_context["queries"][0]["metrics"][-1]["sqlExpression"] == total.strip()

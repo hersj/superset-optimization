@@ -57,11 +57,15 @@ export function unpivotPivotTableData(
   currencyCodeColumn?: string,
   calendarTimeColumn?: string,
 ) {
+  const calendarTotalLabel = Object.values(metricRatioComponents).find(
+    components => components.totalDenominatorLabel,
+  )?.totalDenominatorLabel;
   return data.flatMap(record =>
     metricNames
       .map(name => {
         const components = metricRatioComponents[name];
-        const totalLabel = components?.totalDenominatorLabel;
+        const totalLabel =
+          components?.totalDenominatorLabel ?? calendarTotalLabel;
         return {
           ...record,
           [metricKey]: name,

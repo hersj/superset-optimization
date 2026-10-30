@@ -126,6 +126,9 @@ def rewrite(chart_id: int, params: str, query_context: str) -> tuple[str, str]:
         daily["pivotRatioTotalDenominator"] = (
             "{% set total_calendar_days = true %}" + days
         )
+        updated["column_config"].setdefault("计算天数", {})[
+            "pivotAggregateFunction"
+        ] = "Calendar days"
         active = {m["label"] if isinstance(m, dict) else m for m in updated["metrics"]}
         ratios = [
             name

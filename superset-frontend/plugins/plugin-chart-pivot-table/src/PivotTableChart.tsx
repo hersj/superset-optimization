@@ -214,6 +214,12 @@ const aggregatorsFactory = (formatter: NumberFormatter) => ({
       false,
       true,
     )([PIVOT_RATIO_NUMERATOR_FIELD, PIVOT_RATIO_DENOMINATOR_FIELD]),
+  'Calendar days': () =>
+    aggregatorTemplates.sumOverSum(
+      formatter,
+      false,
+      'count',
+    )(['value', 'value']),
   [PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION]: () =>
     aggregatorTemplates.sumOverSum(
       formatter,

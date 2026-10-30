@@ -131,3 +131,36 @@ test('calendar averages request a separate full-selection denominator and keep h
     }),
   );
 });
+
+test('calendar count records retain the same full-selection days as daily averages', () => {
+  const records = unpivotPivotTableData(
+    [
+      {
+        date: '2026-10-02',
+        days: 1,
+        daily: 10,
+        units: 10,
+        bucket: 1,
+        total: 2,
+      },
+    ],
+    ['daily', 'days'],
+    {
+      daily: {
+        numeratorLabel: 'units',
+        denominatorLabel: 'bucket',
+        totalDenominatorLabel: 'total',
+      },
+    },
+    'Metric',
+    undefined,
+    'date',
+  );
+  expect(records.find(record => record.Metric === 'days')).toEqual(
+    expect.objectContaining({
+      value: 1,
+      __pivotRatioTotalDays: 2,
+      __pivotRatioCalendarColumn: 'date',
+    }),
+  );
+});

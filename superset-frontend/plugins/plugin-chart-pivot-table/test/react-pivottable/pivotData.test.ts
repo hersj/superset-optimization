@@ -32,6 +32,11 @@ const aggregatorsFactory = (valueFormatter = formatter) => ({
     false,
     true,
   ),
+  'Calendar days': aggregatorTemplates.sumOverSum(
+    valueFormatter,
+    false,
+    'count',
+  ),
   'Absolute ratio of sums': aggregatorTemplates.sumOverSum(
     valueFormatter,
     true,
@@ -236,4 +241,23 @@ test('calendar subtotals count selected dates with no records for that departmen
     defaultFormatter: formatter,
   });
   expect(monthly.getAggregator([], []).value()).toBe(30);
+});
+
+test('calendar day totals match the daily-average denominator across dates and departments', () => {
+  const pivot = new PivotData(
+    {
+      data: calendarRows,
+      rows: ['department', 'day'],
+      cols: [],
+      vals: ['numerator', 'denominator'],
+      aggregatorName: 'Calendar days',
+      aggregatorsFactory,
+      defaultFormatter: formatter,
+    },
+    { rowEnabled: true },
+  );
+  expect(pivot.getAggregator([], []).value()).toBe(2);
+  expect(pivot.getAggregator(['A'], []).value()).toBe(2);
+  expect(pivot.getAggregator(['B'], []).value()).toBe(2);
+  expect(pivot.getAggregator(['B', '2026-10-02'], []).value()).toBe(1);
 });
