@@ -55,6 +55,11 @@ import {
   readLegendState,
   writeLegendState,
 } from 'src/dashboard/util/legendStateStorage';
+import {
+  pivotTotalsStorageKey,
+  readPivotTotals,
+  writePivotTotals,
+} from 'src/dashboard/util/pivotTotalsStorage';
 import LastQueriedLabel from 'src/components/LastQueriedLabel';
 import {
   StreamingExportModal,
@@ -888,14 +893,37 @@ const Chart = (props: ChartProps) => {
 
   (formData as JsonObject).dashboardId = dashboardInfo.id;
 
-  const [pivotTotalsOverride, setPivotTotalsOverride] = useState<PivotTotals>();
+  const totalsKey = pivotTotalsStorageKey(userId, props.dashboardId, props.id);
+  const [rememberedTotals, setRememberedTotals] = useState(() => ({
+    key: totalsKey,
+    state: readPivotTotals(totalsKey),
+  }));
+  const pivotTotalsOverride = useMemo(
+    () =>
+      rememberedTotals.key === totalsKey
+        ? rememberedTotals.state
+        : readPivotTotals(totalsKey),
+    [rememberedTotals, totalsKey],
+  );
   const pivotFormData = formData as JsonObject;
-  const pivotTotals: PivotTotals = pivotTotalsOverride ?? {
-    rowSubTotals: Boolean(pivotFormData.rowSubTotals),
-    colSubTotals: Boolean(pivotFormData.colSubTotals),
-    rowTotals: Boolean(pivotFormData.rowTotals),
-    colTotals: Boolean(pivotFormData.colTotals),
-  };
+  const pivotTotals = useMemo<PivotTotals>(
+    () => ({
+      rowSubTotals:
+        pivotTotalsOverride?.rowSubTotals ??
+        Boolean(pivotFormData.rowSubTotals),
+      colTotals: pivotTotalsOverride?.colTotals ?? false,
+      colSubTotals: false,
+      rowTotals: false,
+    }),
+    [pivotFormData.rowSubTotals, pivotTotalsOverride],
+  );
+  const rememberPivotTotals = useCallback(
+    (state: PivotTotals) => {
+      setRememberedTotals({ key: totalsKey, state });
+      writePivotTotals(totalsKey, state);
+    },
+    [totalsKey],
+  );
 
   const chartOwnState = useMemo(() => {
     const baseOwnState =
@@ -913,9 +941,10 @@ const Chart = (props: ChartProps) => {
       slice.viz_type,
     );
 
-    const ownStateWithTotals = pivotTotalsOverride
-      ? { ...ownStateWithChartState, pivot_table_totals: pivotTotalsOverride }
-      : ownStateWithChartState;
+    const ownStateWithTotals =
+      slice.viz_type === 'pivot_table_v2'
+        ? { ...ownStateWithChartState, pivot_table_totals: pivotTotals }
+        : ownStateWithChartState;
     const activeLayout = personalChartLayout || dashboardPivotLayout;
     return activeLayout && slice.viz_type === 'pivot_table_v2'
       ? {
@@ -930,7 +959,7 @@ const Chart = (props: ChartProps) => {
     dashboardPivotLayout,
     formData,
     personalChartLayout,
-    pivotTotalsOverride,
+    pivotTotals,
     props.id,
     slice.viz_type,
   ]);
@@ -1284,7 +1313,7 @@ const Chart = (props: ChartProps) => {
         pivotTotals={
           slice.viz_type === 'pivot_table_v2' ? pivotTotals : undefined
         }
-        onPivotTotalsChange={setPivotTotalsOverride}
+        onPivotTotalsChange={rememberPivotTotals}
         isSortDisabled={chartSorts == null}
         isSavingSort={isSavingSort}
         sortSaveError={sortSaveError}

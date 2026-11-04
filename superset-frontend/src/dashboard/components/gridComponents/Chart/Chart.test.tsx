@@ -48,6 +48,11 @@ import chartQueries, {
 } from 'spec/fixtures/mockChartQueries';
 import Chart from './Chart';
 import {
+  pivotTotalsStorageKey,
+  readPivotTotals,
+  writePivotTotals,
+} from '../../../util/pivotTotalsStorage';
+import {
   legendStorageKey,
   readLegendState,
   writeLegendState,
@@ -593,49 +598,54 @@ const previousLayout = {
   ordered_metric_ids: ['sales', 'profit'],
   hidden_metric_ids: [],
 };
-function setupPivot() {
-  return setup(
-    {},
-    {
-      charts: {
-        ...chartQueries,
-        [queryId]: {
-          ...chartQueries[queryId],
-          form_data: {
-            ...chartQueries[queryId].form_data,
-            viz_type: VizType.PivotTable,
-            metrics: ['sales', 'profit'],
-          },
-        },
-      },
-      sliceEntities: {
-        ...defaultState.sliceEntities,
-        slices: {
-          [queryId]: {
-            ...defaultState.sliceEntities.slices[queryId],
-            viz_type: VizType.PivotTable,
-          },
-        },
-      },
-      dashboardState: {
-        ...defaultState.dashboardState,
-        personalChartLayouts: { [queryId]: previousLayout },
-        pivotTemplateLibrary: {
-          version: 2,
-          templates: [
-            {
-              slot: 1,
-              name: '利润布局',
-              is_default: false,
-              layout: rememberedLayout,
-            },
-          ],
-          defaults: {},
-          legacy_layout: null,
+function setupPivot(
+  userId?: number,
+  overrideProps: Record<string, unknown> = {},
+) {
+  return setup(overrideProps, {
+    user: { userId },
+    charts: {
+      ...chartQueries,
+      [queryId]: {
+        ...chartQueries[queryId],
+        form_data: {
+          ...chartQueries[queryId].form_data,
+          viz_type: VizType.PivotTable,
+          metrics: ['sales', 'profit'],
+          rowSubTotals: true,
+          colSubTotals: true,
+          rowTotals: true,
+          colTotals: true,
         },
       },
     },
-  );
+    sliceEntities: {
+      ...defaultState.sliceEntities,
+      slices: {
+        [queryId]: {
+          ...defaultState.sliceEntities.slices[queryId],
+          viz_type: VizType.PivotTable,
+        },
+      },
+    },
+    dashboardState: {
+      ...defaultState.dashboardState,
+      personalChartLayouts: { [queryId]: previousLayout },
+      pivotTemplateLibrary: {
+        version: 2,
+        templates: [
+          {
+            slot: 1,
+            name: '利润布局',
+            is_default: false,
+            layout: rememberedLayout,
+          },
+        ],
+        defaults: {},
+        legacy_layout: null,
+      },
+    },
+  });
 }
 
 test('using a template persists before changing the rendered chart layout', async () => {
@@ -1193,41 +1203,79 @@ test('requeries when the restored native grain differs from the rendered query',
   );
 });
 
-test('pivot summary controls update only this chart ownState and preserve the column layout', async () => {
-  setupPivot();
+test('pivot buttons remember their view without changing query data or personal templates', async () => {
+  localStorage.clear();
+  const { unmount } = setupPivot(1);
   const { formData } = capturedChartContainerProps;
   const { pivot_table_metric_layout: originalLayout } =
     capturedChartContainerProps.ownState as Record<string, unknown>;
-  await userEvent.click(screen.getByRole('button', { name: '小计/总计' }));
-  await userEvent.click(screen.getByRole('button', { name: '全部开启' }));
+  const initial = {
+    rowSubTotals: true,
+    colSubTotals: false,
+    rowTotals: false,
+    colTotals: false,
+  };
+  expect(capturedChartContainerProps.ownState).toEqual(
+    expect.objectContaining({ pivot_table_totals: initial }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: '列总计' }));
+  await userEvent.click(screen.getByRole('button', { name: '行小计' }));
+  const remembered = { ...initial, rowSubTotals: false, colTotals: true };
   expect(capturedChartContainerProps.ownState).toEqual(
     expect.objectContaining({
-      pivot_table_totals: {
-        rowSubTotals: true,
-        colSubTotals: true,
-        rowTotals: true,
-        colTotals: true,
-      },
+      pivot_table_totals: remembered,
       pivot_table_metric_layout: originalLayout,
     }),
   );
   expect(capturedChartContainerProps.formData).toBe(formData);
-  await userEvent.click(screen.getByRole('checkbox', { name: '行小计' }));
-  expect(capturedChartContainerProps.ownState).toEqual(
-    expect.objectContaining({
-      pivot_table_totals: {
-        rowSubTotals: false,
-        colSubTotals: true,
-        rowTotals: true,
-        colTotals: true,
-      },
-    }),
+  expect(
+    readPivotTotals(pivotTotalsStorageKey(1, props.dashboardId, props.id)),
+  ).toEqual(remembered);
+  unmount();
+  const restored = setupPivot(1);
+  expect(screen.getByRole('button', { name: '行小计' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
   );
+  expect(screen.getByRole('button', { name: '列总计' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  restored.unmount();
+  const otherUser = setupPivot(2);
+  expect(capturedChartContainerProps.ownState).toEqual(
+    expect.objectContaining({ pivot_table_totals: initial }),
+  );
+  otherUser.unmount();
+  localStorage.clear();
+});
+
+test('changing dashboards restores the new owner before rendering the chart', () => {
+  localStorage.clear();
+  const otherDashboard = props.dashboardId + 1;
+  const stored = {
+    rowSubTotals: false,
+    colSubTotals: false,
+    rowTotals: false,
+    colTotals: true,
+  };
+  writePivotTotals(pivotTotalsStorageKey(1, otherDashboard, props.id), stored);
+  const { rerender } = setupPivot(1, { isComponentVisible: true });
+  rerender(
+    <Chart {...props} dashboardId={otherDashboard} isComponentVisible />,
+  );
+  expect(capturedChartContainerProps.ownState).toEqual(
+    expect.objectContaining({ pivot_table_totals: stored }),
+  );
+  localStorage.clear();
 });
 
 test('summary controls are not shown for other chart types', () => {
   setup();
   expect(
-    screen.queryByRole('button', { name: '小计/总计' }),
+    screen.queryByRole('button', { name: '行小计' }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '列总计' }),
   ).not.toBeInTheDocument();
 });
