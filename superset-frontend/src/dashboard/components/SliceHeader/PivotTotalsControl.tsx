@@ -33,7 +33,7 @@ export default function PivotTotalsControl({
   ];
 
   return (
-    <Flex gap={4} style={{ marginRight: 4 }} wrap="wrap">
+    <Flex gap={4} style={{ marginRight: 4, flexShrink: 0 }}>
       {options.map(({ key, label }) => (
         <Button
           key={key}
