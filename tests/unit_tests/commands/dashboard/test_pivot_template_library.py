@@ -10,7 +10,7 @@ from superset.commands.dashboard.chart_layouts import DashboardPivotLayoutComman
 from superset.utils import json
 
 
-def test_library_preserves_legacy_and_keeps_default_snapshots(mocker):
+def test_library_preserves_legacy_and_syncs_bound_snapshots(mocker):
     from superset.commands.dashboard.chart_layouts import DashboardPivotLayoutCommand
 
     layout = {
@@ -49,10 +49,10 @@ def test_library_preserves_legacy_and_keeps_default_snapshots(mocker):
         command,
         {"action": "save", "slot": 1, "template": {"name": "New", "layout": changed}},
     )
-    assert result["defaults"]["1"] == layout
+    assert result["defaults"]["1"] == changed
     result = edit(command, {"action": "delete", "slot": 1})
     assert result["templates"] == []
-    assert result["defaults"]["1"] == layout
+    assert result["defaults"]["1"] == changed
     assert save.call_args.args[:2] == (7, 44)
     query.options.return_value.filter_by.assert_called_with(user_id=7, dashboard_id=44)
     save.reset_mock()
