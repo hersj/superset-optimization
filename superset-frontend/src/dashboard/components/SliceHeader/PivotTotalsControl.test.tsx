@@ -30,8 +30,64 @@ const initial: PivotTotals = {
 
 function Control() {
   const [value, onChange] = useState(initial);
-  return <PivotTotalsControl value={value} onChange={onChange} />;
+  return (
+    <PivotTotalsControl
+      value={value}
+      onChange={onChange}
+      formData={{
+        viz_type: 'pivot_table_v2',
+        datasource: '1__table',
+        groupbyRows: ['date', 'lt'],
+      }}
+    />
+  );
 }
+
+test.each([
+  { groupbyRows: ['date'] },
+  {
+    groupbyRows: ['date', 'lt'],
+    groupbyColumns: ['country'],
+    transposePivot: true,
+  },
+])('single row level explains why subtotal is unavailable: %j', async form => {
+  const onChange = jest.fn();
+  render(
+    <PivotTotalsControl
+      value={initial}
+      onChange={onChange}
+      formData={{ viz_type: 'pivot_table_v2', datasource: '1__table', ...form }}
+    />,
+  );
+  const row = screen.getByRole('button', { name: '行小计' });
+  expect(row).toBeDisabled();
+  expect(row).toHaveAttribute('aria-pressed', 'false');
+  expect(row).toHaveTextContent('不适用');
+  await userEvent.click(row);
+  expect(onChange).not.toHaveBeenCalled();
+  await userEvent.hover(row.parentElement!);
+  expect(
+    await screen.findByText('至少需要两层行分组才有行小计'),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '列总计' }));
+  expect(onChange).toHaveBeenCalledWith({ ...initial, colTotals: true });
+});
+
+test('metrics placed on rows retain their existing subtotal level', () => {
+  render(
+    <PivotTotalsControl
+      value={initial}
+      onChange={jest.fn()}
+      formData={{
+        viz_type: 'pivot_table_v2',
+        datasource: '1__table',
+        groupbyRows: ['date'],
+        metricsLayout: 'ROWS',
+      }}
+    />,
+  );
+  expect(screen.getByRole('button', { name: '行小计' })).toBeEnabled();
+});
 
 test('only row subtotal and bottom column total buttons toggle independently', async () => {
   render(<Control />);

@@ -17,6 +17,9 @@
  * under the License.
  */
 import { fireEvent, render } from 'spec/helpers/testing-library';
+import { ChartProps, QueryFormData } from '@superset-ui/core';
+import { supersetTheme } from '@apache-superset/core/theme';
+import transformProps from '../src/plugin/transformProps';
 import PivotTableChart from '../src/PivotTableChart';
 import { MetricsLayoutEnum, type PivotTableProps } from '../src/types';
 
@@ -100,3 +103,83 @@ test('hiding subtotals reveals collapsed details and restores both axes when ree
   rerender(<PivotTableChart {...props} />);
   expect(container.querySelector('table')!.textContent).toBe(collapsed);
 });
+
+const disabledBaseData = [
+  { day: 'D1', lt: 'L1', sales: 10 },
+  { day: 'D1', lt: 'L2', sales: 20 },
+  { day: 'D2', lt: 'L1', sales: 30 },
+];
+
+test.each([['day'], ['day', 'lt']])(
+  'runtime controls enable totals over disabled saved flags: %j',
+  (...groupbyRows) => {
+    const formData = {
+      viz_type: 'pivot_table_v2',
+      datasource: '1__table',
+      groupbyRows,
+      groupbyColumns: [],
+      metrics: ['sales'],
+      metricsLayout: MetricsLayoutEnum.COLUMNS,
+      aggregateFunction: 'Sum',
+      rowOrder: 'key_a_to_z',
+      colOrder: 'key_a_to_z',
+      combineMetric: true,
+      valueFormat: '.0f',
+      rowSubTotals: false,
+      colSubTotals: false,
+      rowTotals: false,
+      colTotals: false,
+    };
+    const makeProps = (enabled: boolean) =>
+      transformProps(
+        new ChartProps<QueryFormData>({
+          width: 800,
+          height: 600,
+          theme: supersetTheme,
+          formData,
+          queriesData: [
+            {
+              data: disabledBaseData,
+              colnames: ['day', 'lt', 'sales'],
+              coltypes: [1, 1, 0],
+            },
+          ],
+          ownState: {
+            pivot_table_totals: {
+              rowSubTotals: enabled,
+              colTotals: enabled,
+              rowTotals: false,
+              colSubTotals: false,
+            },
+          },
+        }),
+      );
+    const off = makeProps(false);
+    const { container, rerender } = render(
+      <PivotTableChart
+        {...off}
+        margin={16}
+        legacy_order_by={null}
+        order_desc={false}
+      />,
+    );
+    expect(container.querySelector('.pvtRowTotals')).toBeNull();
+    expect(container.querySelector('tbody .pvtSubtotalLabel')).toBeNull();
+    rerender(
+      <PivotTableChart
+        {...makeProps(true)}
+        margin={16}
+        legacy_order_by={null}
+        order_desc={false}
+      />,
+    );
+    const total = container.querySelector('.pvtRowTotals');
+    expect(total).not.toBeNull();
+    expect(total!.querySelector('.pvtRowTotal')).toHaveTextContent('60');
+    expect(container.querySelectorAll('tbody .pvtSubtotalLabel').length).toBe(
+      groupbyRows.length > 1 ? 2 : 0,
+    );
+    expect(formData.rowSubTotals).toBe(false);
+    expect(formData.colTotals).toBe(false);
+  },
+);

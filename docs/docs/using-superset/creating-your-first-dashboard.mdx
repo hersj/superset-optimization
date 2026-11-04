@@ -317,7 +317,9 @@ explicit permalink and legacy URL filter states keep their priority.
 Text filters accept search text directly in the selected-name field. The same field opens the checkbox options; it retains focus during option refresh and multi-selection. Exact matching remains manual, while enabled fuzzy matching selects every keyword match after Chinese input composition completes. Selected-name removal, bulk actions, clearing, and remembered filter state remain available.
 
 Pivot tables expose **行小计** and **列总计** buttons beside sorting. They toggle
-row-group subtotals and the bottom column total row independently. Column
+row-group subtotals and the bottom column total row independently. For a single
+row level, the row-subtotal button is disabled and explains that at least two
+levels are required. Saved chart switches do not block the runtime buttons. Column
 subtotals and the right-hand row total column stay hidden. Column totals start
 disabled; row subtotals start with the saved chart setting. Changes apply
 immediately without a new data query, and are remembered in the current browser

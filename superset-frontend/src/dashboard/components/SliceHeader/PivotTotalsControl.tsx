@@ -17,16 +17,26 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { Button, Flex } from '@superset-ui/core/components';
-import type { PivotTotals } from '../../../../plugins/plugin-chart-pivot-table/src/types';
+import { ensureIsArray, type QueryFormData } from '@superset-ui/core';
+import { Button, Flex, Tooltip } from '@superset-ui/core/components';
+import {
+  MetricsLayoutEnum,
+  type PivotTotals,
+} from '../../../../plugins/plugin-chart-pivot-table/src/types';
 
 export default function PivotTotalsControl({
   value,
   onChange,
+  formData,
 }: {
   value: PivotTotals;
   onChange: (totals: PivotTotals) => void;
+  formData: QueryFormData;
 }) {
+  const rowLevels =
+    ensureIsArray(
+      formData.transposePivot ? formData.groupbyColumns : formData.groupbyRows,
+    ).length + Number(formData.metricsLayout === MetricsLayoutEnum.ROWS);
   const options: { key: 'rowSubTotals' | 'colTotals'; label: string }[] = [
     { key: 'rowSubTotals', label: t('行小计') },
     { key: 'colTotals', label: t('列总计') },
@@ -34,18 +44,30 @@ export default function PivotTotalsControl({
 
   return (
     <Flex gap={4} style={{ marginRight: 4, flexShrink: 0 }}>
-      {options.map(({ key, label }) => (
-        <Button
-          key={key}
-          buttonSize="small"
-          buttonStyle={value[key] ? 'primary' : 'secondary'}
-          aria-label={label}
-          aria-pressed={value[key]}
-          onClick={() => onChange({ ...value, [key]: !value[key] })}
-        >
-          {label} {value[key] ? t('已开') : t('已关')}
-        </Button>
-      ))}
+      {options.map(({ key, label }) => {
+        const disabled = key === 'rowSubTotals' && rowLevels < 2;
+        const checked = !disabled && value[key];
+        return (
+          <Tooltip
+            key={key}
+            title={disabled ? t('至少需要两层行分组才有行小计') : undefined}
+          >
+            <span>
+              <Button
+                buttonSize="small"
+                buttonStyle={checked ? 'primary' : 'secondary'}
+                disabled={disabled}
+                aria-label={label}
+                aria-pressed={checked}
+                onClick={() => onChange({ ...value, [key]: !value[key] })}
+              >
+                {label}{' '}
+                {disabled ? t('不适用') : checked ? t('已开') : t('已关')}
+              </Button>
+            </span>
+          </Tooltip>
+        );
+      })}
     </Flex>
   );
 }

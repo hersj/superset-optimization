@@ -379,6 +379,7 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
                   <PivotTotalsControl
                     value={pivotTotals}
                     onChange={onPivotTotalsChange}
+                    formData={formData as QueryFormData}
                   />
                 )}
               {!uiConfig.hideChartControls && onSortChange && (

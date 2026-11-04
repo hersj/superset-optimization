@@ -612,6 +612,7 @@ function setupPivot(
           ...chartQueries[queryId].form_data,
           viz_type: VizType.PivotTable,
           metrics: ['sales', 'profit'],
+          groupbyRows: ['date', 'lt'],
           rowSubTotals: true,
           colSubTotals: true,
           rowTotals: true,
