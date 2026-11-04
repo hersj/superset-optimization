@@ -49,7 +49,7 @@ test("editing a dashboard layout preserves another pivot chart's hidden metrics"
     ),
   ).toEqual({
     version: 1,
-    ordered_metric_ids: ['sales', 'cost', 'profit'],
+    ordered_metric_ids: ['sales', 'profit', 'cost'],
     hidden_metric_ids: ['cost', 'profit'],
     frozen_column_count: 2,
   });
@@ -166,4 +166,26 @@ test('remembered chart layout is sent to and reloaded from the personal library'
   expect(get).toHaveBeenCalledWith({
     endpoint: '/api/v1/dashboard/88/pivot_templates',
   });
+});
+
+test('editing the visible projection retains positions of unavailable columns', () => {
+  const current = {
+    version: 1,
+    ordered_metric_ids: ['other', 'sales', 'profit'],
+    hidden_metric_ids: ['other'],
+  };
+  expect(
+    mergeDashboardPivotLayout(current, {
+      version: 1,
+      ordered_metric_ids: ['sales', 'profit'],
+      hidden_metric_ids: [],
+    }),
+  ).toEqual(current);
+  expect(
+    mergeDashboardPivotLayout(current, {
+      version: 1,
+      ordered_metric_ids: ['profit', 'sales'],
+      hidden_metric_ids: [],
+    }).ordered_metric_ids,
+  ).toEqual(['other', 'profit', 'sales']);
 });

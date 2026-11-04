@@ -326,3 +326,17 @@ immediately without a new data query, and are remembered in the current browser
 for each user, dashboard, and chart. Disabling row subtotals reveals all detail
 groups; enabling them restores previous row folds. These view controls do not
 replace personal column templates or change other users' settings.
+
+Personal pivot templates follow their saved slot: saving a template updates every
+chart currently using that slot, including after a reload. Independent custom
+layouts and system defaults stay separate. Deleting a template keeps its applied
+layout and clears the slot association. Template-library responses do not discard
+an open editor's draft. Default indicators are scoped to the current chart.
+
+LT dashboard pivots share the same metric definitions and IDs within each version.
+Their system order starts with sales, units, traffic, and other quantities, followed
+by profit and expense pairs. The V3 unavailable shipment-order placeholder is removed,
+经营投入率 retains its definition without the version suffix, and 计算天数 and
+毛利核对差额 are hidden in the system default. Existing personal layouts retain their
+order and visibility while historical metric aliases are reconciled. The saved
+`pivot_default_hidden_metric_ids` list supplies those system-default exclusions.

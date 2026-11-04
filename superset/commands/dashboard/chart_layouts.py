@@ -2,18 +2,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from superset.utils import json
-
 from superset.commands.base import BaseCommand
 from superset.commands.dashboard.exceptions import DashboardAccessDeniedError
 from superset.daos.dashboard import DashboardDAO
-from superset.daos.dashboard_chart_layout import DashboardChartLayoutDAO, DashboardPivotLayoutDAO
+from superset.daos.dashboard_chart_layout import (
+    DashboardChartLayoutDAO,
+    DashboardPivotLayoutDAO,
+)
+from superset.utils import json
 from superset.utils.core import get_user_id
 from superset.utils.decorators import transaction
 
 
 class DashboardPivotLayoutCommand(BaseCommand):
-    """Read or change only the current user's shared layout for an accessible dashboard."""
+    """Read or change the current user's layout for an accessible dashboard."""
 
     def __init__(self, dashboard_id: int):
         self.dashboard_id = dashboard_id
@@ -46,17 +48,27 @@ class DashboardPivotLayoutCommand(BaseCommand):
 
     def library(self, value: dict[str, Any] | None) -> dict[str, Any]:
         # Legacy shared layouts remain available and keep their initial appearance.
-        if value and value.get("version") == 2:
-            return value
-        return {
-            "version": 2,
-            "templates": ([{"slot": 1, "name": "原看板共享布局", "is_default": False, "layout": value}] if value else []),
-            "defaults": {},
-            "legacy_layout": value,
-        }
-
-    def get_library(self) -> dict[str, Any]:
-        library = self.library(self.run())
+        library = (
+            value
+            if value and value.get("version") == 2
+            else {
+                "version": 2,
+                "templates": (
+                    [
+                        {
+                            "slot": 1,
+                            "name": "原看板共享布局",
+                            "is_default": False,
+                            "layout": value,
+                        }
+                    ]
+                    if value
+                    else []
+                ),
+                "defaults": {},
+                "legacy_layout": value,
+            }
+        )
         selections = library.setdefault("selections", {})
         # Older snapshots had no identity; recover it only for an unambiguous match.
         for chart_id, layout in library["defaults"].items():
@@ -71,9 +83,13 @@ class DashboardPivotLayoutCommand(BaseCommand):
                     selections[chart_id] = matches[0]
         return library
 
+    def get_library(self) -> dict[str, Any]:
+        return self.library(self.run())
+
     @transaction()
     def edit_library(self, payload: dict[str, Any]) -> dict[str, Any]:
         from sqlalchemy.orm import lazyload
+
         from superset.extensions import db
         from superset.models.dashboard_chart_layout import DashboardPivotLayout
 
@@ -87,6 +103,11 @@ class DashboardPivotLayoutCommand(BaseCommand):
         )
         library = self.library(json.loads(row.layout_json) if row else None)
         action, slot = payload["action"], payload.get("slot")
+        linked_charts = [
+            chart_id
+            for chart_id, selection in library["selections"].items()
+            if selection == slot
+        ]
         template = next(
             (item for item in library["templates"] if item["slot"] == slot), None
         )
@@ -103,11 +124,16 @@ class DashboardPivotLayoutCommand(BaseCommand):
                 }
             )
             library["templates"].sort(key=lambda item: item["slot"])
+            # Bound charts follow edits; independent custom layouts stay unchanged.
+            library["defaults"].update(
+                dict.fromkeys(linked_charts, payload["template"]["layout"])
+            )
         elif action == "delete":
             library["templates"] = [
                 item for item in library["templates"] if item["slot"] != slot
             ]
-            # Applied/default snapshots are deliberately not removed with their source.
+            # Keep the layout, but detach identities before a slot is reused.
+            library["selections"].update(dict.fromkeys(linked_charts))
         elif action in ("default", "apply"):
             dashboard = DashboardDAO.get_by_id_or_slug(dashboard_id)
             chart_id = payload["chart_id"]
@@ -230,7 +256,9 @@ class _DashboardChartTemplateScope(BaseCommand):
     def get_scope(self) -> tuple[int, int]:
         dashboard = DashboardDAO.get_by_id_or_slug(self.dashboard_id)
         if self.chart_id not in {chart.id for chart in dashboard.slices}:
-            raise ValueError(f"Chart {self.chart_id} is not part of dashboard {dashboard.id}")
+            raise ValueError(
+                f"Chart {self.chart_id} is not part of dashboard {dashboard.id}"
+            )
         user_id = get_user_id()
         if user_id is None:
             raise DashboardAccessDeniedError()
@@ -272,7 +300,9 @@ class GetDashboardChartTemplatesCommand(BaseCommand):
 
 
 class PutDashboardChartTemplateCommand(_DashboardChartTemplateScope):
-    def __init__(self, dashboard_id: int, chart_id: int, slot: int, payload: dict[str, Any]):
+    def __init__(
+        self, dashboard_id: int, chart_id: int, slot: int, payload: dict[str, Any]
+    ):
         super().__init__(dashboard_id, chart_id)
         self.slot = slot
         self.payload = payload
@@ -281,8 +311,12 @@ class PutDashboardChartTemplateCommand(_DashboardChartTemplateScope):
     def run(self) -> dict[str, Any]:
         dashboard_id, user_id = self.get_scope()
         row = DashboardChartLayoutDAO.upsert(
-            user_id=user_id, dashboard_id=dashboard_id, chart_id=self.chart_id,
-            slot=self.slot, name=self.payload["name"], layout=self.payload["layout"],
+            user_id=user_id,
+            dashboard_id=dashboard_id,
+            chart_id=self.chart_id,
+            slot=self.slot,
+            name=self.payload["name"],
+            layout=self.payload["layout"],
         )
         return serialize_chart_template(row)
 
@@ -296,7 +330,10 @@ class SetDefaultDashboardChartTemplateCommand(_DashboardChartTemplateScope):
     def run(self) -> dict[str, Any]:
         dashboard_id, user_id = self.get_scope()
         row = DashboardChartLayoutDAO.set_default(
-            user_id=user_id, dashboard_id=dashboard_id, chart_id=self.chart_id, slot=self.slot,
+            user_id=user_id,
+            dashboard_id=dashboard_id,
+            chart_id=self.chart_id,
+            slot=self.slot,
         )
         return serialize_chart_template(row)
 
@@ -310,7 +347,10 @@ class DeleteDashboardChartTemplateCommand(_DashboardChartTemplateScope):
     def run(self) -> bool:
         dashboard_id, user_id = self.get_scope()
         return DashboardChartLayoutDAO.delete_slot(
-            user_id=user_id, dashboard_id=dashboard_id, chart_id=self.chart_id, slot=self.slot,
+            user_id=user_id,
+            dashboard_id=dashboard_id,
+            chart_id=self.chart_id,
+            slot=self.slot,
         )
 
 

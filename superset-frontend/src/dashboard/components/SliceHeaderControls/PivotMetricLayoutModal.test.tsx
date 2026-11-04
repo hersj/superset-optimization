@@ -161,3 +161,66 @@ test('restoring system defaults uses the same persistence path', async () => {
   expect(onApply).toHaveBeenCalledWith(null, null);
   expect(callbacks.onSaveTemplate).not.toHaveBeenCalled();
 });
+
+test('library responses preserve reordered, hidden and frozen draft until the editor closes', async () => {
+  const callbacks = {
+    onHide: jest.fn(),
+    onApply: jest.fn(),
+    onSaveTemplate: jest.fn(),
+    onSetDefault: jest.fn(),
+    onDeleteTemplate: jest.fn(),
+  };
+  const metrics = ['sales', 'profit'];
+  const base = {
+    show: true,
+    metrics,
+    templates,
+    activeSlot: 1 as const,
+    initialLayout: layout,
+    ...callbacks,
+  };
+  const { rerender } = render(<PivotMetricLayoutModal {...base} />);
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'Move metric to first' })[1],
+  );
+  await userEvent.selectOptions(
+    screen.getByRole('combobox', { name: '冻结到哪一列' }),
+    'profit',
+  );
+  rerender(
+    <PivotMetricLayoutModal
+      {...base}
+      templates={templates.map(t => ({ ...t }))}
+    />,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(callbacks.onSaveTemplate).toHaveBeenCalledWith(
+    1,
+    '利润布局',
+    expect.objectContaining({
+      ordered_metric_ids: ['profit', 'sales'],
+      frozen_column_key: 'profit',
+    }),
+  );
+  rerender(<PivotMetricLayoutModal {...base} show={false} />);
+  rerender(<PivotMetricLayoutModal {...base} />);
+  expect(screen.getByRole('combobox', { name: '冻结到哪一列' })).toHaveValue(
+    'sales',
+  );
+});
+
+test('a deleted selection cannot preselect its reused slot when reopening', async () => {
+  const callbacks = setup({
+    activeSlot: null,
+    templates: [{ ...templates[0], name: '新模板' }],
+  });
+  expect(screen.getByRole('textbox', { name: '模板 2 名称' })).toHaveValue(
+    '模板 2',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(callbacks.onSaveTemplate).toHaveBeenCalledWith(
+    2,
+    '模板 2',
+    expect.any(Object),
+  );
+});

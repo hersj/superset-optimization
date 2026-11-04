@@ -569,7 +569,14 @@ const Chart = (props: ChartProps) => {
     (state: RootState) =>
       state.dashboardState.personalChartTemplates?.[props.id],
   ) as PersonalChartTemplate[] | undefined;
-  const personalChartTemplates = library?.templates || [];
+  const personalChartTemplates = useMemo(
+    () =>
+      (library?.templates || []).map((template: PersonalChartTemplate) => ({
+        ...template,
+        is_default: library?.selections?.[props.id] === template.slot,
+      })),
+    [library, props.id],
+  );
   const personalChartTemplateActiveSlot = useSelector(
     (state: RootState) =>
       state.dashboardState.personalChartTemplateActiveSlots?.[props.id],
@@ -925,6 +932,20 @@ const Chart = (props: ChartProps) => {
     [totalsKey],
   );
 
+  const systemDefaultLayout = useMemo<PersonalChartLayout>(
+    () => ({
+      version: PIVOT_METRIC_LAYOUT_VERSION,
+      ordered_metric_ids: buildMetricDescriptors(
+        (pivotFormData.metrics || []) as QueryFormMetric[],
+      ).map(metric => metric.id),
+      hidden_metric_ids: (pivotFormData.pivot_default_hidden_metric_ids ||
+        []) as string[],
+      frozen_column_count: 0,
+      frozen_column_key: null,
+    }),
+    [pivotFormData.metrics, pivotFormData.pivot_default_hidden_metric_ids],
+  );
+
   const chartOwnState = useMemo(() => {
     const baseOwnState =
       (dataMask[props.id]?.ownState as JsonObject) || EMPTY_OBJECT;
@@ -945,7 +966,8 @@ const Chart = (props: ChartProps) => {
       slice.viz_type === 'pivot_table_v2'
         ? { ...ownStateWithChartState, pivot_table_totals: pivotTotals }
         : ownStateWithChartState;
-    const activeLayout = personalChartLayout || dashboardPivotLayout;
+    const activeLayout =
+      personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
     return activeLayout && slice.viz_type === 'pivot_table_v2'
       ? {
           ...ownStateWithTotals,
@@ -959,6 +981,7 @@ const Chart = (props: ChartProps) => {
     dashboardPivotLayout,
     formData,
     personalChartLayout,
+    systemDefaultLayout,
     pivotTotals,
     props.id,
     slice.viz_type,
@@ -1118,15 +1141,7 @@ const Chart = (props: ChartProps) => {
 
   const applyPersonalChartLayout = useCallback(
     async (layout: PersonalChartLayout | null, slot: 1 | 2 | 3 | null) => {
-      const appliedLayout = layout || {
-        ...normalizeTemplateLayout({
-          version: 1,
-          ordered_metric_ids: [],
-          hidden_metric_ids: [],
-          frozen_column_key: null,
-        }),
-        hidden_metric_ids: [],
-      };
+      const appliedLayout = layout || systemDefaultLayout;
       const selection = layout ? slot : 'system-default';
       setIsSavingPersonalChartLayout(true);
       try {
@@ -1149,7 +1164,7 @@ const Chart = (props: ChartProps) => {
     [
       boundActionCreators,
       dispatch,
-      normalizeTemplateLayout,
+      systemDefaultLayout,
       props.dashboardId,
       props.id,
     ],
@@ -1171,7 +1186,7 @@ const Chart = (props: ChartProps) => {
             ),
           },
         });
-        dispatch(setPivotTemplateLibrary(updated));
+        dispatch(setPivotTemplateLibrary(updated, true));
         boundActionCreators.addSuccessToast(t('个人列模板已保存'));
       } catch {
         boundActionCreators.addDangerToast(t('个人列模板保存失败'));
@@ -1219,7 +1234,7 @@ const Chart = (props: ChartProps) => {
           action: 'delete',
           slot,
         });
-        dispatch(setPivotTemplateLibrary(updated));
+        dispatch(setPivotTemplateLibrary(updated, true));
         boundActionCreators.addSuccessToast(t('个人列模板已删除'));
       } catch {
         boundActionCreators.addDangerToast(t('个人列模板删除失败'));
@@ -1327,11 +1342,16 @@ const Chart = (props: ChartProps) => {
         }
         isRowLimitDisabled={chartRowLimits == null || isSavingRowLimit}
         personalChartLayout={
-          personalChartLayout || dashboardPivotLayout || undefined
+          personalChartLayout || dashboardPivotLayout || systemDefaultLayout
         }
         legacyChartTemplates={legacyChartTemplates}
         personalChartTemplates={personalChartTemplates}
-        personalChartTemplateActiveSlot={personalChartTemplateActiveSlot}
+        personalChartTemplateActiveSlot={
+          personalChartTemplateActiveSlot ??
+          (!personalChartLayout && !dashboardPivotLayout
+            ? 'system-default'
+            : null)
+        }
         onApplyPersonalChartLayout={applyPersonalChartLayout}
         onSavePersonalChartTemplate={savePersonalChartTemplate}
         onSetPersonalChartTemplateDefault={setPersonalChartTemplateDefault}

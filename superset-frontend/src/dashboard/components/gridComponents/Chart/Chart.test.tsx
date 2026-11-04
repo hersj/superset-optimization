@@ -601,6 +601,7 @@ const previousLayout = {
 function setupPivot(
   userId?: number,
   overrideProps: Record<string, unknown> = {},
+  extraFormData: Record<string, unknown> = {},
 ) {
   return setup(overrideProps, {
     user: { userId },
@@ -617,6 +618,7 @@ function setupPivot(
           colSubTotals: true,
           rowTotals: true,
           colTotals: true,
+          ...extraFormData,
         },
       },
     },
@@ -1279,4 +1281,109 @@ test('summary controls are not shown for other chart types', () => {
   expect(
     screen.queryByRole('button', { name: '列总计' }),
   ).not.toBeInTheDocument();
+});
+
+test('system defaults restore configured auxiliary exclusions without changing personal templates', async () => {
+  const put = jest.spyOn(SupersetClient, 'put').mockResolvedValueOnce({
+    json: {
+      result: {
+        version: 2,
+        templates: [],
+        defaults: {},
+        legacy_layout: null,
+      },
+    },
+  } as never);
+  setupPivot(undefined, {}, { pivot_default_hidden_metric_ids: ['profit'] });
+  await userEvent.click(screen.getByRole('button', { name: /列模板：/ }));
+  await userEvent.click(await screen.findByText('系统默认'));
+  expect(put).toHaveBeenCalledWith(
+    expect.objectContaining({
+      jsonPayload: expect.objectContaining({
+        action: 'apply',
+        selection: 'system-default',
+        layout: expect.objectContaining({ hidden_metric_ids: ['profit'] }),
+      }),
+    }),
+  );
+  await waitFor(() =>
+    expect(capturedChartContainerProps.ownState).toEqual(
+      expect.objectContaining({
+        pivot_table_metric_layout: expect.objectContaining({
+          hidden_metric_ids: ['profit'],
+        }),
+      }),
+    ),
+  );
+});
+
+test('saving a template applies the returned linked layout immediately', async () => {
+  const changed = {
+    version: 1,
+    ordered_metric_ids: ['profit', 'sales'],
+    hidden_metric_ids: [],
+    frozen_column_count: 0,
+    frozen_column_key: null,
+  };
+  const put = jest.spyOn(SupersetClient, 'put').mockResolvedValueOnce({
+    json: {
+      result: {
+        version: 2,
+        templates: [
+          { slot: 1, name: '利润布局', is_default: false, layout: changed },
+        ],
+        defaults: { [queryId]: changed },
+        selections: { [queryId]: 1 },
+        legacy_layout: null,
+      },
+    },
+  } as never);
+  setupPivot();
+  await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
+  await userEvent.click(await screen.findByText('Customize columns'));
+  await userEvent.click(screen.getByRole('textbox', { name: '模板 1 名称' }));
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'Move metric to first' })[1],
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jsonPayload: expect.objectContaining({ action: 'save', slot: 1 }),
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(capturedChartContainerProps.ownState).toEqual(
+      expect.objectContaining({ pivot_table_metric_layout: changed }),
+    ),
+  );
+});
+
+test('default indicator uses the current chart selection from the library response', async () => {
+  jest.spyOn(SupersetClient, 'put').mockResolvedValueOnce({
+    json: {
+      result: {
+        version: 2,
+        templates: [
+          {
+            slot: 1,
+            name: '利润布局',
+            is_default: false,
+            layout: rememberedLayout,
+          },
+        ],
+        defaults: { [queryId]: rememberedLayout },
+        selections: { [queryId]: 1 },
+        legacy_layout: null,
+      },
+    },
+  } as never);
+  setupPivot();
+  await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
+  await userEvent.click(await screen.findByText('Customize columns'));
+  await userEvent.click(screen.getByRole('button', { name: '设为默认' }));
+  expect(
+    await screen.findByRole('button', { name: /^默\s*认$/ }),
+  ).toBeInTheDocument();
 });

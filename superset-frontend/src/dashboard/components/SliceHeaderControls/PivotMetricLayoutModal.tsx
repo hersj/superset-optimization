@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { QueryFormMetric } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
@@ -259,8 +259,8 @@ export default function PivotMetricLayoutModal({
   onDeleteTemplate,
 }: PivotMetricLayoutModalProps) {
   /*
-   * 同一用户、同一看板共用三个模板；保存只更新库，使用会记住当前图表布局。
-   * 默认布局保存独立快照，更新/删除源模板不覆盖已应用布局。
+   * 同一用户、同一看板共用三个模板；保存同步已关联图表，独立自定义布局保持原样。
+   * 删除模板保留图表布局并解除关联，避免复用槽位时误覆盖新模板。
    * 草稿仅在弹窗内；取消不写入，保存失败保留草稿。旧图表模板只读保留。
    * 冻结保存稳定列标识，旧数字配置仅在能解析实际表头时转换。
    */
@@ -277,11 +277,19 @@ export default function PivotMetricLayoutModal({
   const [search, setSearch] = useState('');
   const [saveSlot, setSaveSlot] = useState<1 | 2 | 3 | null>(null);
   const [templateName, setTemplateName] = useState('');
+  const initializedEditor = useRef<{ chartId?: number } | null>(null);
 
   useEffect(() => {
     if (!show) {
+      initializedEditor.current = null;
       return;
     }
+    if (
+      initializedEditor.current?.chartId === chartId &&
+      initializedEditor.current
+    )
+      return;
+    initializedEditor.current = { chartId };
     const reconciled = reconcileMetricLayout(metricDescriptors, initialLayout, {
       includeMissingMetrics: true,
       includeMissingMetricsVisible: true,
@@ -502,7 +510,7 @@ export default function PivotMetricLayoutModal({
     >
       <Description>
         {t(
-          '拖动或使用置顶、上移、下移、置底可调整指标顺序；取消勾选可隐藏指标。修改内容仅是草稿；保存更新模板库，点击使用后会记住当前图表布局，刷新后自动恢复。',
+          '拖动或使用置顶、上移、下移、置底可调整指标顺序；取消勾选可隐藏指标。修改内容仅是草稿；保存会同步更新已使用该模板的图表；点击使用会记住当前图表的选择，刷新后自动恢复。',
         )}
       </Description>
       <label>
@@ -553,7 +561,7 @@ export default function PivotMetricLayoutModal({
           <strong>{t('本看板个人模板库（最多3个）')}</strong>
           <br />
           {t(
-            '同看板透视图共用，仅本人可见。保存只更新模板库；点击使用后会应用并记住当前图表布局，设为默认也只影响当前图表。',
+            '同看板透视图共用，仅本人可见。保存会同步更新已使用该模板的图表；系统默认和独立自定义布局保持原样。使用和设为默认仅改变当前图表的选择。',
           )}
         </Description>
         {([1, 2, 3] as const).map(slot => {

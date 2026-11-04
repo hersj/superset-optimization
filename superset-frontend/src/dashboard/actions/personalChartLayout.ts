@@ -107,11 +107,14 @@ export function mergeDashboardPivotLayout(
 ): PersonalChartLayout {
   if (!current) return edited;
   const present = new Set(edited.ordered_metric_ids);
+  let next = 0;
   return {
     ...edited,
     ordered_metric_ids: [
-      ...edited.ordered_metric_ids,
-      ...current.ordered_metric_ids.filter(id => !present.has(id)),
+      ...current.ordered_metric_ids.map(id =>
+        present.has(id) ? edited.ordered_metric_ids[next++] : id,
+      ),
+      ...edited.ordered_metric_ids.slice(next),
     ],
     hidden_metric_ids: [
       ...edited.hidden_metric_ids,
