@@ -1192,3 +1192,42 @@ test('requeries when the restored native grain differs from the rendered query',
     }),
   );
 });
+
+test('pivot summary controls update only this chart ownState and preserve the column layout', async () => {
+  setupPivot();
+  const { formData } = capturedChartContainerProps;
+  const { pivot_table_metric_layout: originalLayout } =
+    capturedChartContainerProps.ownState as Record<string, unknown>;
+  await userEvent.click(screen.getByRole('button', { name: '小计/总计' }));
+  await userEvent.click(screen.getByRole('button', { name: '全部开启' }));
+  expect(capturedChartContainerProps.ownState).toEqual(
+    expect.objectContaining({
+      pivot_table_totals: {
+        rowSubTotals: true,
+        colSubTotals: true,
+        rowTotals: true,
+        colTotals: true,
+      },
+      pivot_table_metric_layout: originalLayout,
+    }),
+  );
+  expect(capturedChartContainerProps.formData).toBe(formData);
+  await userEvent.click(screen.getByRole('checkbox', { name: '行小计' }));
+  expect(capturedChartContainerProps.ownState).toEqual(
+    expect.objectContaining({
+      pivot_table_totals: {
+        rowSubTotals: false,
+        colSubTotals: true,
+        rowTotals: true,
+        colTotals: true,
+      },
+    }),
+  );
+});
+
+test('summary controls are not shown for other chart types', () => {
+  setup();
+  expect(
+    screen.queryByRole('button', { name: '小计/总计' }),
+  ).not.toBeInTheDocument();
+});

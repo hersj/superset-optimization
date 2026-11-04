@@ -18,6 +18,7 @@
  */
 import { GenericDataType } from '@apache-superset/core/common';
 import { ChartProps, QueryFormData } from '@superset-ui/core';
+import { supersetTheme } from '@apache-superset/core/theme';
 import controlPanel from './controlPanel';
 import transformProps from './transformProps';
 
@@ -180,4 +181,64 @@ test('offers the Chinese weekday date format', () => {
     '%Y-%m-%d（%a）',
     'YYYY-MM-DD（周几）',
   ]);
+});
+
+test('chart-local summary flags override saved defaults, including explicit false', () => {
+  const formData: QueryFormData = {
+    viz_type: 'pivot_table_v2',
+    datasource: '',
+    groupbyRows: [],
+    groupbyColumns: [],
+    metrics: ['sales'],
+    rowSubTotals: true,
+    colSubTotals: true,
+    rowTotals: false,
+    colTotals: false,
+  };
+  const chartProps = new ChartProps<QueryFormData>({
+    width: 400,
+    height: 300,
+    formData,
+    theme: supersetTheme,
+    queriesData: [
+      { data: [{ sales: 10 }], colnames: ['sales'], coltypes: [0] },
+    ],
+    ownState: {
+      pivot_table_totals: {
+        rowSubTotals: false,
+        colSubTotals: false,
+        rowTotals: true,
+        colTotals: true,
+      },
+    },
+  });
+  expect(transformProps(chartProps)).toEqual(
+    expect.objectContaining({
+      rowSubTotals: false,
+      colSubTotals: false,
+      rowTotals: true,
+      colTotals: true,
+    }),
+  );
+  expect(formData.rowSubTotals).toBe(true);
+  expect(
+    transformProps(
+      new ChartProps<QueryFormData>({
+        width: 400,
+        height: 300,
+        theme: supersetTheme,
+        formData,
+        queriesData: [
+          { data: [{ sales: 10 }], colnames: ['sales'], coltypes: [0] },
+        ],
+      }),
+    ),
+  ).toEqual(
+    expect.objectContaining({
+      rowSubTotals: true,
+      colSubTotals: true,
+      rowTotals: false,
+      colTotals: false,
+    }),
+  );
 });

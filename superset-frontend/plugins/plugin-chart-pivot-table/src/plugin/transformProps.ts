@@ -37,7 +37,11 @@ import {
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { getColorFormatters } from '@superset-ui/chart-controls';
-import { DateFormatter, PIVOT_CHINESE_WEEKDAY_DATE_FORMAT } from '../types';
+import {
+  DateFormatter,
+  PIVOT_CHINESE_WEEKDAY_DATE_FORMAT,
+  type PivotTotals,
+} from '../types';
 import {
   PERIOD_KEY,
   validateCustomPeriodMetrics,
@@ -465,6 +469,9 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       | { pivot_table_metric_layout?: PivotMetricLayout }
       | undefined
   )?.pivot_table_metric_layout;
+  const totals = chartProps.ownState?.pivot_table_totals as
+    | PivotTotals
+    | undefined;
   const dashboardSharedLayout = Boolean(
     (
       chartProps.ownState as
@@ -516,10 +523,10 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     combineMetric,
     rowSubtotalPosition,
     colSubtotalPosition,
-    colTotals,
-    colSubTotals,
-    rowTotals,
-    rowSubTotals,
+    colTotals: totals?.colTotals ?? colTotals,
+    colSubTotals: totals?.colSubTotals ?? colSubTotals,
+    rowTotals: totals?.rowTotals ?? rowTotals,
+    rowSubTotals: totals?.rowSubTotals ?? rowSubTotals,
     valueFormat,
     currencyFormat,
     currencyCodeColumn,

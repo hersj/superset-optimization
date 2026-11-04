@@ -52,11 +52,15 @@ import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip'
 import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
 import RowCountLabel from 'src/components/RowCountLabel';
 import ChartRowLimitControl from './ChartRowLimitControl';
+import PivotTotalsControl from './PivotTotalsControl';
+import type { PivotTotals } from '../../../../plugins/plugin-chart-pivot-table/src/types';
 import { Link } from 'react-router-dom';
 
 const extensionsRegistry = getExtensionsRegistry();
 
 type SliceHeaderProps = SliceHeaderControlsProps & {
+  pivotTotals?: PivotTotals;
+  onPivotTotalsChange?: (totals: PivotTotals) => void;
   personalSort?: PersonalChartSort | null;
   sortData?: DataRecord[];
   onSortChange?: (sort: PersonalChartSort | null) => void;
@@ -211,6 +215,8 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
       onRowLimitChange,
       isRowLimitDisabled,
       defaultRowLimit,
+      pivotTotals,
+      onPivotTotalsChange,
     },
     ref,
   ) => {
@@ -367,6 +373,14 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
                 <FiltersBadge chartId={slice.slice_id} />
               )}
 
+              {!uiConfig.hideChartControls &&
+                pivotTotals &&
+                onPivotTotalsChange && (
+                  <PivotTotalsControl
+                    value={pivotTotals}
+                    onChange={onPivotTotalsChange}
+                  />
+                )}
               {!uiConfig.hideChartControls && onSortChange && (
                 <ChartSortControl
                   value={personalSort}

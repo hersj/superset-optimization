@@ -1789,9 +1789,10 @@ export class TableRenderer extends Component<
     return keys.filter(
       (key: string[]) =>
         // Is the key hidden by one of its parents?
-        !key.some(
-          (_k: string, j: number) => collapsed[flatKey(key.slice(0, j))],
-        ) &&
+        (!subtotalDisplay.enabled ||
+          !key.some(
+            (_k: string, j: number) => collapsed[flatKey(key.slice(0, j))],
+          )) &&
         // Leaf key.
         (key.length === numAttrs ||
           // Children hidden. Must show total.

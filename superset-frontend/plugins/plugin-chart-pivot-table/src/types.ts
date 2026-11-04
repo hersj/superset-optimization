@@ -113,6 +113,11 @@ export type PivotTableQueryFormData = QueryFormData &
   PivotTableStylesProps &
   PivotTableCustomizeProps;
 
+export type PivotTotals = Pick<
+  PivotTableCustomizeProps,
+  'rowSubTotals' | 'colSubTotals' | 'rowTotals' | 'colTotals'
+>;
+
 export type PivotTableProps = PivotTableStylesProps &
   PivotTableCustomizeProps & {
     data: DataRecord[];

@@ -125,6 +125,7 @@ import {
   PIVOT_METRIC_LAYOUT_VERSION,
   reconcileMetricLayout,
 } from '../../../../../plugins/plugin-chart-pivot-table/src/metricLayout';
+import type { PivotTotals } from '../../../../../plugins/plugin-chart-pivot-table/src/types';
 
 interface ChartProps {
   id: number;
@@ -887,6 +888,15 @@ const Chart = (props: ChartProps) => {
 
   (formData as JsonObject).dashboardId = dashboardInfo.id;
 
+  const [pivotTotalsOverride, setPivotTotalsOverride] = useState<PivotTotals>();
+  const pivotFormData = formData as JsonObject;
+  const pivotTotals: PivotTotals = pivotTotalsOverride ?? {
+    rowSubTotals: Boolean(pivotFormData.rowSubTotals),
+    colSubTotals: Boolean(pivotFormData.colSubTotals),
+    rowTotals: Boolean(pivotFormData.rowTotals),
+    colTotals: Boolean(pivotFormData.colTotals),
+  };
+
   const chartOwnState = useMemo(() => {
     const baseOwnState =
       (dataMask[props.id]?.ownState as JsonObject) || EMPTY_OBJECT;
@@ -903,20 +913,24 @@ const Chart = (props: ChartProps) => {
       slice.viz_type,
     );
 
+    const ownStateWithTotals = pivotTotalsOverride
+      ? { ...ownStateWithChartState, pivot_table_totals: pivotTotalsOverride }
+      : ownStateWithChartState;
     const activeLayout = personalChartLayout || dashboardPivotLayout;
     return activeLayout && slice.viz_type === 'pivot_table_v2'
       ? {
-          ...ownStateWithChartState,
+          ...ownStateWithTotals,
           pivot_table_metric_layout: activeLayout,
           pivot_table_metric_layout_scope: 'dashboard',
         }
-      : ownStateWithChartState;
+      : ownStateWithTotals;
   }, [
     chartState,
     dataMask,
     dashboardPivotLayout,
     formData,
     personalChartLayout,
+    pivotTotalsOverride,
     props.id,
     slice.viz_type,
   ]);
@@ -1267,6 +1281,10 @@ const Chart = (props: ChartProps) => {
           ) ?? []) as DataRecord[]
         }
         onSortChange={applySort}
+        pivotTotals={
+          slice.viz_type === 'pivot_table_v2' ? pivotTotals : undefined
+        }
+        onPivotTotalsChange={setPivotTotalsOverride}
         isSortDisabled={chartSorts == null}
         isSavingSort={isSavingSort}
         sortSaveError={sortSaveError}
