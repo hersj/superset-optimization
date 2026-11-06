@@ -64,7 +64,8 @@ function mergeArraysByIndex(
 /**
  * Deep merges custom EChart options into base options.
  * Objects are merged recursively; arrays are merged element-wise by index
- * (base elements past the custom length are kept).
+ * (base elements past the custom length are kept). Object styles applied to
+ * component arrays are merged into each component, preserving axis references.
  *
  * @param baseOptions - The base ECharts options object
  * @param customOptions - Custom options to merge (from safeParseEChartOptions)
@@ -97,6 +98,16 @@ export function mergeCustomEChartOptions<T extends EChartsCoreOption>(
       (result as PlainObject)[key] = mergeCustomEChartOptions(
         baseValue as EChartsCoreOption,
         customValue as CustomEChartOptions,
+      );
+    } else if (isPlainObject(customValue) && Array.isArray(baseValue)) {
+      // Shared axis styles must preserve both axes referenced by mixed series.
+      (result as PlainObject)[key] = baseValue.map(item =>
+        isPlainObject(item)
+          ? mergeCustomEChartOptions(
+              item as EChartsCoreOption,
+              customValue as CustomEChartOptions,
+            )
+          : item,
       );
     } else if (Array.isArray(customValue) && Array.isArray(baseValue)) {
       // Merge arrays element-wise by index (e.g. per-series style overrides)

@@ -151,6 +151,85 @@ const defaultQueryRows = [
 ];
 const defaultLabelMap = { ds: ['ds'], boy: ['boy'], girl: ['girl'] };
 
+test('mixed charts render a secondary axis when custom options use shared axis styles', () => {
+  const props = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    formData: {
+      ...formData,
+      x_axis: 'role',
+      xAxis: 'role',
+      metrics: ['margin'],
+      metricsB: ['profit'],
+      groupby: [],
+      groupbyB: [],
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      yAxisIndex: 0,
+      yAxisIndexB: 1,
+      echartOptions: JSON.stringify({
+        yAxis: { axisLabel: { fontSize: 13, margin: 40 } },
+        series: [{ label: { position: 'right', distance: 8, align: 'left' } }],
+      }),
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          { role: '主体', margin: 0.25 },
+          { role: '变体', margin: 0.75 },
+        ],
+        {
+          colnames: ['role', 'margin'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+        },
+      ),
+      createTestQueryData(
+        [
+          { role: '主体', profit: 100 },
+          { role: '变体', profit: 300 },
+        ],
+        {
+          colnames: ['role', 'profit'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+        },
+      ),
+    ],
+  });
+  const before = JSON.stringify(props.queriesData);
+  const result = transformProps(props);
+  const chart = init(null, undefined, {
+    renderer: 'svg',
+    ssr: true,
+    width: 800,
+    height: 600,
+  });
+  try {
+    expect(() =>
+      chart.setOption({
+        ...result.echartOptions,
+        animation: false,
+      } as EChartsOption),
+    ).not.toThrow();
+    expect(chart.getOption().yAxis).toHaveLength(2);
+    expect(result.echartOptions.yAxis).toEqual([
+      expect.objectContaining({
+        axisLabel: expect.objectContaining({ fontSize: 13, margin: 40 }),
+      }),
+      expect.objectContaining({
+        axisLabel: expect.objectContaining({ fontSize: 13, margin: 40 }),
+      }),
+    ]);
+    const svg = chart.renderToSVGString();
+    expect(svg).toContain('主体');
+    expect(svg).toContain('变体');
+    expect(JSON.stringify(props.queriesData)).toBe(before);
+  } finally {
+    chart.dispose();
+  }
+});
+
 test.each([
   [true, false],
   [false, false],

@@ -84,3 +84,10 @@ ratios: it hides only rows with no non-null metric value in any period and
 preserves valid 0%. These become `hideZeroRows` and `hideNullRows` in chart props.
 Filtering runs after backend comparison data is merged and does not change SQL
 or query results. With neither flag set, rendering is unchanged.
+
+### Custom ECharts options
+
+For Timeseries and Mixed Timeseries, object overrides such as
+`yAxis: { axisLabel: { fontSize: 13 } }` apply to every generated axis, preserving
+primary and secondary axis references. Array overrides merge by index, allowing
+different styles for individual axes or series while keeping remaining entries.
