@@ -130,6 +130,14 @@ export const Styles = styled.div<{ isDashboardEditMode: boolean }>`
       vertical-align: baseline;
     }
 
+    table.pvtTable tr.pvtVirtualSpacer,
+    table.pvtTable tr.pvtVirtualSpacer > td {
+      height: auto !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+    }
+
     table.pvtTable [data-pivot-frozen] {
       background-color: ${theme.colorBgBase};
     }

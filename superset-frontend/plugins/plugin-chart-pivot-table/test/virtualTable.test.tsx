@@ -65,12 +65,27 @@ test('a windowed table keeps full totals, repeated parent labels, frozen cells a
     onContextMenu: context,
     frozenColumnCount: 1,
   } as unknown as PivotTableProps;
-  const view = render(<PivotTableChart {...props} />);
+  const view = render(
+    <>
+      <style>{`
+        table tbody tr, table tbody td {
+          height: 40px !important;
+          min-height: 40px !important;
+          padding: 6px 9px !important;
+        }
+        table tbody td > div { max-height: 20px; overflow: hidden; }
+      `}</style>
+      <PivotTableChart {...props} />
+    </>,
+  );
   const scroll = view.container.querySelector<HTMLDivElement>(
     '[data-personal-sort-scroll]',
   )!;
   const table = view.container.querySelector('table')!;
   const body = table.tBodies[0];
+  expect(
+    getComputedStyle(body.querySelector('tr[aria-hidden] td > div')!).maxHeight,
+  ).toBe('none');
   scroll.getBoundingClientRect = () => ({ top: 0, height: 600 }) as DOMRect;
   body.getBoundingClientRect = () =>
     ({ top: 48 - scroll.scrollTop }) as DOMRect;

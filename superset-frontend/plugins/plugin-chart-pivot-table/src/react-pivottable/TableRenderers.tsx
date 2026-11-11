@@ -1975,9 +1975,9 @@ export class TableRenderer extends Component<
     // Dashboard CSS can force cell heights; content must retain the spacer extent.
     const spacer = (height: number, key: string) =>
       height > 0 ? (
-        <tr key={key} aria-hidden="true">
+        <tr key={key} className="pvtVirtualSpacer" aria-hidden="true">
           <td colSpan={span} style={{ padding: 0, border: 0 }}>
-            <div style={{ height }} />
+            <div style={{ height, maxHeight: 'none' }} />
           </td>
         </tr>
       ) : null;
