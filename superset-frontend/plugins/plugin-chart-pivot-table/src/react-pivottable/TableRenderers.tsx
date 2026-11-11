@@ -1972,10 +1972,13 @@ export class TableRenderer extends Component<
       Math.min(colAttrs.length, 1) +
       visibleColKeys.length +
       Number(basePivotSettings.rowTotals);
+    // Dashboard CSS can force cell heights; content must retain the spacer extent.
     const spacer = (height: number, key: string) =>
       height > 0 ? (
         <tr key={key} aria-hidden="true">
-          <td colSpan={span} style={{ height, padding: 0, border: 0 }} />
+          <td colSpan={span} style={{ padding: 0, border: 0 }}>
+            <div style={{ height }} />
+          </td>
         </tr>
       ) : null;
 
