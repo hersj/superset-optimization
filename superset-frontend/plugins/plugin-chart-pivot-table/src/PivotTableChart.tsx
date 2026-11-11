@@ -19,6 +19,7 @@
 import {
   useCallback,
   useMemo,
+  useRef,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { MinusSquareOutlined, PlusSquareOutlined } from '@ant-design/icons';
@@ -269,6 +270,7 @@ const aggregatorsFactory = (formatter: NumberFormatter) => ({
  * or reach out to @betodealmeida.
  */
 export default function PivotTableChart(props: PivotTableProps) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const {
     data,
     height,
@@ -875,7 +877,10 @@ export default function PivotTableChart(props: PivotTableProps) {
 
   return (
     <Styles height={height} width={width} margin={theme.sizeUnit * 4}>
-      <PivotTableWrapper data-personal-sort-scroll="pivot">
+      <PivotTableWrapper
+        ref={scrollContainerRef}
+        data-personal-sort-scroll="pivot"
+      >
         {customPeriodComparison && (
           <div role="note">
             {customPeriodComparisonLabel && (
@@ -885,6 +890,8 @@ export default function PivotTableChart(props: PivotTableProps) {
           </div>
         )}
         <PivotTable
+          scrollContainerRef={scrollContainerRef}
+          viewportHeight={height}
           personalSort={personalSort}
           personalSortOrder={personalSortOrder}
           onPersonalSortChange={

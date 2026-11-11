@@ -17,7 +17,8 @@
  * under the License.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
+import { isEqual } from 'lodash';
 import {
   DataMask,
   DataMaskStateWithId,
@@ -42,13 +43,50 @@ export const useFilterControlFactory = (
     () => Object.values(filters) as (Filter | Divider)[],
     [filters],
   );
-  const filtersWithValues: (Filter | Divider)[] = useMemo(
+  const previousFilters = useRef<
+    {
+      source: Filter | Divider;
+      mask: DataMaskStateWithId[string];
+      value: Filter | Divider;
+    }[]
+  >([]);
+  const filtersWithValues: (Filter | Divider)[] = useMemo(() => {
+    const next = filterValues.map((filter, index) => {
+      const mask = dataMaskSelected[filter.id];
+      const cached = previousFilters.current[index];
+      const value =
+        cached?.source === filter && cached.mask === mask
+          ? cached.value
+          : { ...filter, dataMask: mask };
+      return { source: filter, mask, value };
+    });
+    previousFilters.current = next;
+    return next.map(entry => entry.value);
+  }, [filterValues, dataMaskSelected]);
+  const previousDependencies = useRef<DataMaskStateWithId>({});
+  const dependencyMasks = useMemo(() => {
+    // Other controls consume query/filter state, not an input's transient search state.
+    const next: DataMaskStateWithId = {};
+    Object.entries(dataMaskSelected).forEach(([id, mask]) => {
+      next[id] = {
+        id: mask.id,
+        extraFormData: mask.extraFormData,
+        filterState: mask.filterState,
+      };
+    });
+    if (!isEqual(previousDependencies.current, next))
+      previousDependencies.current = next;
+    return previousDependencies.current;
+  }, [dataMaskSelected]);
+  const clearHandlers = useMemo(
     () =>
-      filterValues.map(filter => ({
-        ...filter,
-        dataMask: dataMaskSelected[filter.id],
-      })),
-    [filterValues, dataMaskSelected],
+      Object.fromEntries(
+        filterValues.map(filter => [
+          filter.id,
+          onClearAllComplete ? () => onClearAllComplete(filter.id) : undefined,
+        ]),
+      ),
+    [filterValues, onClearAllComplete],
   );
 
   const filterControlFactory = useCallback(
@@ -70,24 +108,24 @@ export const useFilterControlFactory = (
       }
       return (
         <FilterControl
-          dataMaskSelected={dataMaskSelected}
+          dataMaskSelected={dependencyMasks}
           filter={filter}
           onFilterSelectionChange={onFilterSelectionChange}
           inView={false}
           orientation={filterBarOrientation}
           overflow={overflow}
           clearAllTrigger={clearAllTriggers?.[filter.id]}
-          onClearAllComplete={() => onClearAllComplete?.(filter.id)}
+          onClearAllComplete={clearHandlers[filter.id]}
           initializedFilters={initializedFilters}
         />
       );
     },
     [
       filtersWithValues,
-      dataMaskSelected,
+      dependencyMasks,
       onFilterSelectionChange,
       clearAllTriggers,
-      onClearAllComplete,
+      clearHandlers,
       initializedFilters,
     ],
   );

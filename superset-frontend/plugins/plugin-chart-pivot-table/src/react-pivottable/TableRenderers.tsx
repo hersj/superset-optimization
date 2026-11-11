@@ -22,7 +22,13 @@ import {
   PERIOD_COLUMNS,
 } from '../plugin/customPeriodComparison';
 
-import { Component, ReactNode, MouseEvent, createRef } from 'react';
+import {
+  Component,
+  ReactNode,
+  MouseEvent,
+  createRef,
+  type RefObject,
+} from 'react';
 import {
   safeHtmlSpan,
   type PersonalChartSort,
@@ -36,6 +42,7 @@ import { FaSortUp as FaSortAsc } from 'react-icons/fa';
 import { PivotData, flatKey } from './utilities';
 import { Styles } from './Styles';
 import { freezePivotColumns, pivotFreezeKey } from './freezePivotColumns';
+import { getVirtualRows } from './virtualRows';
 import {
   formatPivotValueWithRules,
   type PivotNumberFormatRule,
@@ -93,6 +100,8 @@ interface SubtotalOptions {
 }
 
 interface TableRendererProps {
+  scrollContainerRef?: RefObject<HTMLDivElement>;
+  viewportHeight?: number;
   cols: string[];
   rows: string[];
   aggregatorName: string;
@@ -117,6 +126,9 @@ interface TableRendererProps {
 }
 
 interface TableRendererState {
+  scrollTop: number;
+  viewportHeight: number;
+  heightVersion: number;
   freezeMissing?: boolean;
   collapsedRows: Record<string, boolean>;
   collapsedCols: Record<string, boolean>;
@@ -139,8 +151,6 @@ interface PivotSettings {
   arrowExpanded: ReactNode;
   colSubtotalDisplay: SubtotalDisplay;
   rowSubtotalDisplay: SubtotalDisplay;
-  cellCallbacks: Record<string, Record<string, (e: MouseEvent) => void>>;
-  rowTotalCallbacks: Record<string, (e: MouseEvent) => void>;
   colTotalCallbacks: Record<string, (e: MouseEvent) => void>;
   grandTotalCallback: ((e: MouseEvent) => void) | null;
   namesMapping: Record<string, string>;
@@ -386,6 +396,11 @@ export class TableRenderer extends Component<
   tableRef = createRef<HTMLTableElement>();
   freezeFrame = 0;
   lastFrozenCount = 0;
+  viewportFrame = 0;
+  viewportObserver?: ResizeObserver;
+  scrollContainer?: HTMLDivElement;
+  rowHeights = new Map<string, number>();
+  lastViewportWidth = 0;
 
   static propTypes: Record<string, unknown>;
   static defaultProps: Record<string, unknown>;
@@ -398,6 +413,9 @@ export class TableRenderer extends Component<
     // should be collapsed.
     // 指标列和顶层行维度使用独立排序状态，切换入口时由对应处理函数重置另一组状态。
     this.state = {
+      scrollTop: 0,
+      viewportHeight: props.viewportHeight || 600,
+      heightVersion: 0,
       collapsedRows: {},
       collapsedCols: {},
       sortingOrder: [],
@@ -578,40 +596,9 @@ export class TableRenderer extends Component<
     );
     const colKeys = pivotData.getColKeys();
 
-    // Also pre-calculate all the callbacks for cells, etc... This is nice to have to
-    // avoid re-calculations of the call-backs on cell expansions, etc...
-    const cellCallbacks: Record<
-      string,
-      Record<string, (e: MouseEvent) => void>
-    > = {};
-    const rowTotalCallbacks: Record<string, (e: MouseEvent) => void> = {};
     const colTotalCallbacks: Record<string, (e: MouseEvent) => void> = {};
     let grandTotalCallback: ((e: MouseEvent) => void) | null = null;
     if (tableOptions.clickCallback) {
-      rowKeys.forEach(rowKey => {
-        const flatRowKey = flatKey(rowKey);
-        if (!(flatRowKey in cellCallbacks)) {
-          cellCallbacks[flatRowKey] = {};
-        }
-        colKeys.forEach(colKey => {
-          cellCallbacks[flatRowKey][flatKey(colKey)] = this.clickHandler(
-            pivotData,
-            rowKey,
-            colKey,
-          );
-        });
-      });
-
-      // Add in totals as well.
-      if (rowTotals) {
-        rowKeys.forEach(rowKey => {
-          rowTotalCallbacks[flatKey(rowKey)] = this.clickHandler(
-            pivotData,
-            rowKey,
-            [],
-          );
-        });
-      }
       if (colTotals) {
         colKeys.forEach(colKey => {
           colTotalCallbacks[flatKey(colKey)] = this.clickHandler(
@@ -638,8 +625,6 @@ export class TableRenderer extends Component<
       arrowExpanded: subtotalOptions.arrowExpanded,
       colSubtotalDisplay,
       rowSubtotalDisplay,
-      cellCallbacks,
-      rowTotalCallbacks,
       colTotalCallbacks,
       grandTotalCallback,
       namesMapping,
@@ -1423,8 +1408,6 @@ export class TableRenderer extends Component<
       rowSubtotalDisplay,
       arrowExpanded,
       arrowCollapsed,
-      cellCallbacks,
-      rowTotalCallbacks,
       namesMapping,
       allowRenderHtml,
     } = pivotSettings;
@@ -1545,7 +1528,6 @@ export class TableRenderer extends Component<
       return null;
     }
 
-    const rowClickHandlers = cellCallbacks[flatRowKey] || {};
     const valueCells = visibleColKeys.map((colKey: string[]) => {
       const flatColKey = flatKey(colKey);
       const agg = pivotData.getAggregator(rowKey, colKey);
@@ -1571,7 +1553,11 @@ export class TableRenderer extends Component<
           role="gridcell"
           className={isSelectedRow ? 'pvtVal pvtRowSelectedCell' : 'pvtVal'}
           key={`pvtVal-${flatColKey}`}
-          onClick={rowClickHandlers[flatColKey]}
+          onClick={
+            this.props.tableOptions.clickCallback
+              ? this.clickHandler(pivotData, rowKey, colKey)
+              : undefined
+          }
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={style}
         >
@@ -1610,7 +1596,11 @@ export class TableRenderer extends Component<
           role="gridcell"
           key="total"
           className={isSelectedRow ? 'pvtTotal pvtRowSelectedCell' : 'pvtTotal'}
-          onClick={rowTotalCallbacks[flatRowKey]}
+          onClick={
+            this.props.tableOptions.clickCallback
+              ? this.clickHandler(pivotData, rowKey, [])
+              : undefined
+          }
           onContextMenu={e => this.props.onContextMenu(e, undefined, rowKey)}
           style={{ backgroundColor, color }}
         >
@@ -1642,6 +1632,8 @@ export class TableRenderer extends Component<
     return (
       <tr
         key={`keyRow-${flatRowKey}`}
+        data-pivot-row-key={flatRowKey}
+        aria-rowindex={rowIdx + colAttrs.length + (rowAttrs.length ? 1 : 0) + 1}
         className={isSelectedRow ? 'pvtRowSelected' : undefined}
       >
         {rowCells}
@@ -1807,11 +1799,73 @@ export class TableRenderer extends Component<
   }
 
   componentDidMount() {
+    this.viewportFrame = requestAnimationFrame(() => {
+      const container = this.props.scrollContainerRef?.current;
+      if (container) {
+        this.scrollContainer = container;
+        container.addEventListener('scroll', this.scheduleViewport, {
+          passive: true,
+        });
+        this.viewportObserver = new ResizeObserver(this.scheduleViewport);
+        this.viewportObserver.observe(container);
+        this.updateViewport();
+        this.measureRows();
+      }
+    });
     this.scheduleFreeze();
   }
 
   componentDidUpdate() {
+    this.measureRows();
     this.scheduleFreeze();
+  }
+
+  scheduleViewport = () => {
+    cancelAnimationFrame(this.viewportFrame);
+    this.viewportFrame = requestAnimationFrame(this.updateViewport);
+  };
+
+  updateViewport = () => {
+    const container = this.props.scrollContainerRef?.current;
+    const body = this.tableRef.current?.tBodies[0];
+    if (!container || !body) return;
+    const bodyOffset =
+      body.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop;
+    const scrollTop = Math.max(0, container.scrollTop - bodyOffset);
+    const viewportHeight =
+      container.clientHeight || this.props.viewportHeight || 600;
+    const widthChanged = this.lastViewportWidth !== container.clientWidth;
+    this.lastViewportWidth = container.clientWidth;
+    if (widthChanged) this.rowHeights.clear();
+    if (
+      widthChanged ||
+      scrollTop !== this.state.scrollTop ||
+      viewportHeight !== this.state.viewportHeight
+    )
+      this.setState(state => ({
+        scrollTop,
+        viewportHeight,
+        heightVersion: state.heightVersion + 1,
+      }));
+  };
+
+  measureRows() {
+    if (!this.props.scrollContainerRef) return;
+    let changed = false;
+    this.tableRef.current
+      ?.querySelectorAll<HTMLTableRowElement>('tr[data-pivot-row-key]')
+      .forEach(row => {
+        const key = row.dataset.pivotRowKey!;
+        const { height } = row.getBoundingClientRect();
+        if (height > 0 && this.rowHeights.get(key) !== height) {
+          this.rowHeights.set(key, height);
+          changed = true;
+        }
+      });
+    if (changed)
+      this.setState(state => ({ heightVersion: state.heightVersion + 1 }));
   }
 
   scheduleFreeze() {
@@ -1840,12 +1894,20 @@ export class TableRenderer extends Component<
   }
 
   componentWillUnmount() {
+    this.scrollContainer?.removeEventListener('scroll', this.scheduleViewport);
+    this.viewportObserver?.disconnect();
+    cancelAnimationFrame(this.viewportFrame);
     cancelAnimationFrame(this.freezeFrame);
     this.sortCache.clear();
   }
 
   render() {
     if (this.cachedProps !== this.props) {
+      if (
+        this.cachedProps?.data !== this.props.data ||
+        this.cachedProps?.rows !== this.props.rows
+      )
+        this.rowHeights.clear();
       this.sortCache.clear();
       // 新查询属性会生成一套新的行键，渲染前同步清空两类排序状态，
       // 避免旧图表的列索引或日期方向作用到新结果上。
@@ -1894,6 +1956,29 @@ export class TableRenderer extends Component<
       ...basePivotSettings,
     };
 
+    const window =
+      this.props.scrollContainerRef && visibleRowKeys.length > 200
+        ? getVirtualRows(
+            visibleRowKeys,
+            pivotSettings.rowAttrSpans!,
+            this.rowHeights,
+            this.state.scrollTop,
+            this.state.viewportHeight,
+          )
+        : null;
+    if (window) pivotSettings.rowAttrSpans = window.spans;
+    const span =
+      rowAttrs.length +
+      Math.min(colAttrs.length, 1) +
+      visibleColKeys.length +
+      Number(basePivotSettings.rowTotals);
+    const spacer = (height: number, key: string) =>
+      height > 0 ? (
+        <tr key={key} aria-hidden="true">
+          <td colSpan={span} style={{ height, padding: 0, border: 0 }} />
+        </tr>
+      ) : null;
+
     return (
       <Styles isDashboardEditMode={this.isDashboardEditMode()}>
         {this.state.freezeMissing && (
@@ -1901,7 +1986,17 @@ export class TableRenderer extends Component<
             {t('冻结边界列已隐藏或不存在，当前图表未冻结。请重新选择冻结列。')}
           </div>
         )}
-        <table className="pvtTable" role="grid" ref={this.tableRef}>
+        <table
+          className="pvtTable"
+          role="grid"
+          ref={this.tableRef}
+          aria-rowcount={
+            visibleRowKeys.length +
+            colAttrs.length +
+            Number(rowAttrs.length > 0) +
+            Number(colTotals)
+          }
+        >
           <thead>
             {colAttrs.map((c: string, j: number) =>
               this.renderColHeaderRow(c, j, pivotSettings),
@@ -1909,9 +2004,13 @@ export class TableRenderer extends Component<
             {rowAttrs.length !== 0 && this.renderRowHeaderRow(pivotSettings)}
           </thead>
           <tbody>
-            {visibleRowKeys.map((r: string[], i: number) =>
-              this.renderTableRow(r, i, pivotSettings),
-            )}
+            {spacer(window?.before || 0, 'virtual-before')}
+            {visibleRowKeys
+              .slice(window?.start ?? 0, window?.end ?? visibleRowKeys.length)
+              .map((r: string[], i: number) =>
+                this.renderTableRow(r, i + (window?.start ?? 0), pivotSettings),
+              )}
+            {spacer(window?.after || 0, 'virtual-after')}
             {colTotals && this.renderTotalsRow(pivotSettings)}
           </tbody>
         </table>

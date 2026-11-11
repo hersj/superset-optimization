@@ -401,6 +401,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     },
     [formData.sortAscending, formData.sortMetric],
   );
+  const sortedOptions = useMemo(
+    () => [...uniqueOptions].sort(sortComparator),
+    [uniqueOptions, sortComparator],
+  );
 
   // Use effect for initialisation for filter plugin
   // this should run only once when filter is configured & saved
@@ -559,7 +563,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
               matchModeContainer={matchModeContainer}
               keyword={keyword}
               value={matchedValues}
-              options={[...uniqueOptions].sort(sortComparator)}
+              options={sortedOptions}
               multiple={multiSelect}
               loading={
                 isRefreshing ||

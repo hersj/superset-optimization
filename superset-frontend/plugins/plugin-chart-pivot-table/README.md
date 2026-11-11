@@ -57,6 +57,11 @@ for more details.
 Sticky headers and bottom totals paint above frozen body cells, including the merged
 total label when the freeze boundary falls inside it.
 
+Charts with more than 200 visible row keys render only the rows near the scroll
+viewport. Aggregation, sorting, subtotals, and totals still use the complete query
+result. Merged row labels repeat at the rendered window boundary. This reduces
+DOM work; it does not reduce the query payload or the aggregation input.
+
 Set the optional saved `form_data.pivot_null_value` to `"—"` to display null and
 undefined metric values as an em dash. It becomes `pivotNullValue` in chart props.
 Omitting it preserves the existing display. This only changes formatting; numeric

@@ -16,8 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useRef, useState, ReactNode, Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  ReactNode,
+  Ref,
+} from 'react';
 import { createPortal } from 'react-dom';
+import { VariableSizeList, type ListChildComponentProps } from 'react-window';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -30,6 +39,47 @@ import type { SelectFilterMatchMode } from '../../utils';
 import type { SelectValue } from './types';
 
 type Option = { value: string | number | null; label: ReactNode };
+type OptionRows = {
+  options: Option[];
+  selected: Set<Option['value']>;
+  disabled: boolean;
+  toggle: (option: Option, checked: boolean) => void;
+  measure: (index: number, height: number) => void;
+};
+
+function OptionRow({
+  index,
+  style,
+  data,
+}: ListChildComponentProps<OptionRows>) {
+  const content = useRef<HTMLDivElement>(null);
+  const option = data.options[index];
+  useEffect(() => {
+    const element = content.current;
+    if (!element) return undefined;
+    const measure = () =>
+      data.measure(index, element.getBoundingClientRect().height);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [data.measure, index, option]);
+  return (
+    <div style={style}>
+      <div ref={content}>
+        <Checkbox
+          className="match-option"
+          checked={data.selected.has(option.value)}
+          disabled={data.disabled}
+          onChange={event => data.toggle(option, event.target.checked)}
+        >
+          {option.label}
+        </Checkbox>
+      </div>
+    </div>
+  );
+}
+
 type Props = {
   column: string;
   mode: SelectFilterMatchMode;
@@ -138,16 +188,38 @@ export default function InlineMatchSelect({
   const [open, setOpen] = useState(false);
   const [popupWidth, setPopupWidth] = useState(220);
   const selected = value ?? [];
-  const visible = options
-    .filter(option =>
-      String(option.label ?? option.value ?? '')
-        .toLocaleLowerCase()
-        .includes(keyword.trim().toLocaleLowerCase()),
-    )
-    .sort(
-      (a, b) =>
-        Number(selected.includes(b.value)) - Number(selected.includes(a.value)),
-    );
+  const selectedSet = useMemo(() => new Set(value ?? []), [value]);
+  const visible = useMemo(
+    () =>
+      options
+        .filter(option =>
+          String(option.label ?? option.value ?? '')
+            .toLocaleLowerCase()
+            .includes(keyword.trim().toLocaleLowerCase()),
+        )
+        .sort(
+          (a, b) =>
+            Number(selectedSet.has(b.value)) - Number(selectedSet.has(a.value)),
+        ),
+    [options, keyword, selectedSet],
+  );
+  const visibleSet = useMemo(
+    () => new Set(visible.map(option => option.value)),
+    [visible],
+  );
+  const list = useRef<VariableSizeList>(null);
+  const heights = useRef(new Map<number, number>());
+  const measure = useCallback((index: number, height: number) => {
+    if (height > 0 && heights.current.get(index) !== height) {
+      heights.current.set(index, height);
+      list.current?.resetAfterIndex(index);
+    }
+  }, []);
+  useEffect(() => {
+    heights.current.clear();
+    list.current?.resetAfterIndex(0);
+  }, [visible, popupWidth]);
+  useEffect(() => list.current?.scrollTo(0), [keyword]);
   const busy = loading || isComposing;
   const active = (next: boolean) => {
     setOpen(next);
@@ -173,7 +245,7 @@ export default function InlineMatchSelect({
     else field.current?.querySelector('input')?.focus();
   };
   const selectedVisible = visible.filter(option =>
-    selected.includes(option.value),
+    selectedSet.has(option.value),
   );
   const modeToggle = allowFuzzyMatch ? (
     <MatchMode
@@ -277,13 +349,13 @@ export default function InlineMatchSelect({
                   disabled={
                     disabled ||
                     busy ||
-                    !visible.some(option => !selected.includes(option.value))
+                    !visible.some(option => !selectedSet.has(option.value))
                   }
                   onClick={() =>
                     change([
                       ...selected,
                       ...visible
-                        .filter(option => !selected.includes(option.value))
+                        .filter(option => !selectedSet.has(option.value))
                         .map(option => option.value),
                     ])
                   }
@@ -296,12 +368,7 @@ export default function InlineMatchSelect({
                   showMarginRight={false}
                   disabled={disabled || busy || !selectedVisible.length}
                   onClick={() =>
-                    change(
-                      selected.filter(
-                        value =>
-                          !visible.some(option => option.value === value),
-                      ),
-                    )
+                    change(selected.filter(value => !visibleSet.has(value)))
                   }
                 >
                   {t('取消全选')}
@@ -314,12 +381,33 @@ export default function InlineMatchSelect({
             <div className="match-options">
               {busy ? (
                 <div role="status">{t('正在加载…')}</div>
+              ) : visible.length > 100 ? (
+                <VariableSizeList<OptionRows>
+                  ref={list}
+                  height={280}
+                  width="100%"
+                  itemCount={visible.length}
+                  itemSize={index => heights.current.get(index) ?? 36}
+                  itemData={{
+                    options: visible,
+                    selected: selectedSet,
+                    disabled,
+                    toggle,
+                    measure,
+                  }}
+                  itemKey={(index, data) =>
+                    JSON.stringify(data.options[index].value)
+                  }
+                  overscanCount={4}
+                >
+                  {OptionRow}
+                </VariableSizeList>
               ) : visible.length ? (
                 visible.map(option => (
                   <Checkbox
                     className="match-option"
                     key={JSON.stringify(option.value)}
-                    checked={selected.includes(option.value)}
+                    checked={selectedSet.has(option.value)}
                     disabled={disabled}
                     onChange={event => toggle(option, event.target.checked)}
                   >

@@ -31,6 +31,94 @@ import {
 
 afterEach(() => jest.restoreAllMocks());
 
+test('defers searchable columns while keeping their selected values as parent conditions', async () => {
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({ json: { result: {} } } as any);
+  const filters = {
+    country: {
+      id: 'country',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 98, column: { name: 'country' } }],
+    },
+    shop: {
+      id: 'shop',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 98, column: { name: 'shop_name' } }],
+      controlValues: { searchAllOptions: true },
+    },
+  };
+  await getCascadeFilterOptions(
+    44,
+    98,
+    filters,
+    {
+      shop: {
+        id: 'shop',
+        extraFormData: {
+          filters: [{ col: 'shop_name', op: 'IN', val: ['A'] }],
+        },
+      },
+    } as any,
+    undefined,
+    { childFilterId: 'country' },
+  );
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      jsonPayload: expect.objectContaining({
+        columns: ['country'],
+        applied_filters: { shop_name: ['A'] },
+      }),
+    }),
+  );
+  await getCascadeFilterOptions(44, 98, filters, {}, undefined, {
+    childFilterId: 'shop',
+  });
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      jsonPayload: expect.objectContaining({
+        columns: ['country', 'shop_name'],
+      }),
+    }),
+  );
+});
+
+test('an abortable search does not share a controller with another consumer', async () => {
+  const post = jest
+    .spyOn(SupersetClient, 'post')
+    .mockImplementation(() => new Promise(() => {}));
+  const filters = {
+    shop: {
+      filterType: 'filter_select',
+      targets: [{ datasetId: 98, column: { name: 'shop' } }],
+    },
+  };
+  const first = new AbortController();
+  const second = new AbortController();
+  const firstRequest = getCascadeFilterOptions(44, 98, filters, {}, undefined, {
+    search: { column: 'shop', value: 'a' },
+    signal: first.signal,
+  });
+  const secondRequest = getCascadeFilterOptions(
+    44,
+    98,
+    filters,
+    {},
+    undefined,
+    {
+      search: { column: 'shop', value: 'a' },
+      signal: second.signal,
+    },
+  );
+  expect([firstRequest, secondRequest]).toHaveLength(2);
+  expect(post).toHaveBeenCalledTimes(2);
+  first.abort();
+  expect(second.signal.aborted).toBe(false);
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({ signal: second.signal }),
+  );
+});
+
 describe('sellerfox cascade filter options', () => {
   beforeEach(() => {
     jest.restoreAllMocks();

@@ -80,6 +80,7 @@ const requestCache = new Map<
 >();
 
 type CascadeFilterOptions = {
+  signal?: AbortSignal;
   comparisonEnabled?: boolean;
   search?: { column: string; value: string };
   childFilter?: NativeFilterConfig;
@@ -392,7 +393,18 @@ const getPayload = (
 
   return {
     dataset_id: datasetId,
-    columns: options.search ? [options.search.column] : columns,
+    columns: options.search
+      ? [options.search.column]
+      : columns.filter(
+          column =>
+            !options.childFilterId ||
+            Object.entries(nativeFilters ?? {}).some(
+              ([id, filter]) =>
+                getTargetColumn(filter, datasetId) === column &&
+                (id === options.childFilterId ||
+                  !filter.controlValues?.searchAllOptions),
+            ),
+        ),
     ...(options.search ? { search: options.search, limit: 1000 } : {}),
     applied_filters: appliedFilters,
     ...(dependencyResult
@@ -468,7 +480,7 @@ export const getCascadeFilterOptions = async (
     options,
   );
   const cacheKey = JSON.stringify({ dashboardId, ...payload });
-  const cachedRequest = requestCache.get(cacheKey);
+  const cachedRequest = !options?.signal && requestCache.get(cacheKey);
 
   if (cachedRequest) {
     return cachedRequest;
@@ -477,13 +489,15 @@ export const getCascadeFilterOptions = async (
   const request = SupersetClient.post({
     endpoint: `/api/v1/dashboard/${dashboardId}/cascade_filter_options`,
     jsonPayload: payload,
+    signal: options?.signal,
   })
     .then(({ json }) => json.result as SellerfoxCascadeOptionsResponse)
     .finally(() => {
       if (requestCache.get(cacheKey) === request) requestCache.delete(cacheKey);
     });
 
-  requestCache.set(cacheKey, request);
+  // Search requests belong to one input; aborting them must not cancel a shared batch.
+  if (!options?.signal) requestCache.set(cacheKey, request);
   if (requestCache.size > 50) {
     requestCache.delete(requestCache.keys().next().value);
   }

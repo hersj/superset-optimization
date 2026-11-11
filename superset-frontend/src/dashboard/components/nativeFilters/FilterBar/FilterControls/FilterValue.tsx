@@ -312,9 +312,17 @@ const FilterValue: FC<FilterValueProps> = ({
   const [previewSearch, setPreviewSearch] = useState<string>();
   const [hasLoadedOptions, setHasLoadedOptions] = useState(!hasDataSource);
   const requestIdRef = useRef(0);
+  const searchControllerRef = useRef<AbortController>();
   const comparisonContextRef = useRef('{}');
   const dashboardIdRef = useRef(dashboardId);
   const dispatch = useDispatch();
+  useEffect(
+    () => () => {
+      requestIdRef.current += 1;
+      searchControllerRef.current?.abort();
+    },
+    [],
+  );
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
 
@@ -365,6 +373,7 @@ const FilterValue: FC<FilterValueProps> = ({
     const filterOwnState = filter.dataMask?.ownState || {};
 
     if (isImplicitTimeDependencyBlocked) {
+      searchControllerRef.current?.abort();
       // A valid restore must reload even when its query matches the last success.
       comparisonContextRef.current = '';
       // Blocking a dependency also invalidates requests already in flight.
@@ -469,7 +478,7 @@ const FilterValue: FC<FilterValueProps> = ({
       defaultToFirstItem,
       hasLoadedOptions,
       isFilterActive,
-      isBatchableFilter,
+      isBatchableFilter: isBatchableFilter && !newFormData.searchAllOptions,
       isRangeFilter: filterType === 'filter_range',
       isTimeFilter: filterType === 'filter_custom_time',
     });
@@ -505,6 +514,11 @@ const FilterValue: FC<FilterValueProps> = ({
       comparisonContextRef.current = comparisonKey;
       const requestId = requestIdRef.current + 1;
       requestIdRef.current = requestId;
+      searchControllerRef.current?.abort();
+      const searchController = filterOwnState.search
+        ? new AbortController()
+        : undefined;
+      searchControllerRef.current = searchController;
       const requestDashboardId = dashboardId;
       const isCurrentRequest = () =>
         shouldApplyFilterOptionsRequestResult({
@@ -525,6 +539,9 @@ const FilterValue: FC<FilterValueProps> = ({
           formData: newFormData,
           force: shouldRefresh || filterType === 'filter_custom_time',
           ownState: filterOwnState,
+          requestParams: searchController
+            ? { signal: searchController.signal }
+            : undefined,
         })
           .then(({ response, json }) => {
             if (!isCurrentRequest()) {
@@ -592,6 +609,7 @@ const FilterValue: FC<FilterValueProps> = ({
           chartDatasetIds,
           {
             childFilterId: id,
+            signal: searchController?.signal,
             comparisonEnabled,
             initializedFilters,
             chartIds,

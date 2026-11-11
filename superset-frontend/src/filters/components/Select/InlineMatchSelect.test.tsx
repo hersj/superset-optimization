@@ -189,6 +189,34 @@ test('single-selection filters do not offer batch selection and close on choose'
   expect(changed).toHaveBeenLastCalledWith(['华南-US']);
 });
 
+test('a large dropdown renders a window but bulk selection still includes every matching value', async () => {
+  const many = Array.from({ length: 1000 }, (_, i) => ({
+    label: `SKU-${i}`,
+    value: i,
+  }));
+  render(
+    <InlineMatchSelect
+      column="sku"
+      mode="exact"
+      keyword=""
+      value={null}
+      options={many}
+      multiple
+      loading={false}
+      disabled={false}
+      onModeChange={jest.fn()}
+      onKeywordChange={jest.fn()}
+      onChange={changed}
+      onActiveChange={jest.fn()}
+    />,
+  );
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '搜索选项：sku' }));
+  const panel = await screen.findByLabelText('匹配选项：sku');
+  expect(within(panel).getAllByRole('checkbox').length).toBeLessThan(25);
+  fireEvent.click(within(panel).getByRole('button', { name: '全选当前结果' }));
+  expect(changed).toHaveBeenLastCalledWith(many.map(option => option.value));
+});
+
 test('disabling contains mode keeps the same checkboxes and bulk actions', async () => {
   const { panel } = await open({ allowFuzzyMatch: false });
   expect(screen.queryByLabelText('匹配方式：shop')).not.toBeInTheDocument();

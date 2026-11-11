@@ -145,6 +145,71 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+test('server-search options stay unloaded until their input is opened', async () => {
+  const filter = { ...childFilter, controlValues: { searchAllOptions: true } };
+  const store = mockStore(createState({ shop: filter }));
+  const props = {
+    filter: filter as any,
+    dataMaskSelected: {},
+    onFilterSelectionChange: jest.fn(),
+    inView: true,
+    isFilterActive: false,
+    orientation: FilterBarOrientation.Vertical,
+  };
+  const view = render(
+    createElement(Provider, { store }, createElement(FilterValue, props)),
+  );
+  expect(chartDataRequestMock).not.toHaveBeenCalled();
+  expect(filterOptionsRequestMock).not.toHaveBeenCalled();
+  view.rerender(
+    createElement(
+      Provider,
+      { store },
+      createElement(FilterValue, { ...props, isFilterActive: true }),
+    ),
+  );
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1),
+  );
+});
+
+test('a superseded exact search is aborted and unmount cancels the remaining search', async () => {
+  chartDataRequestMock.mockImplementation(() => new Promise(() => {}));
+  const filter = { ...childFilter, dataMask: { ownState: { search: 'a' } } };
+  const store = mockStore(createState({ shop: filter }));
+  const props = {
+    filter: filter as any,
+    dataMaskSelected: {},
+    onFilterSelectionChange: jest.fn(),
+    inView: true,
+    isFilterActive: true,
+    orientation: FilterBarOrientation.Vertical,
+  };
+  const view = render(
+    createElement(Provider, { store }, createElement(FilterValue, props)),
+  );
+  await waitFor(() => expect(chartDataRequestMock).toHaveBeenCalledTimes(1));
+  const first = chartDataRequestMock.mock.calls[0][0].requestParams
+    .signal as AbortSignal;
+  view.rerender(
+    createElement(
+      Provider,
+      { store },
+      createElement(FilterValue, {
+        ...props,
+        filter: { ...filter, dataMask: { ownState: { search: 'ab' } } } as any,
+      }),
+    ),
+  );
+  await waitFor(() => expect(chartDataRequestMock).toHaveBeenCalledTimes(2));
+  const second = chartDataRequestMock.mock.calls[1][0].requestParams
+    .signal as AbortSignal;
+  expect(first.aborted).toBe(true);
+  expect(second.aborted).toBe(false);
+  view.unmount();
+  expect(second.aborted).toBe(true);
+});
+
 describe('FilterValue request lifecycle guards', () => {
   test('starts a new options request when query context changes during an in-flight request', () => {
     expect(
@@ -725,7 +790,9 @@ test.each([false, true])(
     });
     fireEvent.click(picker.getByRole('button', { name: '2026-10-09' }));
     fireEvent.click(screen.getByRole('button', { name: '修改对比结束日期' }));
-    const endPicker = within(screen.getByRole('group', { name: '对比结束日期' }));
+    const endPicker = within(
+      screen.getByRole('group', { name: '对比结束日期' }),
+    );
     fireEvent.change(endPicker.getByLabelText('快速跳转月份'), {
       target: { value: '2026-10-01' },
     });
