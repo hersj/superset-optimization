@@ -393,18 +393,7 @@ const getPayload = (
 
   return {
     dataset_id: datasetId,
-    columns: options.search
-      ? [options.search.column]
-      : columns.filter(
-          column =>
-            !options.childFilterId ||
-            Object.entries(nativeFilters ?? {}).some(
-              ([id, filter]) =>
-                getTargetColumn(filter, datasetId) === column &&
-                (id === options.childFilterId ||
-                  !filter.controlValues?.searchAllOptions),
-            ),
-        ),
+    columns: options.search ? [options.search.column] : columns,
     ...(options.search ? { search: options.search, limit: 1000 } : {}),
     applied_filters: appliedFilters,
     ...(dependencyResult

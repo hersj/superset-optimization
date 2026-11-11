@@ -31,7 +31,7 @@ import {
 
 afterEach(() => jest.restoreAllMocks());
 
-test('defers searchable columns while keeping their selected values as parent conditions', async () => {
+test('preloads searchable column metadata and keeps selected parent conditions', async () => {
   const post = jest
     .spyOn(SupersetClient, 'post')
     .mockResolvedValue({ json: { result: {} } } as any);
@@ -66,7 +66,7 @@ test('defers searchable columns while keeping their selected values as parent co
   expect(post).toHaveBeenLastCalledWith(
     expect.objectContaining({
       jsonPayload: expect.objectContaining({
-        columns: ['country'],
+        columns: ['country', 'shop_name'],
         applied_filters: { shop_name: ['A'] },
       }),
     }),

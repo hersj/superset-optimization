@@ -145,7 +145,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test('server-search options stay unloaded until their input is opened', async () => {
+test('server-search filters preload column metadata before their first interaction', async () => {
   const filter = { ...childFilter, controlValues: { searchAllOptions: true } };
   const store = mockStore(createState({ shop: filter }));
   const props = {
@@ -159,8 +159,9 @@ test('server-search options stay unloaded until their input is opened', async ()
   const view = render(
     createElement(Provider, { store }, createElement(FilterValue, props)),
   );
-  expect(chartDataRequestMock).not.toHaveBeenCalled();
-  expect(filterOptionsRequestMock).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1),
+  );
   view.rerender(
     createElement(
       Provider,

@@ -478,7 +478,7 @@ const FilterValue: FC<FilterValueProps> = ({
       defaultToFirstItem,
       hasLoadedOptions,
       isFilterActive,
-      isBatchableFilter: isBatchableFilter && !newFormData.searchAllOptions,
+      isBatchableFilter,
       isRangeFilter: filterType === 'filter_range',
       isTimeFilter: filterType === 'filter_custom_time',
     });

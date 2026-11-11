@@ -19,7 +19,6 @@
 import {
   DataMask,
   DataMaskStateWithId,
-  Filter,
   ExtraFormData,
   NativeFilterScope,
 } from '@superset-ui/core';
@@ -31,7 +30,6 @@ import {
 } from 'src/filters/components/CustomTime/selectedTimeRanges';
 
 export type NativeFilterConfig = {
-  controlValues?: Filter['controlValues'];
   id?: string;
   filterType?: string;
   targets?: {
