@@ -11,6 +11,10 @@ services:
   worker:
     <<: *check
     env_file: preview.env
+    volumes:
+      - home:/app/superset_home
+      - /superset/releases/operator-erp-line-20260908/deploy/operator_registration_config.py:/app/operator-registration/operator_registration_config.py:ro
+      - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
     environment:
       DATABASE_DB: superset_upgrade_610_20261112
       REDIS_HOST: superset-upgrade-610-cache
@@ -19,6 +23,7 @@ services:
     command: [celery, "--app=superset.tasks.celery_app:app", worker, -O, fair, -l, INFO, "--concurrency=1"]
     restart: "no"
     stop_grace_period: 60s
+    healthcheck: {disable: true}
   metadata-check:
     <<: *check
     env_file: [{path: "${PRODUCTION_PRIVATE_DIR:?}/web.env", format: raw}]
@@ -28,3 +33,5 @@ services:
     command: [superset, db, upgrade]
 networks:
   superset: {external: true, name: superset_default}
+volumes:
+  home: {external: true, name: superset-upgrade610_home}
