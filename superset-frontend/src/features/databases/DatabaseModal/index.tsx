@@ -1535,7 +1535,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antDAlertStyles(theme)}
             type="info"
             showIcon
-            message="Database passwords"
+            message={t('Database passwords')}
             description={t(
               `The passwords for the databases below are needed in order to import them.`,
             )}

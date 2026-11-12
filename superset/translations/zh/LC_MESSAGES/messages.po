@@ -2344,10 +2344,10 @@ msgid "Captcha"
 msgstr "验证码"
 
 msgid "Cartodiagram"
-msgstr "Cartodiagram"
+msgstr "地图统计图"
 
 msgid "Catalog"
-msgstr "Catalog"
+msgstr "数据目录"
 
 msgid "Categorical"
 msgstr "分类"
@@ -6711,7 +6711,7 @@ msgid "JavaScript data interceptor"
 msgstr "JS数据拦截器"
 
 msgid "JavaScript onClick href"
-msgstr "JavaScript onClick href"
+msgstr "JavaScript onClick 跳转链接"
 
 msgid "JavaScript tooltip generator"
 msgstr "JS提示生成器"
@@ -10071,7 +10071,7 @@ msgid "Select a predefined CSS template to apply to your dashboard"
 msgstr "选择预定义的 CSS 模板以应用于您的看板"
 
 msgid "Select a schema"
-msgstr "选择一个架构"
+msgstr "选择模式"
 
 msgid "Select a schema if the database supports this"
 msgstr "如果数据库支持此模式，请选择一个模式"
@@ -10784,7 +10784,7 @@ msgid "Slider and range input"
 msgstr "滑块和范围输入"
 
 msgid "Slug"
-msgstr "Slug"
+msgstr "链接标识"
 
 msgid "Small"
 msgstr "小"
@@ -15960,3 +15960,284 @@ msgstr "查看图表与筛选条件"
 
 msgid "Preview unavailable. Open dashboard to retry."
 msgstr "暂时无法预览，打开看板后重试。"
+
+msgid "Copy column name"
+msgstr "复制列名"
+
+msgid "Unpin from top"
+msgstr "取消置顶"
+
+msgid "Pin to top"
+msgstr "置顶"
+
+msgid "Sort by original table order"
+msgstr "按表中原始顺序排序"
+
+msgid "Unpin from the result panel"
+msgstr "取消固定到结果面板"
+
+msgid "Collapse"
+msgstr "收起"
+
+msgid "An error occurred while fetching table metadata for %s"
+msgstr "获取 %s 的表元数据时出错"
+
+msgid "Select schema"
+msgstr "选择模式"
+
+msgid "%s column"
+msgid_plural "%s columns"
+msgstr[0] "%s 列"
+
+msgid "%s item"
+msgid_plural "%s items"
+msgstr[0] "%s 项"
+
+msgid "Expand row to edit"
+msgstr "展开行以编辑"
+
+msgid "You need to"
+msgstr "你需要"
+
+msgid "Drag to reorder metric"
+msgstr "拖动调整指标顺序"
+
+msgid "Move metric to first"
+msgstr "将指标置顶"
+
+msgid "Move metric up"
+msgstr "将指标上移"
+
+msgid "Move metric down"
+msgstr "将指标下移"
+
+msgid "Move metric to last"
+msgstr "将指标置底"
+
+msgid "Fullscreen is not supported in this browser."
+msgstr "当前浏览器不支持全屏。"
+
+msgid "Error enabling fullscreen: %s"
+msgstr "进入全屏时出错：%s"
+
+msgid "Error disabling fullscreen: %s"
+msgstr "退出全屏时出错：%s"
+
+msgid "Unable to save row limit. Please try again."
+msgstr "无法保存行数限制，请重试。"
+
+msgid "This sorting is no longer valid. Choose a field from this chart."
+msgstr "当前排序已失效，请从本图表中重新选择字段。"
+
+msgid "Unable to save personal sorting. Your pending choice is kept on this browser."
+msgstr "无法保存个人排序，尚未保存的选择已保留在当前浏览器中。"
+
+msgid "Unable to load row limits. Reload the dashboard to try again."
+msgstr "无法加载行数限制，请刷新看板后重试。"
+
+msgid "Unable to load personal sorting. Reload the dashboard to try again."
+msgstr "无法加载个人排序，请刷新看板后重试。"
+
+msgid "%s (copy)"
+msgstr "%s（副本）"
+
+msgid "Use a valid hex color"
+msgstr "请输入有效的十六进制颜色值"
+
+msgid "Custom color"
+msgstr "自定义颜色"
+
+msgid "color"
+msgstr "颜色"
+
+msgid "Missing URL parameter"
+msgstr "缺少 URL 参数"
+
+msgid "Private"
+msgstr "私有"
+
+msgid "Shared"
+msgstr "共享"
+
+msgid "Failed to fetch user info"
+msgstr "获取用户信息失败"
+
+msgid "The chart is still loading. Please wait a moment and try again."
+msgstr "图表仍在加载，请稍候重试。"
+
+msgid "Loading"
+msgstr "正在加载"
+
+msgid "string"
+msgstr "字符串"
+
+msgid "numeric"
+msgstr "数值"
+
+msgid "timestamp"
+msgstr "时间戳"
+
+msgid "boolean"
+msgstr "布尔值"
+
+msgid "Search by"
+msgstr "搜索依据"
+
+msgid "Show comparison"
+msgstr "显示对比"
+
+msgid "Show period and year comparison for this chart"
+msgstr "显示该图表的环比和同比"
+
+msgid "Comparison modes"
+msgstr "对比方式"
+
+msgid "Previous period"
+msgstr "上一期间"
+
+msgid "Same period last year"
+msgstr "去年同期"
+
+msgid "Comparison ranges saved with this chart"
+msgstr "随图表保存的对比区间"
+
+msgid "Comparison display"
+msgstr "对比显示方式"
+
+msgid "Percent change"
+msgstr "变化率"
+
+msgid "Delta and percent change"
+msgstr "差额及变化率"
+
+msgid "Truncate Y Axis."
+msgstr "截断 Y 轴。"
+
+msgid "Bounds for the Y-axis."
+msgstr "Y 轴的上下限。"
+
+msgid "Click series to focus tooltip"
+msgstr "点击系列以聚焦提示信息"
+
+msgid "Click a series to show only that series in the tooltip. Click it again to restore all series."
+msgstr "点击一个系列后，提示信息仅显示该系列；再次点击可恢复显示所有系列。"
+
+msgid "Use chart default"
+msgstr "使用图表默认设置"
+
+msgid "Customize dimension labels"
+msgstr "自定义维度名称"
+
+msgid "Set display names for the selected row and column dimensions"
+msgstr "设置所选行维度和列维度的显示名称"
+
+msgid "Customize metrics"
+msgstr "自定义指标"
+
+msgid "Override the chart-level aggregation for this metric. Use Average for ratio or percentage metrics that should not be summed in pivot totals."
+msgstr "为当前指标单独指定聚合方式，覆盖图表默认设置。对于透视表总计中不应求和的比率或百分比指标，请选择“平均值”。"
+
+msgid "Ratio numerator SQL"
+msgstr "比率分子 SQL"
+
+msgid "SQL aggregate expression used as the numerator when recalculating subtotals and totals."
+msgstr "重新计算小计和总计时，用作分子的 SQL 聚合表达式。"
+
+msgid "Ratio denominator SQL"
+msgstr "比率分母 SQL"
+
+msgid "SQL aggregate expression used as the denominator when recalculating interactive subtotals and totals. Both expressions are required. Downloaded pivots keep the existing server aggregation."
+msgstr "重新计算交互式小计和总计时，用作分母的 SQL 聚合表达式。分子和分母表达式均须填写；下载的透视表沿用现有服务端聚合方式。"
+
+msgid "Use absolute numerator after summing"
+msgstr "先汇总分子，再取绝对值"
+
+msgid "Use ABS(SUM(numerator)) for expense rates. Leave disabled for ROI and profit rates so losses remain negative."
+msgstr "费用率可启用此项（ABS(SUM(numerator))）；ROI 和利润率请保持关闭，以保留亏损负值。"
+
+msgid "Totals cover the complete filtered periods, including during table search."
+msgstr "总计涵盖筛选后完整期间的数据，表格搜索时亦然。"
+
+msgid "The passwords for the databases below are needed in order to import them."
+msgstr "导入以下数据库需要提供相应的数据库密码。"
+
+msgid "Timeout configured (%s seconds) but no abort handler defined. Task will continue running past the timeout."
+msgstr "已设置超时（%s 秒），但未定义中止处理程序；任务超时后仍会继续运行。"
+
+msgid "CSS styles may be removed by server-side HTML sanitization. If styles are not applying, ask your Superset administrator to adjust the HTML sanitization configuration."
+msgstr "服务端 HTML 清理可能移除 CSS 样式。如果样式未生效，请联系 Superset 管理员调整 HTML 清理配置。"
+
+msgid "Please select both a start date and an end date."
+msgstr "请选择开始日期和结束日期。"
+
+msgid "Field cannot be empty."
+msgstr "字段不能为空。"
+
+msgid "Task parameters are invalid."
+msgstr "任务参数无效。"
+
+msgid "Task could not be created."
+msgstr "无法创建任务。"
+
+msgid "Task could not be updated."
+msgstr "无法更新任务。"
+
+msgid "Task could not be aborted."
+msgstr "无法中止任务。"
+
+msgid "Task is not abortable. The task is in progress but has not registered an abort handler."
+msgstr "无法中止该任务：任务正在运行，但未注册中止处理程序。"
+
+msgid "Changing this task is forbidden"
+msgstr "不允许修改该任务"
+
+msgid "The Global Task Framework is not enabled. Set GLOBAL_TASK_FRAMEWORK=True in your feature flags to use @task. See https://superset.apache.org/docs/configuration/async-queries-celery for configuration details."
+msgstr "全局任务框架尚未启用。请在功能开关中设置 GLOBAL_TASK_FRAMEWORK=True 后使用 @task。配置说明：https://superset.apache.org/docs/configuration/async-queries-celery"
+
+msgid "You do not have permission to perform this operation"
+msgstr "你没有执行此操作的权限"
+
+msgid "Database reference is not allowed on a report"
+msgstr "报告不允许引用数据库"
+
+msgid "extra.dashboard must be an object"
+msgstr "extra.dashboard 必须是对象"
+
+msgid "Invalid tab ids: %(tab_ids)s"
+msgstr "无效的标签页 ID：%(tab_ids)s"
+
+msgid "nativeFilters must be a list"
+msgstr "nativeFilters 必须是列表"
+
+msgid "nativeFilters[%(idx)s] must be an object"
+msgstr "nativeFilters[%(idx)s] 必须是对象"
+
+msgid "nativeFilters[%(idx)s] missing required keys: %(keys)s"
+msgstr "nativeFilters[%(idx)s] 缺少必填项：%(keys)s"
+
+msgid "nativeFilters[%(idx)s].filterValues must be a list"
+msgstr "nativeFilters[%(idx)s].filterValues 必须是列表"
+
+msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
+msgstr "nativeFilters[%(idx)s].nativeFilterId 必须是非空字符串"
+
+msgid "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' does not exist on the dashboard"
+msgstr "看板中不存在 nativeFilters[%(idx)s].nativeFilterId “%(filter_id)s”"
+
+msgid "Not possible to register you at the moment, try again later"
+msgstr "暂时无法完成注册，请稍后重试"
+
+msgid "Registration not found"
+msgstr "未找到注册信息"
+
+msgid "You don't have the rights to export data"
+msgstr "你没有导出数据的权限"
+
+msgid "role"
+msgstr "角色"
+
+msgid "Explore in Superset"
+msgstr "在 Superset 中查看"
+
+msgid "A JavaScript object that adheres to the ECharts options specification, overriding other control options with higher precedence. (i.e. { title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }). Details: https://echarts.apache.org/en/option.html. "
+msgstr "遵循 ECharts 配置规范的 JavaScript 对象，其优先级高于其他控件设置。例如：{ title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }。详情：https://echarts.apache.org/en/option.html。 "
