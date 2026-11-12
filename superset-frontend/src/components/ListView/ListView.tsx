@@ -527,6 +527,8 @@ export function ListView<T extends object = any>({
                   pageIndex={pageIndex}
                   pageSize={pageSize}
                   totalCount={count}
+                  hideOnSinglePage={compactFilters}
+                  showRowCount={!compactFilters}
                   onPageChange={newPageIndex => {
                     gotoPage(newPageIndex);
                   }}

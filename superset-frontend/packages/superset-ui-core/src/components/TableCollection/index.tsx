@@ -53,6 +53,7 @@ interface TableCollectionProps<T extends object> {
   onPageChange?: (page: number, pageSize: number) => void;
   isPaginationSticky?: boolean;
   showRowCount?: boolean;
+  hideOnSinglePage?: boolean;
 }
 
 const StyledTable = styled(Table)<{
@@ -177,6 +178,7 @@ function TableCollection<T extends object>({
   onPageChange,
   isPaginationSticky = false,
   showRowCount = true,
+  hideOnSinglePage = false,
 }: TableCollectionProps<T>) {
   const mappedColumns = useMemo(
     () => mapColumns<T>(columns, headerGroups, columnsForWrapText),
@@ -256,6 +258,7 @@ function TableCollection<T extends object>({
       showQuickJumper: false,
       align: 'center' as const,
       showTotal: showRowCount ? showTotalFunc : undefined,
+      hideOnSinglePage,
     };
 
     if (onPageChange) {
@@ -272,6 +275,7 @@ function TableCollection<T extends object>({
     pageSize,
     totalCount,
     showRowCount,
+    hideOnSinglePage,
     showTotalFunc,
     pageIndex,
     handlePaginationChange,
