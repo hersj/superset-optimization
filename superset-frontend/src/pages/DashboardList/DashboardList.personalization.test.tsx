@@ -24,6 +24,7 @@ import {
   mockDashboards,
   renderDashboardList,
   setupMocks,
+  getLatestDashboardApiCall,
 } from './DashboardList.testHelpers';
 
 afterEach(() => fetchMock.clearHistory().removeRoutes());
@@ -65,7 +66,9 @@ test('pins from the catalog, reorders, then unpins without changing favorites', 
     ),
   );
   userEvent.click(
-    within(shelf).getAllByRole('button', { name: 'Unpin dashboard' })[0],
+    within(shelf).getByRole('button', {
+      name: `Unpin ${mockDashboards[1].dashboard_title}`,
+    }),
   );
   await waitFor(() =>
     expect(
@@ -73,6 +76,22 @@ test('pins from the catalog, reorders, then unpins without changing favorites', 
         name: mockDashboards[1].dashboard_title,
       }),
     ).not.toBeInTheDocument(),
+  );
+  userEvent.click(screen.getByRole('tab', { name: /My pinned dashboards/ }));
+  await waitFor(() =>
+    expect(screen.getByTestId('listview-table')).not.toBeVisible(),
+  );
+  userEvent.click(screen.getByRole('tab', { name: 'Favorite dashboards' }));
+  await waitFor(() =>
+    expect(getLatestDashboardApiCall()?.query?.filters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          col: 'id',
+          opr: 'dashboard_is_favorite',
+          value: true,
+        }),
+      ]),
+    ),
   );
   expect(
     fetchMock.callHistory
@@ -82,4 +101,17 @@ test('pins from the catalog, reorders, then unpins without changing favorites', 
           call.options.method === 'POST' || call.options.method === 'DELETE',
       ),
   ).toHaveLength(0);
+});
+
+test('restored pins are excluded with an array filter after reloading', async () => {
+  setupMocks();
+  fetchMock.modifyRoute('dashboard-pins', { response: { result: [3, 1] } });
+  renderDashboardList(mockAdminUser);
+  await waitFor(() =>
+    expect(getLatestDashboardApiCall()?.query?.filters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ col: 'id', opr: 'not_in', value: [3, 1] }),
+      ]),
+    ),
+  );
 });

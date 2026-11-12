@@ -49,7 +49,7 @@ test('restores saved order across pages, then persists reorder and unpin', async
   const listUrl = fetchMock.callHistory.lastCall()?.url ?? '';
   expect(decodeURIComponent(listUrl)).toContain('value:!(2,99,1)');
   expect(decodeURIComponent(listUrl)).toContain(
-    'select_columns:!(id,url,dashboard_title,description,published)',
+    'select_columns:!(id,url,dashboard_title,published)',
   );
   await act(async () => result.current.savePins([first, second]));
   expect(result.current.pins).toEqual([first, second]);
@@ -100,6 +100,41 @@ test('reports failed loading and retries without clearing server preferences', a
   act(() => result.current.retry());
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.failed).toBe(false);
+  expect(
+    fetchMock.callHistory
+      .calls()
+      .every(call => (call.options.method ?? 'GET').toUpperCase() === 'GET'),
+  ).toBe(true);
+});
+
+test('filters visible shortcuts through the access-filtered API without discarding saved order', async () => {
+  fetchMock.get(endpoint, { result: [2, 1] });
+  fetchMock.get('glob:*/api/v1/dashboard/?q=*', call => ({
+    result: decodeURIComponent(call.url).includes('select_columns:!(id)')
+      ? [{ id: 2 }]
+      : [first, second],
+  }));
+  const error = jest.fn();
+  const { result, waitFor, rerender } = renderHook(
+    ({ filters }) => useDashboardPins(1, error, filters),
+    {
+      initialProps: {
+        filters:
+          [] as import('src/components/ListView/types').ListViewFilterValue[],
+      },
+    },
+  );
+  await waitFor(() =>
+    expect(result.current.pins.map(pin => pin.id)).toEqual([2, 1]),
+  );
+  rerender({ filters: [{ id: 'published', operator: 'eq', value: false }] });
+  await waitFor(() =>
+    expect(result.current.visiblePins.map(pin => pin.id)).toEqual([2]),
+  );
+  expect(result.current.pins.map(pin => pin.id)).toEqual([2, 1]);
+  expect(
+    decodeURIComponent(fetchMock.callHistory.lastCall()?.url ?? ''),
+  ).toContain('value:!f');
   expect(
     fetchMock.callHistory
       .calls()

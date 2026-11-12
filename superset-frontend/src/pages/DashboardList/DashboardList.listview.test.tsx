@@ -96,13 +96,7 @@ test('renders all required column headers', async () => {
 
   const table = screen.getByTestId('listview-table');
 
-  const expectedHeaders = [
-    'Name',
-    'Status',
-    'Owners',
-    'Last modified',
-    'Actions',
-  ];
+  const expectedHeaders = ['Name', 'Dashboard context', 'Actions'];
 
   expectedHeaders.forEach(headerText => {
     expect(within(table).getByTitle(headerText)).toBeInTheDocument();
@@ -138,13 +132,14 @@ test('displays dashboard data in table rows', async () => {
   const favoriteButton = within(dashboardRow).getByTestId('fave-unfave-icon');
   expect(favoriteButton).toBeInTheDocument();
 
-  // Check last modified time
+  // Compact rows omit secondary audit metadata
   expect(
-    within(dashboardRow).getByText(testDashboard.changed_on_delta_humanized),
-  ).toBeInTheDocument();
+    within(dashboardRow).queryByText(testDashboard.changed_on_delta_humanized),
+  ).not.toBeInTheDocument();
 
   // Verify action buttons exist
-  expect(within(dashboardRow).getByTestId('edit-alt')).toBeInTheDocument();
+  userEvent.click(within(dashboardRow).getByTestId('dashboard-row-menu'));
+  expect(await screen.findByTestId('edit-alt')).toBeInTheDocument();
 });
 
 test('sorts table when clicking column header', async () => {

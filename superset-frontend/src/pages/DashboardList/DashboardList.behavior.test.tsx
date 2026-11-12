@@ -354,6 +354,8 @@ test('opens delete confirmation from list view trash icon', async () => {
   });
 
   // Click the delete icon in the actions column
+  userEvent.click(screen.getAllByTestId('dashboard-row-menu')[0]);
+  await screen.findByTestId('dashboard-list-trash-icon');
   const trashIcons = screen.getAllByTestId('dashboard-list-trash-icon');
   fireEvent.click(trashIcons[0]);
 

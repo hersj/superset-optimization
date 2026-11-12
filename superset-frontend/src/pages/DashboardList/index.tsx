@@ -26,6 +26,12 @@ import { styled } from '@apache-superset/core/theme';
 import { useSelector } from 'react-redux';
 import { useState, useMemo, useCallback } from 'react';
 import rison from 'rison';
+import { isEqual } from 'lodash';
+import type { MenuItem } from '@superset-ui/core/components/Menu';
+import type {
+  ListViewFetchDataConfig,
+  ListViewFilterValue,
+} from 'src/components/ListView/types';
 import {
   createFetchRelated,
   createFetchOwners,
@@ -45,6 +51,9 @@ import {
   PublishedLabel,
   Typography,
   Tooltip,
+  Tabs,
+  Tag,
+  Dropdown,
 } from '@superset-ui/core/components';
 import {
   FacePile,
@@ -84,6 +93,7 @@ import { navigateTo } from 'src/utils/navigationUtils';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 
 const PAGE_SIZE = 25;
+const EMPTY_DIRECTORY_FILTERS: ListViewFilterValue[] = [];
 const PASSWORDS_NEEDED_MESSAGE = t(
   'The passwords for the databases below are needed in order to ' +
     'import them together with the dashboards. Please note that the ' +
@@ -126,24 +136,122 @@ const Actions = styled.div`
   color: ${({ theme }) => theme.colorIcon};
 `;
 
-const DirectoryHeader = styled.div`
-  padding: 28px 24px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  h2,
-  h3 {
-    margin: 0;
+const Directory = styled.div`
+  padding: 20px 24px;
+  background: ${({ theme }) => theme.colorBgLayout};
+  .ant-tabs-nav {
+    margin-bottom: 20px;
+  }
+  .dashboard-list-view {
+    margin: 0 !important;
+  }
+  .dashboard-list-view > .header > div:first-child {
+    order: 2;
+    margin-left: auto;
+  }
+  .dashboard-list-view > .header {
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+  .dashboard-list-view .header .controls {
+    flex: 1;
+    gap: 12px;
+    align-items: center;
+  }
+  .dashboard-list-view .header [data-test='search-filter-container'] {
+    width: min(400px, 60vw);
+  }
+  .dashboard-list-view
+    .header
+    [data-test='search-filter-container']
+    > div:first-child {
+    display: none;
+  }
+  .dashboard-list-view
+    .header
+    [data-test='search-filter-container']
+    .ant-input-affix-wrapper {
+    border-radius: 8px;
+  }
+  .directory-section {
+    margin: 22px 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .directory-name {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .directory-name a {
+    color: ${({ theme }) => theme.colorText};
+    font-weight: 500;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.5;
+  }
+  .dashboard-list-view .actions {
+    opacity: 1;
+    min-width: 0;
+  }
+  .directory-symbol {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: ${({ theme }) => theme.colorPrimaryBg};
+    color: ${({ theme }) => theme.colorPrimary};
+  }
+  .dashboard-list-view table {
+    border: 1px solid ${({ theme }) => theme.colorBorderSecondary};
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .dashboard-list-view th {
+    background: ${({ theme }) => theme.colorBgContainer} !important;
+    color: ${({ theme }) => theme.colorTextSecondary};
+    font-size: 12px;
+  }
+  .dashboard-list-view td {
+    padding-top: 14px;
+    padding-bottom: 14px;
+    background: ${({ theme }) => theme.colorBgContainer} !important;
+    border-bottom: 1px solid ${({ theme }) => theme.colorBorderSecondary};
+  }
+  .dashboard-list-view tr:hover td {
+    background: ${({ theme }) => theme.colorFillAlter} !important;
+  }
+  &[data-scope='pinned'] .dashboard-list-view > .body {
+    display: none;
+  }
+  &[data-scope='pinned'] .toggle-button {
+    display: none;
   }
   @media (max-width: 600px) {
-    padding: 20px 16px 8px;
+    padding: 16px;
+    .dashboard-list-view > .header {
+      flex-wrap: wrap;
+    }
+    .dashboard-list-view .header .controls {
+      flex-basis: 100%;
+      min-width: 0;
+    }
+    .dashboard-list-view .header [data-test='search-filter-container'] {
+      flex: 1;
+      width: calc(100% - 96px);
+      min-width: 120px;
+    }
   }
 `;
 
 const DASHBOARD_COLUMNS_TO_FETCH = [
   'id',
   'dashboard_title',
-  'description',
   'published',
   'url',
   'slug',
@@ -171,7 +279,15 @@ function DashboardList(props: DashboardListProps) {
     state => state.user,
   );
   const canReadTag = findPermission('can_read', 'Tag', roles);
-  const personalPins = useDashboardPins(user?.userId, addDangerToast);
+  const [scope, setScope] = useState('all');
+  const [directoryFilters, setDirectoryFilters] = useState<
+    ListViewFilterValue[]
+  >([]);
+  const personalPins = useDashboardPins(
+    user?.userId,
+    addDangerToast,
+    directoryFilters,
+  );
   const {
     togglePin,
     loading: pinsLoading,
@@ -183,6 +299,32 @@ function DashboardList(props: DashboardListProps) {
     [personalPins.pins],
   );
   const pinDisabled = pinsLoading || pinsSaving || pinsFailed;
+
+  const baseFilters = useMemo<ListViewFilterValue[]>(() => {
+    if (scope === 'favorite')
+      return [
+        { id: 'id', operator: FilterOperator.DashboardIsFav, value: true },
+      ];
+    if (scope === 'pinned')
+      return [
+        {
+          id: 'id',
+          operator: 'in',
+          value: personalPins.pins.length
+            ? personalPins.pins.map(pin => pin.id)
+            : [-1],
+        },
+      ];
+    if (scope === 'all' && personalPins.pins.length)
+      return [
+        {
+          id: 'id',
+          operator: 'not_in',
+          value: personalPins.pins.map(pin => pin.id),
+        },
+      ];
+    return EMPTY_DIRECTORY_FILTERS;
+  }, [scope, personalPins.pins]);
 
   const {
     state: {
@@ -202,9 +344,18 @@ function DashboardList(props: DashboardListProps) {
     addDangerToast,
     undefined,
     undefined,
-    undefined,
+    baseFilters,
     undefined,
     DASHBOARD_COLUMNS_TO_FETCH,
+  );
+  const fetchDirectoryData = useCallback(
+    (config: ListViewFetchDataConfig) => {
+      setDirectoryFilters(current =>
+        isEqual(current, config.filters) ? current : config.filters,
+      );
+      return fetchData(config);
+    },
+    [fetchData],
   );
   const dashboardIds = useMemo(() => dashboards.map(d => d.id), [dashboards]);
   const [saveFavoriteStatus, favoriteStatus] = useFavoriteStatus(
@@ -379,7 +530,7 @@ function DashboardList(props: DashboardListProps) {
         Header: '',
         id: 'id',
         disableSortBy: true,
-        size: 'sm',
+        size: 'lg',
         hidden: !user?.userId,
       },
       {
@@ -388,39 +539,35 @@ function DashboardList(props: DashboardListProps) {
             original: {
               id,
               url,
-              description,
+              published,
               dashboard_title: dashboardTitle,
               certified_by: certifiedBy,
               certification_details: certificationDetails,
             },
           },
         }: any) => (
-          <div>
+          <div className="directory-name">
+            <span className="directory-symbol" aria-hidden="true">
+              <Icons.BarChartOutlined />
+            </span>
             <DashboardEntry
               dashboard={{ id, url, dashboard_title: dashboardTitle }}
             >
               {certifiedBy && (
-                <>
-                  <CertifiedBadge
-                    certifiedBy={certifiedBy}
-                    details={certificationDetails}
-                  />{' '}
-                </>
+                <CertifiedBadge
+                  certifiedBy={certifiedBy}
+                  details={certificationDetails}
+                />
               )}
-              {dashboardTitle}
+              {dashboardTitle.split(/[|｜]/).filter(Boolean).length > 2
+                ? dashboardTitle
+                    .split(/[|｜]/)
+                    .slice(1, -1)
+                    .map((part: string) => part.trim())
+                    .join(' · ')
+                : dashboardTitle}
             </DashboardEntry>
-            <Typography.Text
-              type="secondary"
-              ellipsis
-              style={{ display: 'block', maxWidth: 520 }}
-            >
-              {description ||
-                dashboardTitle
-                  .split(/[|｜]/)
-                  .map((part: string) => part.trim())
-                  .slice(1)
-                  .join(' · ')}
-            </Typography.Text>
+            {!published && <Tag>{t('Draft')}</Tag>}
           </div>
         ),
         Header: t('Name'),
@@ -437,6 +584,7 @@ function DashboardList(props: DashboardListProps) {
         ),
         Header: t('Status'),
         accessor: 'published',
+        hidden: true,
         size: 'sm',
         id: 'published',
         className: 'no-ellipsis',
@@ -477,6 +625,7 @@ function DashboardList(props: DashboardListProps) {
         }: any) => <FacePile users={owners} />,
         Header: t('Owners'),
         accessor: 'owners',
+        hidden: true,
         disableSortBy: true,
         id: 'owners',
       },
@@ -491,6 +640,7 @@ function DashboardList(props: DashboardListProps) {
         }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
+        hidden: true,
         id: 'changed_on_delta_humanized',
       },
       {
@@ -506,76 +656,74 @@ function DashboardList(props: DashboardListProps) {
           const handleExport = () => handleBulkDashboardExport([original]);
 
           return (
-            <Actions className="actions">
-              {canEdit && (
-                <Tooltip
-                  id="edit-action-tooltip"
-                  title={t('Edit')}
-                  placement="bottom"
-                >
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    className="action-button"
-                    onClick={handleEdit}
-                  >
-                    <Icons.EditOutlined data-test="edit-alt" iconSize="l" />
-                  </span>
-                </Tooltip>
-              )}
-              {canExport && (
-                <Tooltip
-                  id="export-action-tooltip"
-                  title={t('Export')}
-                  placement="bottom"
-                >
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    className="action-button"
-                    onClick={handleExport}
-                  >
-                    <Icons.UploadOutlined iconSize="l" />
-                  </span>
-                </Tooltip>
-              )}
-              {canDelete && (
-                <ConfirmStatusChange
-                  title={t('Please confirm')}
-                  description={
-                    <>
-                      {t('Are you sure you want to delete')}{' '}
-                      <b>{original.dashboard_title}</b>?
-                    </>
-                  }
-                  onConfirm={handleDelete}
-                >
-                  {confirmDelete => (
-                    <Tooltip
-                      id="delete-action-tooltip"
-                      title={t('Delete')}
-                      placement="bottom"
-                    >
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className="action-button"
-                        onClick={confirmDelete}
+            <ConfirmStatusChange
+              title={t('Please confirm')}
+              description={
+                <>
+                  {t('Are you sure you want to delete')}{' '}
+                  <b>{original.dashboard_title}</b>?
+                </>
+              }
+              onConfirm={handleDelete}
+            >
+              {confirmDelete => {
+                const items: MenuItem[] = [];
+                if (canEdit)
+                  items.push({
+                    key: 'edit',
+                    label: (
+                      <>
+                        <Icons.EditOutlined data-test="edit-alt" /> {t('Edit')}
+                      </>
+                    ),
+                    onClick: handleEdit,
+                  });
+                if (canExport)
+                  items.push({
+                    key: 'export',
+                    label: (
+                      <>
+                        <Icons.UploadOutlined /> {t('Export')}
+                      </>
+                    ),
+                    onClick: handleExport,
+                  });
+                if (canDelete)
+                  items.push({
+                    key: 'delete',
+                    label: (
+                      <>
+                        <Icons.DeleteOutlined data-test="dashboard-list-trash-icon" />{' '}
+                        {t('Delete')}
+                      </>
+                    ),
+                    onClick: confirmDelete,
+                    danger: true,
+                  });
+                return (
+                  <Actions className="actions">
+                    <Dropdown menu={{ items }} trigger={['click']}>
+                      <Button
+                        buttonStyle="link"
+                        buttonSize="xsmall"
+                        data-test="dashboard-row-menu"
+                        aria-label={t(
+                          'Actions for %s',
+                          original.dashboard_title,
+                        )}
                       >
-                        <Icons.DeleteOutlined
-                          iconSize="l"
-                          data-test="dashboard-list-trash-icon"
-                        />
-                      </span>
-                    </Tooltip>
-                  )}
-                </ConfirmStatusChange>
-              )}
-            </Actions>
+                        <Icons.MoreOutlined />
+                      </Button>
+                    </Dropdown>
+                  </Actions>
+                );
+              }}
+            </ConfirmStatusChange>
           );
         },
         Header: t('Actions'),
         id: 'actions',
+        size: 'sm',
         hidden: !canEdit && !canDelete && !canExport,
         disableSortBy: true,
       },
@@ -603,6 +751,32 @@ function DashboardList(props: DashboardListProps) {
       bulkSelectEnabled,
     ],
   );
+
+  const directoryColumns = useMemo(() => {
+    const name = columns.find(column => column.id === 'dashboard_title')!;
+    const rest = columns.filter(column => column.id !== 'dashboard_title');
+    return [
+      name,
+      {
+        id: 'directory_context',
+        size: 'lg',
+        Header: t('Dashboard context'),
+        disableSortBy: true,
+        Cell: ({ row: { original } }: { row: { original: Dashboard } }) => {
+          const parts = original.dashboard_title
+            .split(/[|｜]/)
+            .map(part => part.trim())
+            .filter(Boolean);
+          return (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {parts.length > 2 ? parts[parts.length - 1] : ''}
+            </Typography.Text>
+          );
+        },
+      },
+      ...rest,
+    ];
+  }, [columns]);
 
   const favoritesFilter: ListViewFilter = useMemo(
     () => ({
@@ -800,7 +974,10 @@ function DashboardList(props: DashboardListProps) {
       name: t('Bulk select'),
       buttonStyle: 'secondary',
       'data-test': 'bulk-select',
-      onClick: toggleBulkSelect,
+      onClick: () => {
+        setScope(bulkSelectEnabled ? 'all' : 'manage');
+        toggleBulkSelect();
+      },
     });
   }
 
@@ -818,119 +995,157 @@ function DashboardList(props: DashboardListProps) {
   return (
     <>
       <SubMenu name={t('Dashboards')} buttons={subMenuButtons} />
-      <DirectoryHeader>
-        <div>
-          <Typography.Title level={2}>
-            {t('Your dashboard workspace')}
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            {t(
-              'Find insights quickly. Keep the dashboards you use most within reach.',
-            )}
-          </Typography.Text>
-        </div>
-        {user?.userId && !bulkSelectEnabled && (
-          <DashboardPins {...personalPins} />
+      <Directory data-scope={scope}>
+        {user?.userId && (
+          <Tabs
+            activeKey={scope === 'manage' ? 'all' : scope}
+            onChange={setScope}
+            items={[
+              {
+                key: 'all',
+                label: t('All dashboards'),
+                disabled: bulkSelectEnabled,
+              },
+              {
+                key: 'pinned',
+                label: (
+                  <>
+                    {t('My pinned dashboards')} {personalPins.pins.length}
+                  </>
+                ),
+                disabled: bulkSelectEnabled,
+              },
+              {
+                key: 'favorite',
+                label: t('Favorite dashboards'),
+                disabled: bulkSelectEnabled,
+              },
+            ]}
+          />
         )}
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          {t('All dashboards')}
-        </Typography.Title>
-      </DirectoryHeader>
-      <ConfirmStatusChange
-        title={t('Please confirm')}
-        description={t(
-          'Are you sure you want to delete the selected dashboards?',
-        )}
-        onConfirm={handleBulkDashboardDelete}
-      >
-        {confirmDelete => {
-          const enableBulkTag = isFeatureEnabled(FeatureFlag.TaggingSystem);
-          const bulkActions: ListViewProps['bulkActions'] = [];
-          if (canDelete) {
-            bulkActions.push({
-              key: 'delete',
-              name: t('Delete'),
-              type: 'danger',
-              onSelect: confirmDelete,
-            });
-          }
-          if (canExport) {
-            bulkActions.push({
-              key: 'export',
-              name: t('Export'),
-              type: 'primary',
-              onSelect: handleBulkDashboardExport,
-            });
-          }
-          return (
-            <>
-              {dashboardToEdit && (
-                <PropertiesModal
-                  dashboardId={dashboardToEdit.id}
-                  show
-                  onHide={() => setDashboardToEdit(null)}
-                  onSubmit={handleDashboardEdit}
-                />
-              )}
-              {dashboardToDelete && (
-                <DeleteModal
-                  description={
-                    <>
-                      {t('Are you sure you want to delete')}{' '}
-                      <b>{dashboardToDelete.dashboard_title}</b>?
-                    </>
-                  }
-                  onConfirm={() => {
-                    handleDashboardDelete(
-                      dashboardToDelete,
-                      refreshData,
-                      addSuccessToast,
-                      addDangerToast,
-                      undefined,
-                      user?.userId,
-                    );
-                    setDashboardToDelete(null);
+        <ConfirmStatusChange
+          title={t('Please confirm')}
+          description={t(
+            'Are you sure you want to delete the selected dashboards?',
+          )}
+          onConfirm={handleBulkDashboardDelete}
+        >
+          {confirmDelete => {
+            const enableBulkTag = isFeatureEnabled(FeatureFlag.TaggingSystem);
+            const bulkActions: ListViewProps['bulkActions'] = [];
+            if (canDelete) {
+              bulkActions.push({
+                key: 'delete',
+                name: t('Delete'),
+                type: 'danger',
+                onSelect: confirmDelete,
+              });
+            }
+            if (canExport) {
+              bulkActions.push({
+                key: 'export',
+                name: t('Export'),
+                type: 'primary',
+                onSelect: handleBulkDashboardExport,
+              });
+            }
+            return (
+              <>
+                {dashboardToEdit && (
+                  <PropertiesModal
+                    dashboardId={dashboardToEdit.id}
+                    show
+                    onHide={() => setDashboardToEdit(null)}
+                    onSubmit={handleDashboardEdit}
+                  />
+                )}
+                {dashboardToDelete && (
+                  <DeleteModal
+                    description={
+                      <>
+                        {t('Are you sure you want to delete')}{' '}
+                        <b>{dashboardToDelete.dashboard_title}</b>?
+                      </>
+                    }
+                    onConfirm={() => {
+                      handleDashboardDelete(
+                        dashboardToDelete,
+                        refreshData,
+                        addSuccessToast,
+                        addDangerToast,
+                        undefined,
+                        user?.userId,
+                      );
+                      setDashboardToDelete(null);
+                    }}
+                    onHide={() => setDashboardToDelete(null)}
+                    open={!!dashboardToDelete}
+                    title={t('Please confirm')}
+                  />
+                )}
+                <ListView<Dashboard>
+                  bulkActions={bulkActions}
+                  bulkSelectEnabled={bulkSelectEnabled}
+                  cardSortSelectOptions={sortTypes}
+                  className="dashboard-list-view"
+                  columns={directoryColumns}
+                  count={dashboardCount}
+                  data={dashboards}
+                  disableBulkSelect={() => {
+                    setScope('all');
+                    toggleBulkSelect();
                   }}
-                  onHide={() => setDashboardToDelete(null)}
-                  open={!!dashboardToDelete}
-                  title={t('Please confirm')}
-                />
-              )}
-              <ListView<Dashboard>
-                bulkActions={bulkActions}
-                bulkSelectEnabled={bulkSelectEnabled}
-                cardSortSelectOptions={sortTypes}
-                className="dashboard-list-view"
-                columns={columns}
-                count={dashboardCount}
-                data={dashboards}
-                disableBulkSelect={toggleBulkSelect}
-                fetchData={fetchData}
-                refreshData={refreshData}
-                filters={filters}
-                initialSort={initialSort}
-                loading={loading}
-                pageSize={PAGE_SIZE}
-                addSuccessToast={addSuccessToast}
-                addDangerToast={addDangerToast}
-                showThumbnails={
-                  userKey
-                    ? userKey.thumbnails
-                    : isFeatureEnabled(FeatureFlag.Thumbnails)
-                }
-                renderCard={renderCard}
-                defaultViewMode={
-                  isFeatureEnabled(FeatureFlag.ListviewsDefaultCardView)
-                    ? 'card'
-                    : 'table'
-                }
-                enableBulkTag={enableBulkTag}
-                bulkTagResourceName="dashboard"
-              />
-            </>
-          );
-        }}
-      </ConfirmStatusChange>
+                  fetchData={fetchDirectoryData}
+                  refreshData={refreshData}
+                  filters={filters}
+                  compactFilters
+                  initialSort={initialSort}
+                  loading={loading}
+                  pageSize={PAGE_SIZE}
+                  addSuccessToast={addSuccessToast}
+                  addDangerToast={addDangerToast}
+                  showThumbnails={
+                    userKey
+                      ? userKey.thumbnails
+                      : isFeatureEnabled(FeatureFlag.Thumbnails)
+                  }
+                  renderCard={renderCard}
+                  defaultViewMode={
+                    isFeatureEnabled(FeatureFlag.ListviewsDefaultCardView)
+                      ? 'card'
+                      : 'table'
+                  }
+                  enableBulkTag={enableBulkTag}
+                  bulkTagResourceName="dashboard"
+                >
+                  {user?.userId &&
+                    !bulkSelectEnabled &&
+                    scope !== 'favorite' && (
+                      <div style={{ margin: '18px 0 24px' }}>
+                        {(scope === 'pinned' ||
+                          directoryFilters.length === 0 ||
+                          personalPins.loading ||
+                          personalPins.failed ||
+                          personalPins.visiblePins.length > 0) && (
+                          <DashboardPins {...personalPins} />
+                        )}
+                      </div>
+                    )}
+                  {scope !== 'pinned' && (
+                    <div className="directory-section">
+                      {scope === 'favorite'
+                        ? t('Favorite dashboards')
+                        : scope === 'all' && personalPins.pins.length
+                          ? t('Other dashboards')
+                          : t('All dashboards')}
+                    </div>
+                  )}
+                </ListView>
+              </>
+            );
+          }}
+        </ConfirmStatusChange>
+      </Directory>
 
       <ImportModelsModal
         resourceName="dashboard"

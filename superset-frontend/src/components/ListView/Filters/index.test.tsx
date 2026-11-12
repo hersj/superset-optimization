@@ -16,7 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen } from 'spec/helpers/testing-library';
+import { createRef } from 'react';
+import { act, render, screen } from 'spec/helpers/testing-library';
 import { ListViewFilterOperator } from '../types';
 import UIFilters from './index';
 
@@ -129,4 +130,34 @@ test('renders multiple search filters with different inputName values', () => {
   expect(inputs).toHaveLength(2);
   expect(inputs[0].name).toBe('filter_name_search');
   expect(inputs[1].name).toBe('description');
+});
+
+test('compact filters keep hidden controls mounted so clear-all clears initial URL values', () => {
+  const ref = createRef<{ clearFilters: () => void }>();
+  const filters = [
+    { Header: 'Name', key: 'name', id: 'name', input: 'search' as const },
+    {
+      Header: 'Status',
+      key: 'status',
+      id: 'published',
+      input: 'select' as const,
+      selects: [{ label: 'Published', value: 1 }],
+    },
+  ];
+  const { container } = render(
+    <UIFilters
+      ref={ref}
+      compact
+      filters={filters}
+      internalFilters={[
+        { id: 'name', value: 'Sales' },
+        { id: 'published', value: { label: 'Published', value: 1 } },
+      ]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+  expect(container.querySelector('details')).not.toHaveAttribute('open');
+  act(() => ref.current!.clearFilters());
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, '');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(1, undefined);
 });

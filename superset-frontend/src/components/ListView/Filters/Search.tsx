@@ -43,6 +43,7 @@ interface SearchHeaderProps extends BaseFilter {
   name: string;
   toolTipDescription: string | undefined;
   autoComplete?: string;
+  compact?: boolean;
 }
 
 function SearchFilter(
@@ -53,6 +54,7 @@ function SearchFilter(
     toolTipDescription,
     onSubmit,
     autoComplete = 'off',
+    compact = false,
   }: SearchHeaderProps,
   ref: RefObject<FilterHandler>,
 ) {
@@ -92,7 +94,8 @@ function SearchFilter(
       <Input
         allowClear
         data-test="filters-search"
-        placeholder={t('Type a value')}
+        aria-label={Header}
+        placeholder={compact ? t('Search') : t('Type a value')}
         autoComplete={autoComplete}
         name={name}
         value={value}

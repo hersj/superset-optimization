@@ -483,3 +483,13 @@ can be saved. A failed save keeps the previous order and displays an error.
 `PUT /api/v1/dashboard/pins` replaces them with `{ "ids": [93, 7] }`.
 Both require dashboard read access and derive the user from the authenticated
 session. Dashboard details continue to use the existing access-filtered list API.
+
+
+The compact dashboard directory places pinned shortcuts above the remaining
+dashboards without duplicating them. All, Pinned and Favorites tabs reuse the
+existing access-filtered listing API. Search and advanced filters also apply to
+shortcuts without changing the saved full order. Advanced filters are collapsed
+under Filters, while owner, status, certification and modifier controls remain
+available. List rows show the dashboard name and context; edit, export and delete
+actions are retained in the row menu. Existing card view and bulk operations remain
+available, and compact shortcuts support dragging as well as earlier/later buttons.

@@ -299,7 +299,7 @@ export const setupMocks = (
     API_ENDPOINTS.DASHBOARDS,
     {
       result: mockDashboards,
-      dashboard_count: mockDashboards.length,
+      count: mockDashboards.length,
     },
     { name: API_ENDPOINTS.DASHBOARDS },
   );

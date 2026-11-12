@@ -276,12 +276,6 @@ function DashboardCard({
         )}
         description={
           <Flex vertical gap="small">
-            <Typography.Paragraph
-              ellipsis={{ rows: 2 }}
-              style={{ margin: 0, minHeight: 40 }}
-            >
-              {dashboard.description || t('Explore charts and filters')}
-            </Typography.Paragraph>
             <Flex justify="space-between" align="center">
               <FacePile users={dashboard.owners || []} />
               <Flex vertical align="end" gap={4}>

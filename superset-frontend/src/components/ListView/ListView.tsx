@@ -265,6 +265,8 @@ export interface ListViewProps<T extends object = any> {
   columnsForWrapText?: string[];
   enableBulkTag?: boolean;
   bulkTagResourceName?: string;
+  compactFilters?: boolean;
+  children?: ReactNode;
 }
 
 export function ListView<T extends object = any>({
@@ -293,6 +295,8 @@ export function ListView<T extends object = any>({
   bulkTagResourceName,
   addSuccessToast,
   addDangerToast,
+  compactFilters = false,
+  children,
 }: ListViewProps<T>) {
   const {
     getTableProps,
@@ -385,6 +389,7 @@ export function ListView<T extends object = any>({
                 filters={filters}
                 internalFilters={internalFilters}
                 updateFilterValue={applyFilterValue}
+                compact={compactFilters}
               />
             )}
             {viewMode === 'card' && cardSortSelectOptions && (
@@ -396,6 +401,7 @@ export function ListView<T extends object = any>({
             )}
           </div>
         </div>
+        {children}
         <div className={`body ${rows.length === 0 ? 'empty' : ''} `}>
           {bulkSelectEnabled && (
             <BulkSelectWrapper

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
@@ -34,59 +34,55 @@ import useDashboardPins from './useDashboardPins';
 
 const Grid = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
-  gap: ${({ theme }) => theme.sizeUnit * 4}px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   .ant-card {
-    height: 100%;
-    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
-    border-color: ${({ theme }) => theme.colorPrimaryBorder};
-    background: linear-gradient(
-      135deg,
-      ${({ theme }) => theme.colorPrimaryBg},
-      ${({ theme }) => theme.colorBgContainer} 45%
-    );
-    box-shadow: ${({ theme }) => theme.boxShadowTertiary};
-    transition: box-shadow ${({ theme }) => theme.motionDurationMid};
+    border-radius: 12px;
+    border-color: ${({ theme }) => theme.colorBorderSecondary};
+    box-shadow: none;
   }
   .ant-card:hover,
   .ant-card:focus-within {
-    box-shadow: ${({ theme }) => theme.boxShadowSecondary};
+    border-color: ${({ theme }) => theme.colorPrimary};
   }
   .ant-card-body {
+    padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 24px;
-    height: 100%;
+    gap: 12px;
   }
   .pin-symbol {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
     color: ${({ theme }) => theme.colorPrimary};
-    background: ${({ theme }) => theme.colorBgContainer};
-    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
+    background: ${({ theme }) => theme.colorPrimaryBg};
+    border-radius: 8px;
   }
-  .ant-tag {
-    margin-inline-end: 0;
+  .pin-name {
+    min-width: 0;
+    flex: 1;
   }
   a {
     color: ${({ theme }) => theme.colorText};
-    font-size: ${({ theme }) => theme.fontSizeLG}px;
+    font-size: ${({ theme }) => theme.fontSize}px;
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .ant-card {
-      transition: none;
-    }
+  @media (max-width: 1000px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 600px) {
+    grid-template-columns: 1fr;
   }
 `;
 
 export default function DashboardPins({
   pins,
+  visiblePins = pins,
   loading,
   saving,
   failed,
@@ -94,6 +90,7 @@ export default function DashboardPins({
   savePins,
   togglePin,
 }: ReturnType<typeof useDashboardPins>) {
+  const dragged = useRef<number>();
   const [editing, setEditing] = useState(false);
   const move = (index: number, offset: number) => {
     const next = [...pins];
@@ -110,16 +107,13 @@ export default function DashboardPins({
         style={{ marginBottom: 16 }}
       >
         <Flex vertical gap={4}>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            <Icons.PushpinOutlined /> {t('My pinned dashboards')}
+          <Typography.Title level={4} style={{ margin: 0, fontSize: 13 }}>
+            {t('Pinned dashboards')}
           </Typography.Title>
-          <Typography.Text type="secondary">
-            {t('Your shortcuts, in your order. Synced to your account.')}
-          </Typography.Text>
         </Flex>
         {pins.length > 0 && (
           <Button
-            buttonStyle="secondary"
+            buttonStyle="link"
             disabled={saving || loading}
             onClick={() => setEditing(value => !value)}
           >
@@ -138,49 +132,76 @@ export default function DashboardPins({
         >
           {t('Unable to load pinned dashboards.')}
         </Alert>
-      ) : pins.length === 0 ? (
-        <Card>
-          <Typography.Text type="secondary">
-            {t('Pin dashboards below to keep them here.')}
-          </Typography.Text>
-        </Card>
+      ) : visiblePins.length === 0 ? (
+        <Typography.Text type="secondary">
+          {t('No pinned dashboards')}
+        </Typography.Text>
       ) : (
         <Grid>
-          {pins.map((dashboard, index) => {
+          {visiblePins.map(dashboard => {
+            const index = pins.findIndex(pin => pin.id === dashboard.id);
             const parts = dashboard.dashboard_title
               .split(/[|｜]/)
               .map(part => part.trim())
               .filter(Boolean);
             return (
-              <Card key={dashboard.id}>
-                <Flex justify="space-between" align="center" gap="small">
-                  <Flex gap="small" align="center">
-                    <span className="pin-symbol" aria-hidden="true">
-                      <Icons.BarChartOutlined iconSize="l" />
-                    </span>
-                    <Typography.Text type="secondary">
-                      {parts.length > 1 ? parts[0] : t('Dashboard')}
-                    </Typography.Text>
-                  </Flex>
-                  <Tag color={dashboard.published ? 'success' : undefined}>
-                    {dashboard.published ? t('Published') : t('Draft')}
-                  </Tag>
+              <Card
+                key={dashboard.id}
+                draggable={editing && !saving}
+                onDragStart={() => {
+                  dragged.current = dashboard.id;
+                }}
+                onDragOver={event => {
+                  if (editing && !saving) event.preventDefault();
+                }}
+                onDrop={event => {
+                  event.preventDefault();
+                  if (
+                    saving ||
+                    dragged.current === undefined ||
+                    dragged.current === dashboard.id
+                  )
+                    return;
+                  const moving = pins.find(pin => pin.id === dragged.current)!;
+                  const next = pins.filter(pin => pin.id !== moving.id);
+                  next.splice(index, 0, moving);
+                  dragged.current = undefined;
+                  savePins(next);
+                }}
+                onDragEnd={() => {
+                  dragged.current = undefined;
+                }}
+              >
+                <Flex gap="small" align="center">
+                  <span className="pin-symbol" aria-hidden="true">
+                    <Icons.BarChartOutlined iconSize="l" />
+                  </span>
+                  <div className="pin-name">
+                    <DashboardEntry dashboard={dashboard}>
+                      {parts.length > 2
+                        ? parts.slice(1, -1).join(' · ')
+                        : dashboard.dashboard_title}
+                    </DashboardEntry>
+                    {parts.length > 2 && (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ display: 'block', fontSize: 12 }}
+                      >
+                        {parts[parts.length - 1]}
+                      </Typography.Text>
+                    )}
+                    {!dashboard.published && <Tag>{t('Draft')}</Tag>}
+                  </div>
+                  <Button
+                    buttonStyle="link"
+                    buttonSize="xsmall"
+                    disabled={saving}
+                    aria-label={t('Unpin %s', dashboard.dashboard_title)}
+                    onClick={() => togglePin(dashboard)}
+                  >
+                    <Icons.PushpinFilled />
+                  </Button>
                 </Flex>
-                <DashboardEntry dashboard={dashboard}>
-                  {parts.length > 2
-                    ? parts.slice(1, -1).join(' · ')
-                    : dashboard.dashboard_title}
-                </DashboardEntry>
-                <Typography.Paragraph
-                  type="secondary"
-                  ellipsis={{ rows: 2 }}
-                  style={{ margin: 0, flex: 1 }}
-                >
-                  {dashboard.description ||
-                    (parts.length > 2
-                      ? parts[parts.length - 1]
-                      : t('Explore charts and filters'))}
-                </Typography.Paragraph>
                 {editing && (
                   <Flex gap="small" wrap>
                     <Button
@@ -203,13 +224,6 @@ export default function DashboardPins({
                     >
                       <Icons.CaretRightOutlined />
                       {t('Move later')}
-                    </Button>
-                    <Button
-                      buttonStyle="link"
-                      disabled={saving}
-                      onClick={() => togglePin(dashboard)}
-                    >
-                      {t('Unpin dashboard')}
                     </Button>
                   </Flex>
                 )}
