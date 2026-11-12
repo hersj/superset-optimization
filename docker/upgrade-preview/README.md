@@ -20,7 +20,7 @@
 
 `compose.yml` 使用独立元数据库 `superset_upgrade_610_20261112`、Redis、home 和 cookie，限制 Web 为 1 CPU/2 GiB。私有 ERP 配置继续使用服务器原文件的只读挂载，凭据在服务器生成的 0600 `preview.env` 中，不进入 Git。本阶段不启动 Beat，不切换生产。业务连接仅在副本添加只读连接选项并关闭 DML/CTAS/CVAS/上传。
 
-先复制完整元数据结构和所有非 logs 数据，再在副本执行 `superset db upgrade` 和 `superset init`。初轮不复制约 5 GiB 的历史操作日志；正式生产切换前须另做全量备份恢复演练。
+先复制完整元数据结构和所有非 logs 数据，再在副本执行 `superset db upgrade` 和 `superset init`。用户已确认历史操作日志无需备份；正式发布的恢复演练及最终快照均排除 `public.logs` 数据，保留表结构和所有其他元数据。旧生产库不删除。
 
 ## 已有验证与限制
 
@@ -43,4 +43,16 @@ Flask-AppBuilder 5.1 的公开 Model 与旧 SQLA 适配器的模型元数据不�
 
 ## 保留既有内置角色授权
 
-6.1 的 `superset init` 会从 `sql_lab` 移除生产已有的 `can_copy_clipboard/Superset`、`can_export_data/Superset`、`can_read/Theme`。为保留已有行为，每次初始化后执行本目录 `restore_legacy_role_permissions.py`：默认只打印缺失数量，核对后加 `--apply` 恢复这三项；只引用现有角色和现有权限，不创建额外权限。脚本锁定预览数据库，不能直接用于生产。正式切换需按当时备份及授权更新目标并重新核对。
+6.1 的 `superset init` 会从 `sql_lab` 移除生产已有的 `can_copy_clipboard/Superset`、`can_export_data/Superset`、`can_read/Theme`。为保留已有行为，每次初始化后执行本目录 `restore_legacy_role_permissions.py`：默认只打印缺失数量，核对后加 `--apply` 恢复这三项；只引用现有角色和现有权限，不创建额外权限。`--database` 必须与当前连接目标相同，仅接受本次预览、演练和新生产库。
+
+## 正式发布
+
+生产仍使用既有 ERP 配置、业务连接、Redis、home/data 卷及三个服务的固定 IP。使用预览验证过的同一不可变应用镜像；生产不使用预览的只读连接修改或独立密钥。新版应用读取最新恢复的 `superset_610_20261112`，旧 `superset` 元数据库保持原状，避免在旧库上原地迁移。所有私有环境文件只在服务器生成。
+
+1. `capture_production_runtime.py` 默认检查三服务，`--apply` 写入 0600 原始/新版环境文件、旧镜像/挂载的 `rollback.compose.json`。仅将新版环境的元数据库名改为本次新库，镜像自带 Python 环境优先。
+2. `snapshot_metadata.py --phase rehearsal` 先检查目标，`--apply` 备份并恢复到专用演练库；`verification.compose.yml` 的 metadata-check 负责升级、初始化和权限保留，在原密钥下核实连接、配置和布局。worker 服务仅消费预览 Redis，验证异步 SQL 和报告调度；不调度 ERP 注册测试。
+3. 记录并排空生产任务，经 Compose 停止旧 Beat、Web、Worker；`snapshot_metadata.py --phase production --apply` 仅允许三服务停写后执行。最终快照恢复到新的生产元数据库，重复升级、初始化、权限保留和元数据比对。
+4. 停止预览以释放资源；使用 `production.compose.yml`、`-p superset`，只重建三个应用服务，不重建 PostgreSQL/Redis，不删除卷。Web、Worker、Beat 的命令显式指定，移除旧的整个 `/app/docker` 代码挂载；原私有 ERP 文件仍为只读挂载。
+5. 验收真实入口、模板/权限、图表请求和正常后台周期，并核对 PID、镜像 digest 和错误日志。失败时先停止新三服务，使用服务器私有的 rollback.compose.json 恢复旧镜像和原数据库环境；新库保留用于定位，不删除用户记录。
+
+公开仓库 master 已按公开化规则排除私有功能和运维内容；本次完整生产版本只进入服务器私有发布库，合并到该库的生产主线，不推送公开 GitHub 仓库。

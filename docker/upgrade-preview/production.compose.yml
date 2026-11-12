@@ -1,0 +1,48 @@
+x-app: &app
+  image: ${UPGRADE_IMAGE:?Set the verified image}
+  restart: unless-stopped
+  labels:
+    sellerfox.release.revision: ${RELEASE_REVISION:?Set the merged release revision}
+  volumes:
+    - home:/app/superset_home
+    - data:/app/data
+    - /superset/releases/operator-erp-line-20260908/deploy/operator_registration_config.py:/app/operator-registration/operator_registration_config.py:ro
+    - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
+
+services:
+  superset:
+    <<: *app
+    container_name: superset_app
+    env_file: [{path: "${PRODUCTION_PRIVATE_DIR:?}/web.env", format: raw}]
+    command: [bash, /app/docker/entrypoints/run-server.sh]
+    ports: ["8088:8088"]
+    mem_limit: 6g
+    stop_grace_period: 60s
+    networks:
+      superset: {ipv4_address: 172.18.0.2}
+  superset-worker:
+    <<: *app
+    container_name: superset_worker
+    env_file: [{path: "${PRODUCTION_PRIVATE_DIR:?}/worker.env", format: raw}]
+    command: [celery, "--app=superset.tasks.celery_app:app", worker, -O, fair, -l, INFO, "--concurrency=2"]
+    stop_grace_period: 120s
+    healthcheck:
+      test: [CMD-SHELL, 'celery -A superset.tasks.celery_app:app inspect ping -d celery@$$HOSTNAME --timeout=5']
+      interval: 30s
+      timeout: 15s
+    networks:
+      superset: {ipv4_address: 172.18.0.4}
+  superset-worker-beat:
+    <<: *app
+    container_name: superset_worker_beat
+    env_file: [{path: "${PRODUCTION_PRIVATE_DIR:?}/beat.env", format: raw}]
+    command: [celery, "--app=superset.tasks.celery_app:app", beat, --pidfile=/tmp/celerybeat.pid, -l, INFO, -s, /app/superset_home/celerybeat-schedule]
+    healthcheck: {disable: true}
+    stop_grace_period: 60s
+    networks:
+      superset: {ipv4_address: 172.18.0.6}
+volumes:
+  home: {external: true, name: superset_superset_home}
+  data: {external: true, name: superset_superset_data}
+networks:
+  superset: {external: true, name: superset_default}

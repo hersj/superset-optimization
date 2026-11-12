@@ -1,0 +1,30 @@
+x-check: &check
+  image: ${UPGRADE_IMAGE:?Set the verified image}
+  mem_limit: 1g
+  cpus: 1.0
+  volumes:
+    - /superset/releases/operator-erp-line-20260908/deploy/operator_registration_config.py:/app/operator-registration/operator_registration_config.py:ro
+    - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
+  networks: [superset]
+
+services:
+  worker:
+    <<: *check
+    env_file: preview.env
+    environment:
+      DATABASE_DB: superset_upgrade_610_20261112
+      REDIS_HOST: superset-upgrade-610-cache
+      SUPERSET_CONFIG_PATH: /app/docker/upgrade-preview/preview_config.py
+      SELLERFOX_ORIGINAL_CONFIG_PATH: /app/docker/pythonpath_dev/superset_config.py
+    command: [celery, "--app=superset.tasks.celery_app:app", worker, -O, fair, -l, INFO, "--concurrency=1"]
+    restart: "no"
+    stop_grace_period: 60s
+  metadata-check:
+    <<: *check
+    env_file: [{path: "${PRODUCTION_PRIVATE_DIR:?}/web.env", format: raw}]
+    environment:
+      DATABASE_DB: superset_610_rehearsal_20261112
+      REDIS_HOST: superset-upgrade-610-cache
+    command: [superset, db, upgrade]
+networks:
+  superset: {external: true, name: superset_default}

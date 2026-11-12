@@ -7,6 +7,15 @@ from superset.app import create_app
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--apply", action="store_true")
+parser.add_argument(
+    "--database",
+    choices=(
+        "superset_upgrade_610_20261112",
+        "superset_610_rehearsal_20261112",
+        "superset_610_20261112",
+    ),
+    default="superset_upgrade_610_20261112",
+)
 args = parser.parse_args()
 app = create_app()
 
@@ -14,7 +23,7 @@ with app.app_context():
     from superset import security_manager
     from superset.extensions import db
 
-    assert db.engine.url.database == "superset_upgrade_610_20261112"
+    assert db.engine.url.database == args.database
     role = security_manager.find_role("sql_lab")
     assert role is not None
     expected = (
