@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -2636,3 +2637,28 @@ def test_selected_day_growth_keeps_gaps_rls_and_thresholds(
         )
         with database.get_sqla_engine() as engine:
             assert engine.execute(query.sqla_query).fetchall() == expected
+
+
+@pytest.mark.parametrize(
+    "timestamp, expected",
+    [(None, "Unknown"), (datetime(2026, 1, 1), "2 days ago")],
+)
+def test_audit_nullable_timestamps(
+    timestamp: datetime | None, expected: str, mocker: MockerFixture
+) -> None:
+    from flask_babel import force_locale
+
+    from superset.connectors.sqla.models import RowLevelSecurityFilter
+    from superset.row_level_security.schemas import RLSListSchema
+
+    mocker.patch("superset.models.helpers.datetime").now.return_value = datetime(
+        2026, 1, 3
+    )
+    rule = RowLevelSecurityFilter(created_on=timestamp, changed_on=timestamp)
+
+    with force_locale("en"):
+        assert rule.created_on_delta_humanized() == expected
+        assert RLSListSchema(only=("changed_on_delta_humanized",)).dump(rule) == {
+            "changed_on_delta_humanized": expected
+        }
+    assert rule.created_on == rule.changed_on == timestamp

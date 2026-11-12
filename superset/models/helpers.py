@@ -647,7 +647,9 @@ class AuditMixinNullable(AuditMixin):
         # Convert naive datetime to UTC
         return self.changed_on.astimezone(pytz.utc).strftime("%Y-%m-%dT%H:%M:%S.%f%z")
 
-    def _format_time_humanized(self, timestamp: datetime) -> str:
+    def _format_time_humanized(self, timestamp: datetime | None) -> str:
+        if timestamp is None:
+            return str(_("Unknown"))
         locale = str(get_locale())
         time_diff = datetime.now() - timestamp
         # Skip activation for 'en' locale as it's humanize's default locale

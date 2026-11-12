@@ -1374,7 +1374,7 @@ msgstr "获取%s看板时出错：%s"
 
 #, python-format
 msgid "An error occurred while fetching %ss: %s"
-msgstr "抓取出错：%ss: %s"
+msgstr "获取%s时出错：%s"
 
 msgid "An error occurred while fetching available CSS templates"
 msgstr "获取可用的CSS模板时出错"
@@ -7101,6 +7101,18 @@ msgstr "正在加载时区..."
 
 msgid "Loading..."
 msgstr "加载中..."
+
+msgid "Loading filter values"
+msgstr "正在加载筛选项"
+
+msgid "Awaiting filter selection"
+msgstr "请先选择上级筛选项"
+
+msgid "Earliest Selectable Date"
+msgstr "最早可选日期"
+
+msgid "Dates before this date are hidden. Use YYYY-MM-DD."
+msgstr "隐藏早于此日期的选项。请使用 YYYY-MM-DD 格式。"
 
 msgid "Local"
 msgstr "本地"
