@@ -45,7 +45,7 @@ with archive.open("xb") as output, log.open("x") as errors:
         subprocess.run(["docker", "exec", "-i", container, "pg_restore", "--exit-on-error", "--no-owner", "-U", user, "-d", target],
                        stdin=data, stdout=errors, stderr=errors, check=True)
 with archive.open("rb") as data:
-    digest = hashlib.file_digest(data, "sha256").hexdigest()
+    digest = hashlib.sha256(data.read()).hexdigest()
 receipt = {"phase": args.phase, "target": target, "historical_logs": False,
            "source_database_unchanged": True, "archive": str(archive),
            "archive_bytes": archive.stat().st_size, "sha256": digest}
