@@ -36,3 +36,5 @@
 Flask-AppBuilder 5.1 的公开 Model 与旧 SQLA 适配器的模型元数据不同，旧初始化方式使 `db.metadata` 为空，标准密钥轮换会跳过所有表。改为沿用 FAB 的兼容 session，并使用 Flask-SQLAlchemy 的标准模型绑定和表枚举；回归覆盖共享元数据、表枚举和加密字段发现。24 个相关后端测试文件重新运行：499 通过、2 个 PostgreSQL 用例跳过、仅原有日期轴断言失败。此修正只随新镜像进入隔离副本，未改生产。
 
 预览 Web 固定使用 `172.18.0.8`。连接 7 的只读账号仅允许生产 Web/Beat 的固定 IP，涉及 4 个市场数据集；`pg_hba-preview.conf` 是待授权的同库、同账号、单 IP 白名单片段。此片段未自动应用，不能据此宣称这 4 个数据集已完成预览验收。
+
+真实浏览器验收使用 `browser.Dockerfile` 的 QA 专用镜像，额外安装系统 Chromium/driver 与中文字体，复用已安装的 Selenium。测试容器限 1 CPU/1 GiB，仅挂载预览 home 为只读；认证 Cookie 留在服务器，只导出截图和去除认证材料的校验报告。QA 镜像不作为 Web/Worker 发布镜像。
