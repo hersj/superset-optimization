@@ -15945,3 +15945,18 @@ msgstr[0] "已延迟（错过 %s 次刷新）"
 msgid "%s record..."
 msgid_plural "%s records..."
 msgstr[0] "%s 条记录……"
+
+msgid "Dashboard overview"
+msgstr "看板概览"
+
+msgid "%s charts · configuration preview"
+msgstr "%s 张图表 · 配置预览"
+
+msgid "Preview charts on hover"
+msgstr "悬停查看图表概览"
+
+msgid "Explore charts and filters"
+msgstr "查看图表与筛选条件"
+
+msgid "Preview unavailable. Open dashboard to retry."
+msgstr "暂时无法预览，打开看板后重试。"

@@ -24,11 +24,12 @@ from superset.dashboards.schemas import DashboardGetResponseSchema
 
 @pytest.fixture
 def mock_dashboard() -> MagicMock:
-    dash = MagicMock()
+    dash = MagicMock(spec=object)
     dash.id = 1
     dash.slug = "test-slug"
     dash.url = "/superset/dashboard/test-slug/"
     dash.dashboard_title = "Test Dashboard"
+    dash.description = "Sales and profit by department"
     dash.thumbnail_url = "http://example.com/thumb.png"
     dash.published = True
     dash.css = ""
@@ -56,8 +57,9 @@ def mock_dashboard() -> MagicMock:
 def test_schema_column_selection_excludes_thumbnail(
     mock_dashboard: MagicMock,
 ) -> None:
-    schema = DashboardGetResponseSchema(only=["id", "dashboard_title"])
+    schema = DashboardGetResponseSchema(only=["id", "dashboard_title", "description"])
     result = schema.dump(mock_dashboard)
+    assert result["description"] == "Sales and profit by department"
     assert "id" in result
     assert "dashboard_title" in result
     assert "thumbnail_url" not in result

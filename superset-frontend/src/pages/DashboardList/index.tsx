@@ -25,7 +25,6 @@ import {
 import { styled } from '@apache-superset/core/theme';
 import { useSelector } from 'react-redux';
 import { useState, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
 import rison from 'rison';
 import {
   createFetchRelated,
@@ -42,6 +41,7 @@ import {
   FaveStar,
   Loading,
   PublishedLabel,
+  Typography,
   Tooltip,
 } from '@superset-ui/core/components';
 import {
@@ -72,6 +72,7 @@ import {
 import { TagTypeEnum } from 'src/components/Tag/TagType';
 import { loadTags } from 'src/components/Tag/utils';
 import DashboardCard from 'src/features/dashboards/DashboardCard';
+import DashboardEntry from 'src/features/dashboards/DashboardEntry';
 import { DashboardStatus } from 'src/features/dashboards/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { findPermission } from 'src/utils/findPermission';
@@ -103,6 +104,7 @@ interface DashboardListProps {
 }
 
 export interface Dashboard {
+  description?: string;
   changed_by_name: string;
   changed_on_delta_humanized: string;
   changed_by: string;
@@ -123,6 +125,7 @@ const Actions = styled.div`
 const DASHBOARD_COLUMNS_TO_FETCH = [
   'id',
   'dashboard_title',
+  'description',
   'published',
   'url',
   'slug',
@@ -337,24 +340,42 @@ function DashboardList(props: DashboardListProps) {
         Cell: ({
           row: {
             original: {
+              id,
               url,
+              description,
               dashboard_title: dashboardTitle,
               certified_by: certifiedBy,
               certification_details: certificationDetails,
             },
           },
         }: any) => (
-          <Link to={url} title={dashboardTitle}>
-            {certifiedBy && (
-              <>
-                <CertifiedBadge
-                  certifiedBy={certifiedBy}
-                  details={certificationDetails}
-                />{' '}
-              </>
-            )}
-            {dashboardTitle}
-          </Link>
+          <div>
+            <DashboardEntry
+              dashboard={{ id, url, dashboard_title: dashboardTitle }}
+            >
+              {certifiedBy && (
+                <>
+                  <CertifiedBadge
+                    certifiedBy={certifiedBy}
+                    details={certificationDetails}
+                  />{' '}
+                </>
+              )}
+              {dashboardTitle}
+            </DashboardEntry>
+            <Typography.Text
+              type="secondary"
+              ellipsis
+              style={{ display: 'block', maxWidth: 520 }}
+            >
+              {description ||
+                dashboardTitle
+                  .split(/[|｜]/)
+                  .map((part: string) => part.trim())
+                  .slice(1)
+                  .join(' · ')}
+            </Typography.Text>
+          </div>
         ),
         Header: t('Name'),
         accessor: 'dashboard_title',

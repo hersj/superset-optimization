@@ -1,0 +1,9 @@
+services:
+  certbot:
+    image: ${CERTBOT_IMAGE:?Set the certificate tools image}
+    volumes:
+      - ${MCP_PRIVATE_DIR:?}/tls:/etc/letsencrypt
+      - ${MCP_PRIVATE_DIR:?}/certbot-work:/var/lib/letsencrypt
+      - ${MCP_PRIVATE_DIR:?}/certbot-logs:/var/log/letsencrypt
+      - /superset/mcp-acme:/var/www/acme
+    command: [renew, --quiet, --webroot, --webroot-path, /var/www/acme, --deploy-hook, "touch /etc/letsencrypt/.reload-nginx"]

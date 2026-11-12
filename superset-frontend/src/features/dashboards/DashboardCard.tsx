@@ -31,12 +31,16 @@ import {
   FaveStar,
   PublishedLabel,
   ListViewCard,
+  Flex,
+  Tag,
+  Typography,
 } from '@superset-ui/core/components';
 import { MenuItem } from '@superset-ui/core/components/Menu';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { Dashboard } from 'src/views/CRUD/types';
 import { assetUrl } from 'src/utils/assetUrl';
 import { FacePile } from 'src/components';
+import DashboardEntry from './DashboardEntry';
 
 interface DashboardCardProps {
   isChart?: boolean;
@@ -66,6 +70,10 @@ function DashboardCard({
   onDelete,
 }: DashboardCardProps) {
   const history = useHistory();
+  const titleParts = (dashboard.dashboard_title ?? '')
+    .split(/[|｜]/)
+    .map(part => part.trim())
+    .filter(Boolean);
   const canEdit = hasPerm('can_write');
   const canDelete = hasPerm('can_write');
   const canExport = hasPerm('can_export');
@@ -165,8 +173,38 @@ function DashboardCard({
         certificationDetails={dashboard.certification_details}
         titleRight={<PublishedLabel isPublished={dashboard.published} />}
         cover={
-          !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails ? (
+          dashboard.loading ? (
             <></>
+          ) : !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails ? (
+            <div
+              css={theme => ({
+                padding: 20,
+                background: theme.colorFillAlter,
+                minHeight: 130,
+              })}
+            >
+              <DashboardEntry
+                dashboard={dashboard}
+                disabled={bulkSelectEnabled}
+              >
+                <Flex vertical gap="small">
+                  <Icons.BarChartOutlined iconSize="xl" />
+                  <Typography.Title level={5} style={{ margin: 0 }}>
+                    {titleParts.length > 1
+                      ? titleParts.slice(0, -1).join(' · ')
+                      : t('Dashboard overview')}
+                  </Typography.Title>
+                  <Flex gap="small" wrap>
+                    {titleParts.length > 1 && (
+                      <Tag>{titleParts[titleParts.length - 1]}</Tag>
+                    )}
+                    <Typography.Text type="secondary">
+                      {t('Preview charts on hover')}
+                    </Typography.Text>
+                  </Flex>
+                </Flex>
+              </DashboardEntry>
+            </div>
           ) : null
         }
         url={bulkSelectEnabled ? undefined : dashboard.url}
@@ -175,7 +213,22 @@ function DashboardCard({
         imgFallbackURL={assetUrl(
           '/static/assets/images/dashboard-card-fallback.svg',
         )}
-        description={t('Modified %s', dashboard.changed_on_delta_humanized)}
+        description={
+          <Flex vertical gap="small">
+            <Typography.Paragraph
+              ellipsis={{ rows: 2 }}
+              style={{ margin: 0, minHeight: 40 }}
+            >
+              {dashboard.description || t('Explore charts and filters')}
+            </Typography.Paragraph>
+            <Flex justify="space-between" align="center">
+              <FacePile users={dashboard.owners || []} />
+              <Typography.Text type="secondary">
+                {t('Modified %s', dashboard.changed_on_delta_humanized)}
+              </Typography.Text>
+            </Flex>
+          </Flex>
+        }
         coverLeft={<FacePile users={dashboard.owners || []} />}
         actions={
           <ListViewCard.Actions

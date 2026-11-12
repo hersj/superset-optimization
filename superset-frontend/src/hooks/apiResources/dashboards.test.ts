@@ -18,7 +18,12 @@
  */
 import { renderHook } from '@testing-library/react-hooks';
 import fetchMock from 'fetch-mock';
-import { useDashboard, useDashboardDatasets } from './dashboards';
+import {
+  prefetchDashboard,
+  useDashboard,
+  useDashboardCharts,
+  useDashboardDatasets,
+} from './dashboards';
 
 test('useDashboard excludes thumbnail_url from request', async () => {
   fetchMock.get('glob:*/api/v1/dashboard/5?q=*', {
@@ -108,4 +113,53 @@ describe('useDashboardDatasets', () => {
     ];
     expect(result.current.result).toEqual(expectedContent);
   });
+});
+
+test('navigation consumes the prefetched dashboard and chart definitions once', async () => {
+  fetchMock.clearHistory().removeRoutes();
+  fetchMock.get('glob:*/api/v1/dashboard/preloaded-slug?q=*', {
+    result: {
+      id: 901,
+      dashboard_title: 'Prefetched',
+      json_metadata: '{}',
+      position_json: '{}',
+      owners: [],
+    },
+  });
+  fetchMock.get('glob:*/api/v1/dashboard/preloaded-slug/charts', {
+    result: [{ id: 910, slice_name: 'Revenue' }],
+  });
+  await prefetchDashboard('preloaded-slug');
+  const { result, waitFor } = renderHook(() => ({
+    dashboard: useDashboard('preloaded-slug'),
+    charts: useDashboardCharts('preloaded-slug'),
+  }));
+  await waitFor(() =>
+    expect(result.current.charts.result?.[0].slice_name).toBe('Revenue'),
+  );
+  expect(result.current.dashboard.result?.dashboard_title).toBe('Prefetched');
+  expect(fetchMock.callHistory.calls()).toHaveLength(2);
+  fetchMock.clearHistory().removeRoutes();
+});
+
+test('navigation retries a failed optional prefetch', async () => {
+  fetchMock.get('glob:*/api/v1/dashboard/retry-slug?q=*', 503);
+  fetchMock.get('glob:*/api/v1/dashboard/retry-slug/charts', { result: [] });
+  await expect(prefetchDashboard('retry-slug')).rejects.toBeDefined();
+  fetchMock.clearHistory().removeRoutes();
+  fetchMock.get('glob:*/api/v1/dashboard/retry-slug?q=*', {
+    result: {
+      id: 902,
+      dashboard_title: 'Recovered',
+      json_metadata: '{}',
+      position_json: '{}',
+      owners: [],
+    },
+  });
+  const { result, waitFor } = renderHook(() => useDashboard('retry-slug'));
+  await waitFor(() =>
+    expect(result.current.result?.dashboard_title).toBe('Recovered'),
+  );
+  expect(fetchMock.callHistory.calls()).toHaveLength(1);
+  fetchMock.clearHistory().removeRoutes();
 });

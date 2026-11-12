@@ -110,25 +110,27 @@ test('should fetch thumbnail when dashboard has no thumbnail URL and feature fla
   } as unknown as JsonResponse);
 
   const { rerender } = render(
-    <DashboardCard
-      dashboard={{
-        id: 1,
-        thumbnail_url: '',
-        changed_by_name: '',
-        changed_by: '',
-        dashboard_title: '',
-        published: false,
-        url: '',
-        owners: [],
-      }}
-      hasPerm={() => true}
-      bulkSelectEnabled={false}
-      loading={false}
-      saveFavoriteStatus={() => {}}
-      favoriteStatus={false}
-      handleBulkDashboardExport={() => {}}
-      onDelete={() => {}}
-    />,
+    <MemoryRouter>
+      <DashboardCard
+        dashboard={{
+          id: 1,
+          thumbnail_url: '',
+          changed_by_name: '',
+          changed_by: '',
+          dashboard_title: '',
+          published: false,
+          url: '',
+          owners: [],
+        }}
+        hasPerm={() => true}
+        bulkSelectEnabled={false}
+        loading={false}
+        saveFavoriteStatus={() => {}}
+        favoriteStatus={false}
+        handleBulkDashboardExport={() => {}}
+        onDelete={() => {}}
+      />
+    </MemoryRouter>,
   );
   await waitFor(() => {
     expect(mockGet).toHaveBeenCalledWith({
@@ -136,25 +138,27 @@ test('should fetch thumbnail when dashboard has no thumbnail URL and feature fla
     });
   });
   rerender(
-    <DashboardCard
-      dashboard={{
-        id: 1,
-        thumbnail_url: '/new-thumbnail.png',
-        changed_by_name: '',
-        changed_by: '',
-        dashboard_title: '',
-        published: false,
-        url: '',
-        owners: [],
-      }}
-      hasPerm={() => true}
-      bulkSelectEnabled={false}
-      loading={false}
-      saveFavoriteStatus={() => {}}
-      favoriteStatus={false}
-      handleBulkDashboardExport={() => {}}
-      onDelete={() => {}}
-    />,
+    <MemoryRouter>
+      <DashboardCard
+        dashboard={{
+          id: 1,
+          thumbnail_url: '/new-thumbnail.png',
+          changed_by_name: '',
+          changed_by: '',
+          dashboard_title: '',
+          published: false,
+          url: '',
+          owners: [],
+        }}
+        hasPerm={() => true}
+        bulkSelectEnabled={false}
+        loading={false}
+        saveFavoriteStatus={() => {}}
+        favoriteStatus={false}
+        handleBulkDashboardExport={() => {}}
+        onDelete={() => {}}
+      />
+    </MemoryRouter>,
   );
   mockGet.mockRestore();
 });

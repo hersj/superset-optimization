@@ -19,6 +19,7 @@
 
 import { makeApi } from '@superset-ui/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { takePrefetchedResource } from './resourcePrefetch';
 
 export enum ResourceStatus {
   Loading = 'loading',
@@ -108,7 +109,7 @@ export function useApiResourceFullBody<RESULT>(
       endpoint,
     });
 
-    fetchResource({})
+    (takePrefetchedResource<RESULT>(endpoint) ?? fetchResource({}))
       .then(result => {
         if (!cancelled) {
           setResource({

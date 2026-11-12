@@ -190,6 +190,7 @@ def with_dashboard(
 
 # Base columns (everything except tags)
 BASE_LIST_COLUMNS = [
+    "description",
     "id",
     "uuid",
     "published",

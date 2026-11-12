@@ -22,12 +22,14 @@ import { Dashboard, Datasource, EmbeddedDashboard } from 'src/dashboard/types';
 import { Chart } from 'src/types/Chart';
 import { Currency } from '@superset-ui/core';
 import { useApiV1Resource, useTransformedResource } from './apiResources';
+import { prefetchResource } from './resourcePrefetch';
 
 const DASHBOARD_GET_COLUMNS = [
   'id',
   'slug',
   'url',
   'dashboard_title',
+  'description',
   'published',
   'css',
   'theme',
@@ -49,10 +51,36 @@ const DASHBOARD_GET_COLUMNS = [
   'uuid',
 ];
 
+const dashboardEndpoint = (idOrSlug: string | number) =>
+  `/api/v1/dashboard/${idOrSlug}?q=${rison.encode({ columns: DASHBOARD_GET_COLUMNS })}`;
+
+let activePrefetch = Promise.resolve();
+
+export function prefetchDashboard(
+  idOrSlug: string | number,
+  signal?: AbortSignal,
+) {
+  const result = activePrefetch.then(async () => {
+    if (signal?.aborted) return undefined;
+    const [dashboard, charts] = await Promise.all([
+      prefetchResource<{ result: Dashboard }>(dashboardEndpoint(idOrSlug)),
+      prefetchResource<{ result: Chart[] }>(
+        `/api/v1/dashboard/${idOrSlug}/charts`,
+      ),
+    ]);
+    return { dashboard: dashboard.result, charts: charts.result };
+  });
+  // Serialize dashboard prefetches; chart data requests stay on the normal path.
+  activePrefetch = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 export const useDashboard = (idOrSlug: string | number) => {
-  const q = rison.encode({ columns: DASHBOARD_GET_COLUMNS });
   return useTransformedResource(
-    useApiV1Resource<Dashboard>(`/api/v1/dashboard/${idOrSlug}?q=${q}`),
+    useApiV1Resource<Dashboard>(dashboardEndpoint(idOrSlug)),
     dashboard => ({
       ...dashboard,
       // TODO: load these at the API level

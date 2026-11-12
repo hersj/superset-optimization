@@ -56,3 +56,14 @@ Flask-AppBuilder 5.1 的公开 Model 与旧 SQLA 适配器的模型元数据不�
 5. 验收真实入口、模板/权限、图表请求和正常后台周期，并核对 PID、镜像 digest 和错误日志。失败时先停止新三服务，使用服务器私有的 rollback.compose.json 恢复旧镜像和原数据库环境；新库保留用于定位，不删除用户记录。
 
 公开仓库 master 已按公开化规则排除私有功能和运维内容；本次完整生产版本只进入服务器私有发布库，合并到该库的生产主线，不推送公开 GitHub 仓库。
+
+
+## 升级后的修复与 MCP
+
+独立修复分支包含空审计时间兼容、筛选器中文补齐和看板目录说明/图表概览。悬停或键盘聚焦 200 ms 后，只预取看板和图表定义；配置最多保留三张看板、60 秒，打开页面消费同一请求。用户离开后跳过排队项，不提前执行图表数据 SQL。用途说明读取现有 description；缺少说明时只展示标题内已有口径，不生成业务解释。
+
+使用 post-upgrade.Dockerfile 从已上线镜像构建新的 Web/Worker/Beat 镜像，不执行迁移、初始化或重建元数据库。mcp.Dockerfile 为独立 MCP 服务增加 fastmcp 3.1.0，保持主应用依赖。mcp.compose.yml 与 production.compose.yml 合并运行，MCP 固定 IP 172.18.0.10，仅绑定宿主机 127.0.0.1:5008，经 superset.kakanuo.com 的 HTTPS /mcp 入口提供 Streamable HTTP。
+
+MCP 使用现有 /api/v1/security/login 的个人 access_token，客户端配置 Authorization: Bearer <access_token>。保持原有令牌有效期；过期后由客户端重新登录/刷新，不创建共享管理员凭据。刷新令牌、停用/不存在账号、缺少鉴权提供器均拒绝。工具权限沿用账号当前 RBAC，数据访问按相应图表/数据集权限核验。桌面客户端接入不提供 OAuth 网页登录。
+
+configure_mcp_tls.py 默认 dry-run，--apply 分别安装 HTTP 证书校验路径和已签发证书的 HTTPS 代理；检查 nginx -t 成功才 reload，失败恢复配置。证书工具使用 certbot.Dockerfile 的独立 Python 环境，certbot.compose.yml 的私有目录保存证书和账户，不进入源码。superset-mcp-certificate.timer 每天检查续期，只有证书更新后 reload 代理。正式发布前记录旧镜像和配置，先通过隔离环境验收，再切换服务并验证真实 RLS、中文、目录预取和 MCP 多用户权限。

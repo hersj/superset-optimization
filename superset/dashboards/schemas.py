@@ -214,6 +214,7 @@ class ThemeSchema(Schema):
 
 
 class DashboardGetResponseSchema(Schema):
+    description = fields.String(allow_none=True)
     id = fields.Int()
     slug = fields.String()
     url = fields.String()
