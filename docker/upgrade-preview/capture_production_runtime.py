@@ -48,6 +48,7 @@ for name, label in zip(names, ("web", "worker", "beat")):
             volumes[source] = {"external": True, "name": source}
     service = {
         "image": config["Image"], "container_name": name,
+        "user": config["User"],
         "command": config["Cmd"], "restart": item["HostConfig"]["RestartPolicy"]["Name"],
         "env_file": [{"path": str(original), "format": "raw"}], "volumes": mounts,
         "networks": {"superset": {"ipv4_address": item["NetworkSettings"]["Networks"]["superset_default"]["IPAddress"]}},
@@ -66,9 +67,13 @@ for name, label in zip(names, ("web", "worker", "beat")):
         service["mem_limit"] = item["HostConfig"]["Memory"]
     bindings = item["HostConfig"].get("PortBindings") or {}
     if bindings:
-        assert name == "superset_app" and set(bindings) == {"8088/tcp"}
-        assert all(port["HostPort"] == "8088" and port["HostIp"] in ("", "0.0.0.0", "::") for port in bindings["8088/tcp"])
-        service["ports"] = ["8088:8088"]
+        assert name == "superset_app" and set(bindings) == {"8081/tcp", "8088/tcp"}
+        assert all(
+            value["HostPort"] == port.split("/")[0]
+            and value["HostIp"] in ("", "0.0.0.0", "::")
+            for port, values in bindings.items() for value in values
+        )
+        service["ports"] = ["8081:8081", "8088:8088"]
     services[config["Labels"]["com.docker.compose.service"]] = service
     baseline.append({"name": name, "pid": item["State"]["Pid"], "image_id": item["Image"],
                      "image": config["Image"], "started_at": item["State"]["StartedAt"]})
