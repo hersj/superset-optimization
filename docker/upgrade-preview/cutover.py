@@ -41,7 +41,27 @@ verification = base + ["-p", "superset-upgrade610-verify", "-f", str(folder / "v
 preview = base + ["-p", "superset-upgrade610", "-f", str(folder / "compose.yml")]
 for command in (production, rollback, verification):
     subprocess.run(command + ["config", "--quiet"], check=True, capture_output=True)
+drain = b'''import json,socket,time
+from superset.tasks.celery_app import app
+node='celery@'+socket.gethostname()
+inspector=app.control.inspect(destination=[node],timeout=3)
+for attempt in range(1 if CHECK_ONLY else 30):
+ active=inspector.active();reserved=inspector.reserved();scheduled=inspector.scheduled()
+ assert active is not None and node in active and reserved is not None and node in reserved and scheduled is not None and node in scheduled
+ with app.connection_for_read() as connection:
+  assert connection.transport.driver_type=='redis'
+  channel=connection.channel()
+  # Redis removes empty list keys; passive declarations reject an empty queue.
+  queued=channel._size('celery')
+ counts={'active':len(active[node]),'reserved':len(reserved[node]),'scheduled':len(scheduled[node]),'queued':queued}
+ if CHECK_ONLY or not any(counts.values()):
+  print('DRAIN_STATE='+json.dumps(counts),flush=True);break
+ time.sleep(2)
+else:raise RuntimeError('Original worker did not drain; retain its running tasks')
+'''
 if not args.apply:
+    subprocess.run(["docker", "exec", "-i", "superset_worker", "python", "-"],
+                   input=b"CHECK_ONLY=True\n" + drain, check=True)
     print(json.dumps({"apply": False, "release": revision, "verified_image": image_id,
                       "source_database_retained": "superset", "new_database": "superset_610_20261112",
                       "historical_logs_copied": False, "rehearsal_compared_tables": parity["compared_tables"]}))
@@ -71,24 +91,9 @@ try:
     step("stop-old-beat", rollback + ["stop", "--timeout", "60", "superset-worker-beat"])
     report["access_interruption_started_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     step("stop-old-web", rollback + ["stop", "--timeout", "60", "superset"])
-    drain = b'''import json,socket,time
-from superset.tasks.celery_app import app
-node='celery@'+socket.gethostname()
-inspector=app.control.inspect(destination=[node],timeout=3)
-for attempt in range(30):
- active=inspector.active();reserved=inspector.reserved();scheduled=inspector.scheduled()
- assert active is not None and node in active and reserved is not None and node in reserved and scheduled is not None and node in scheduled
- with app.connection_for_read() as connection:
-  channel=connection.channel();queued=channel.queue_declare(queue='celery',passive=True).message_count
- counts={'active':len(active[node]),'reserved':len(reserved[node]),'scheduled':len(scheduled[node]),'queued':queued}
- if not any(counts.values()):
-  print('DRAIN_STATE='+json.dumps(counts),flush=True);break
- time.sleep(2)
-else:raise RuntimeError('Original worker did not drain; retain its running tasks')
-'''
-    step("drain-old-worker", ["docker", "exec", "-i", "superset_worker", "python", "-"], drain)
+    step("drain-old-worker", ["docker", "exec", "-i", "superset_worker", "python", "-"], b"CHECK_ONLY=False\n" + drain)
     worker_stopped = True
-    step("stop-old-worker", rollback + ["stop", "--timeout", "120", "superset-worker"])
+    step("stop-old-worker", rollback + ["stop", "--timeout", "30", "superset-worker"])
     step("final-snapshot", [sys.executable, str(folder / "snapshot_metadata.py"), "--phase", "production", "--apply"])
     check = verification + ["run", "--rm", "--no-deps", "-T", "-e", "DATABASE_DB=superset_610_20261112", "metadata-check"]
     step("metadata-upgrade", check + ["superset", "db", "upgrade"])
