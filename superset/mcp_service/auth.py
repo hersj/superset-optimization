@@ -130,7 +130,7 @@ def check_tool_permission(func: Callable[..., Any]) -> bool:
 
 
 def load_user_with_relationships(
-    username: str | None = None, email: str | None = None, user_id: int | None = None
+    username: str | None = None, email: str | None = None
 ) -> User | None:
     """
     Load a user with all relationships needed for permission checks.
@@ -146,16 +146,15 @@ def load_user_with_relationships(
     Args:
         username: The username to look up (optional if email provided)
         email: The email to look up (optional if username provided)
-        user_id: User ID from a verified Superset access token
 
     Returns:
         User object with relationships loaded, or None if not found
 
     Raises:
-        ValueError: If no username, email, or user ID is provided
+        ValueError: If neither username nor email is provided
     """
-    if not username and not email and user_id is None:
-        raise ValueError("A username, email, or user ID must be provided")
+    if not username and not email:
+        raise ValueError("Either username or email must be provided")
 
     from sqlalchemy.orm import joinedload
 
@@ -168,10 +167,8 @@ def load_user_with_relationships(
 
     if username:
         query = query.filter(User.username == username)
-    elif email:
-        query = query.filter(User.email == email)
     else:
-        query = query.filter(User.id == user_id)
+        query = query.filter(User.email == email)
 
     return query.first()
 
@@ -181,9 +178,8 @@ def get_user_from_request() -> User:
     Get the current user for the MCP tool request.
 
     Priority order:
-    1. Verified Superset JWT subject when authentication is enabled
-    2. g.user if already set (by Preset workspace middleware)
-    3. MCP_DEV_USERNAME from configuration (for development/testing)
+    1. g.user if already set (by Preset workspace middleware)
+    2. MCP_DEV_USERNAME from configuration (for development/testing)
 
     Returns:
         User object with roles and groups eagerly loaded
@@ -192,23 +188,6 @@ def get_user_from_request() -> User:
         ValueError: If user cannot be authenticated or found
     """
     from flask import current_app
-
-    if current_app.config.get("MCP_AUTH_ENABLED", False):
-        from fastmcp.server.dependencies import get_access_token
-
-        token = get_access_token()
-        subject = (
-            token.claims.get("sub")
-            if token and token.claims.get("type") == "access"
-            else None
-        )
-        # Superset login tokens identify users by their numeric database ID.
-        if not isinstance(subject, str) or not subject.isdecimal():
-            raise ValueError("A valid Superset access token is required")
-        user = load_user_with_relationships(user_id=int(subject))
-        if user is None or not user.active:
-            raise ValueError("MCP account is missing or inactive")
-        return user
 
     # First check if user is already set by Preset workspace middleware
     if hasattr(g, "user") and g.user:

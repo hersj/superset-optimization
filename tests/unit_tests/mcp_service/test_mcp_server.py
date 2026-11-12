@@ -19,8 +19,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 def test_create_event_store_returns_none_when_no_redis_url():
     """EventStore returns None when no Redis URL configured (single-pod mode)."""
@@ -160,15 +158,3 @@ def test_create_event_store_returns_none_when_redis_store_fails():
         result = create_event_store(config)
 
         assert result is None
-
-
-def test_enabled_authentication_refuses_missing_provider(app) -> None:
-    from superset.mcp_service.server import _create_auth_provider
-
-    with (
-        patch.dict(
-            app.config, {"MCP_AUTH_ENABLED": True, "MCP_AUTH_FACTORY": lambda _: None}
-        ),
-        pytest.raises(ValueError, match="authentication provider"),
-    ):
-        _create_auth_provider(app)

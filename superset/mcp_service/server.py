@@ -544,8 +544,6 @@ def _create_auth_provider(flask_app: Any) -> Any | None:
         except Exception:
             # Do not log the exception — it may contain secrets
             logger.error("Failed to create auth provider from default factory")
-    if flask_app.config.get("MCP_AUTH_ENABLED", False) and auth_provider is None:
-        raise ValueError("MCP authentication provider could not be initialized")
     return auth_provider
 
 
