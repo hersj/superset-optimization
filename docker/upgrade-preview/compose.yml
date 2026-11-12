@@ -29,7 +29,9 @@ services:
       - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
     mem_limit: 2g
     cpus: 1.0
-    networks: [superset]
+    networks:
+      superset:
+        ipv4_address: 172.18.0.8
     depends_on: [cache]
     restart: unless-stopped
 volumes:
