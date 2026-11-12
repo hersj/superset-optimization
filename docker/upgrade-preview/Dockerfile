@@ -10,8 +10,11 @@ ENV PATH="/app/.venv/bin:$PATH" \
     SUPERSET_HOME="/app/superset_home" \
     SUPERSET_ENV="production" \
     FLASK_APP="superset.app:create_app()" \
-    SUPERSET_PORT="8088"
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev curl && rm -rf /var/lib/apt/lists/*
+    SUPERSET_PORT="8088" \
+    PIP_INDEX_URL="https://mirrors.aliyun.com/pypi/simple/" \
+    UV_INDEX_URL="https://mirrors.aliyun.com/pypi/simple/"
+COPY --chmod=755 docker/apt-install.sh /app/docker/apt-install.sh
+RUN /app/docker/apt-install.sh build-essential libpq-dev curl
 RUN pip install --no-cache-dir uv && uv venv /app/.venv
 COPY requirements/base.txt requirements/base.txt
 COPY superset-core superset-core
