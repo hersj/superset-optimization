@@ -25,6 +25,18 @@ from superset.initialization import SupersetAppInitializer
 
 
 class TestSupersetApp:
+    def test_encrypted_models_share_extension_metadata(self):
+        from superset.extensions import db
+        from superset.models.core import Database
+        from superset.utils.encrypt import SecretsMigrator
+
+        assert Database.metadata is db.metadata
+        assert Database.__table__ in db.get_tables_for_bind()
+        fields = SecretsMigrator(
+            "isolated-test-previous-key"
+        ).discover_encrypted_fields()
+        assert fields["dbs"]["password"] is Database.__table__.c.password.type
+
     def test_manifest_is_revalidated_after_static_bundle_deploy(self, tmp_path):
         """The bundle manifest must not stay fresh across frontend deployments."""
         assets = tmp_path / "assets"

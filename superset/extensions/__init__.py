@@ -20,19 +20,9 @@ from typing import Any, Callable, Optional
 
 import celery
 from flask import Flask
-from flask_appbuilder import AppBuilder
-
-# Temporary fix for missing flask_appbuilder.utils.legacy module
-try:
-    from flask_appbuilder.utils.legacy import get_sqla_class
-except ImportError:
-    # Fallback if legacy module doesn't exist
-    from flask_sqlalchemy import SQLAlchemy
-
-    def get_sqla_class() -> Any:
-        return SQLAlchemy
-
-
+from flask_appbuilder import AppBuilder, Model
+from flask_appbuilder.utils.legacy import get_sqla_class
+from flask_sqlalchemy import SQLAlchemy
 from flask_caching.backends.base import BaseCache
 from flask_migrate import Migrate
 from flask_talisman import Talisman
@@ -127,6 +117,14 @@ class ProfilingExtension:  # pylint: disable=too-few-public-methods
 
 
 APP_DIR = os.path.join(os.path.dirname(__file__), os.path.pardir)
+
+
+class SupersetSQLA(get_sqla_class()):
+    # Keep FAB's compatible session while binding the exported Model metadata.
+    make_declarative_base = SQLAlchemy.make_declarative_base
+    get_tables_for_bind = SQLAlchemy.get_tables_for_bind
+
+
 appbuilder = AppBuilder(update_perms=False)
 async_query_manager_factory = AsyncQueryManagerFactory()
 async_query_manager: AsyncQueryManager = LocalProxy(
@@ -135,7 +133,7 @@ async_query_manager: AsyncQueryManager = LocalProxy(
 cache_manager = CacheManager()
 celery_app = celery.Celery()
 csrf = CSRFProtect()
-db = get_sqla_class()()
+db = SupersetSQLA(model_class=Model)
 _event_logger: dict[str, Any] = {}
 encrypted_field_factory = EncryptedFieldFactory()
 event_logger = LocalProxy(lambda: _event_logger.get("event_logger"))
