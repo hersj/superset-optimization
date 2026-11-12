@@ -57,7 +57,9 @@ for name, label in zip(names, ("web", "worker", "beat")):
     if health.get("Test") == ["NONE"]:
         service["healthcheck"] = {"disable": True}
     elif health.get("Test"):
-        service["healthcheck"] = {"test": health["Test"]}
+        service["healthcheck"] = {
+            "test": [argument.replace("$", "$$") for argument in health["Test"]]
+        }
         for old, new in (("Interval", "interval"), ("Timeout", "timeout"), ("StartPeriod", "start_period")):
             if health.get(old):
                 service["healthcheck"][new] = f"{health[old]}ns"
