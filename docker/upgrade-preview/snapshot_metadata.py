@@ -22,12 +22,13 @@ assert environment["POSTGRES_DB"] == "superset"
 exists = subprocess.check_output(["docker", "exec", container, "psql", "-X", "-U", user, "-d", "postgres", "-tAc",
                                   f"SELECT count(*) FROM pg_database WHERE datname='{target}'"], text=True).strip()
 assert exists == "0", "Target database already exists; inspect it before continuing"
-if args.phase == "production":
+if args.phase == "production" and args.apply:
     for name in ("superset_app", "superset_worker", "superset_worker_beat"):
         state = json.loads(subprocess.check_output(["docker", "inspect", name]))[0]["State"]
         assert not state["Running"], "Freeze all original app services before the final snapshot"
 if not args.apply:
-    print(json.dumps({"apply": False, "phase": args.phase, "target": target, "historical_logs": False}))
+    print(json.dumps({"apply": False, "phase": args.phase, "target": target,
+                      "freeze_required": args.phase == "production", "historical_logs": False}))
     raise SystemExit(0)
 
 root = Path("/data/backups/superset-upgrade-6.1.0-20261112")
