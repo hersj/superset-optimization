@@ -39,17 +39,49 @@ const Grid = styled.div`
   .ant-card {
     height: 100%;
     border-radius: ${({ theme }) => theme.borderRadiusLG}px;
+    border-color: ${({ theme }) => theme.colorPrimaryBorder};
+    background: linear-gradient(
+      135deg,
+      ${({ theme }) => theme.colorPrimaryBg},
+      ${({ theme }) => theme.colorBgContainer} 45%
+    );
+    box-shadow: ${({ theme }) => theme.boxShadowTertiary};
+    transition: box-shadow ${({ theme }) => theme.motionDurationMid};
+  }
+  .ant-card:hover,
+  .ant-card:focus-within {
+    box-shadow: ${({ theme }) => theme.boxShadowSecondary};
   }
   .ant-card-body {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 16px;
+    padding: 24px;
     height: 100%;
+  }
+  .pin-symbol {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    color: ${({ theme }) => theme.colorPrimary};
+    background: ${({ theme }) => theme.colorBgContainer};
+    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
+  }
+  .ant-tag {
+    margin-inline-end: 0;
   }
   a {
     color: ${({ theme }) => theme.colorText};
     font-size: ${({ theme }) => theme.fontSizeLG}px;
     font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ant-card {
+      transition: none;
+    }
   }
 `;
 
@@ -122,10 +154,17 @@ export default function DashboardPins({
             return (
               <Card key={dashboard.id}>
                 <Flex justify="space-between" align="center" gap="small">
-                  <Typography.Text type="secondary">
-                    {parts.length > 1 ? parts[0] : t('Dashboard')}
-                  </Typography.Text>
-                  <Tag>{dashboard.published ? t('Published') : t('Draft')}</Tag>
+                  <Flex gap="small" align="center">
+                    <span className="pin-symbol" aria-hidden="true">
+                      <Icons.BarChartOutlined iconSize="l" />
+                    </span>
+                    <Typography.Text type="secondary">
+                      {parts.length > 1 ? parts[0] : t('Dashboard')}
+                    </Typography.Text>
+                  </Flex>
+                  <Tag color={dashboard.published ? 'success' : undefined}>
+                    {dashboard.published ? t('Published') : t('Draft')}
+                  </Tag>
                 </Flex>
                 <DashboardEntry dashboard={dashboard}>
                   {parts.length > 2
@@ -162,7 +201,7 @@ export default function DashboardPins({
                       disabled={saving || index === pins.length - 1}
                       onClick={() => move(index, 1)}
                     >
-                      <Icons.ArrowRightOutlined />
+                      <Icons.CaretRightOutlined />
                       {t('Move later')}
                     </Button>
                     <Button

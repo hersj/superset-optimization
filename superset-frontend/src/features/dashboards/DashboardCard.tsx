@@ -46,11 +46,49 @@ import DashboardEntry from './DashboardEntry';
 const DashboardCardStyles = styled(CardStyles)`
   .ant-card {
     border-radius: ${({ theme }) => theme.borderRadiusLG}px;
+    border-color: ${({ theme }) => theme.colorBorderSecondary};
+    box-shadow: ${({ theme }) => theme.boxShadowTertiary};
+    transition:
+      box-shadow ${({ theme }) => theme.motionDurationMid},
+      border-color ${({ theme }) => theme.motionDurationMid};
+  }
+  .ant-card:hover,
+  .ant-card:focus-within {
+    border-color: ${({ theme }) => theme.colorPrimaryBorder};
+    box-shadow: ${({ theme }) => theme.boxShadowSecondary};
   }
   &.compact .ant-card-cover > div {
-    height: 88px;
+    height: 76px;
     padding: 20px 24px;
-    background: ${({ theme }) => theme.colorPrimaryBg};
+    background: linear-gradient(
+      120deg,
+      ${({ theme }) => theme.colorPrimaryBg},
+      ${({ theme }) => theme.colorBgContainer}
+    );
+  }
+  .dashboard-card-symbol {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
+    color: ${({ theme }) => theme.colorPrimary};
+    background: ${({ theme }) => theme.colorBgContainer};
+  }
+  .ant-card-meta-title {
+    margin-bottom: 12px;
+  }
+  .ant-card-body {
+    padding: 24px;
+  }
+  .ant-tag {
+    margin-inline-end: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ant-card {
+      transition: none;
+    }
   }
   .card-actions > div {
     width: auto;
@@ -213,7 +251,9 @@ function DashboardCard({
               >
                 <Flex justify="space-between" align="center" gap="small" wrap>
                   <Flex gap="small" align="center">
-                    <Icons.BarChartOutlined iconSize="l" />
+                    <span className="dashboard-card-symbol" aria-hidden="true">
+                      <Icons.BarChartOutlined iconSize="l" />
+                    </span>
                     <Typography.Text>
                       {titleParts.length > 2
                         ? titleParts[0]
