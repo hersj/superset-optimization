@@ -41,6 +41,7 @@ import { FaSortUp as FaSortAsc } from 'react-icons/fa';
 import cx from 'classnames';
 import {
   DataRecord,
+  formatCustomPeriodComparisonLabel,
   DataRecordValue,
   DTTM_ALIAS,
   ensureIsArray,
@@ -93,6 +94,7 @@ import DataTable, {
 } from './DataTable';
 import Styles from './Styles';
 import { formatColumnValue } from './utils/formatValue';
+import { sortCustomPeriodStrings } from './DataTable/utils/sortAlphanumericCaseInsensitive';
 import { PAGE_SIZE_OPTIONS, SERVER_PAGE_SIZE_OPTIONS } from './consts';
 import { updateTableOwnState } from './DataTable/utils/externalAPIs';
 import getScrollBarSize from './DataTable/utils/getScrollBarSize';
@@ -327,6 +329,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     pageSize = 0,
     serverPagination = false,
     serverPaginationData,
+    personalSort,
+    personalSortEnabled = false,
+    sortFields = {},
+    ownState = {},
     setDataMask,
     showCellBars = true,
     sortDesc = false,
@@ -338,11 +344,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     onContextMenu,
     emitCrossFilters,
     isUsingTimeComparison,
+    customPeriodComparison,
     basicColorFormatters,
     basicColorColumnFormatters,
     hasServerPageLengthChanged,
     serverPageLength,
-    slice_id,
+    slice_id: sliceId,
     columnLabelToNameMap = {},
   } = props;
 
@@ -371,6 +378,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   });
   // keep track of whether column order changed, so that column widths can too
   const [columnOrderToggle, setColumnOrderToggle] = useState(false);
+  // View-only freezing must not change data masks or trigger a chart query.
+  const [frozenColumns, setFrozenColumns] = useState(props.frozenColumns || 0);
+  useEffect(
+    // Reset the user's view-only override when a saved chart setting changes.
+    // eslint-disable-next-line react-you-might-not-need-an-effect/no-derived-state
+    () => setFrozenColumns(props.frozenColumns || 0),
+    [props.frozenColumns, sliceId],
+  );
   const [showComparisonDropdown, setShowComparisonDropdown] = useState(false);
   const [selectedComparisonColumns, setSelectedComparisonColumns] = useState([
     comparisonColumns[0].key,
@@ -540,7 +555,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
     return columnsMeta.filter(({ label, key }) => {
       // Extract the key portion after the space, assuming the format is always "label key"
-      const keyPortion = key.substring(label.length);
+      const keyPortion = key.substring(key.indexOf(' '));
       const isKeyHidded = hideComparisonKeys.includes(keyPortion);
       const isLableMain = label === main;
 
@@ -627,7 +642,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         // Check if element's label is one of the comparison labels
         if (comparisonLabels.includes(element.label)) {
           // Extract the key portion after the space, assuming the format is always "label key"
-          const keyPortion = element.key.substring(element.label.length);
+          const keyPortion = element.key.substring(element.key.indexOf(' '));
 
           // If the key portion is not in the map, initialize it with the current index
           if (!resultMap[keyPortion]) {
@@ -670,70 +685,79 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     };
 
     return (
-      <Dropdown
-        placement="bottomRight"
-        open={showComparisonDropdown}
-        onOpenChange={(flag: boolean) => {
-          setShowComparisonDropdown(flag);
-        }}
-        menu={{
-          multiple: true,
-          onClick: handleOnClick,
-          onBlur: handleOnBlur,
-          selectedKeys: selectedComparisonColumns,
-          items: [
-            {
-              key: 'all',
-              label: (
-                <div
-                  css={css`
-                    max-width: 242px;
-                    padding: 0 ${theme.sizeUnit * 2}px;
-                    color: ${theme.colorText};
-                    font-size: ${theme.fontSizeSM}px;
-                  `}
-                >
-                  {t(
-                    'Select columns that will be displayed in the table. You can multiselect columns.',
-                  )}
-                </div>
-              ),
-              type: 'group',
-              children: comparisonColumns.map(
-                (column: { key: string; label: string }) => ({
-                  key: column.key,
-                  label: (
-                    <>
-                      <span
-                        css={css`
-                          color: ${theme.colorText};
-                        `}
-                      >
-                        {column.label}
-                      </span>
-                      <span
-                        css={css`
-                          float: right;
-                          font-size: ${theme.fontSizeSM}px;
-                        `}
-                      >
-                        {selectedComparisonColumns.includes(column.key) && (
-                          <CheckOutlined />
-                        )}
-                      </span>
-                    </>
-                  ),
-                }),
-              ),
-            },
-          ],
-        }}
-        trigger={['click']}
-      >
-        <span>
-          <TableOutlined /> <DownOutlined />
-        </span>
-      </Dropdown>
+      <>
+        {customPeriodComparison && (
+          <span role="status">
+            {formatCustomPeriodComparisonLabel(customPeriodComparison)}
+            {totals &&
+              ` · ${t('Totals cover the complete filtered periods, including during table search.')}`}
+          </span>
+        )}
+        <Dropdown
+          placement="bottomRight"
+          open={showComparisonDropdown}
+          onOpenChange={(flag: boolean) => {
+            setShowComparisonDropdown(flag);
+          }}
+          menu={{
+            multiple: true,
+            onClick: handleOnClick,
+            onBlur: handleOnBlur,
+            selectedKeys: selectedComparisonColumns,
+            items: [
+              {
+                key: 'all',
+                label: (
+                  <div
+                    css={css`
+                      max-width: 242px;
+                      padding: 0 ${theme.sizeUnit * 2}px;
+                      color: ${theme.colorText};
+                      font-size: ${theme.fontSizeSM}px;
+                    `}
+                  >
+                    {t(
+                      'Select columns that will be displayed in the table. You can multiselect columns.',
+                    )}
+                  </div>
+                ),
+                type: 'group',
+                children: comparisonColumns.map(
+                  (column: { key: string; label: string }) => ({
+                    key: column.key,
+                    label: (
+                      <>
+                        <span
+                          css={css`
+                            color: ${theme.colorText};
+                          `}
+                        >
+                          {column.label}
+                        </span>
+                        <span
+                          css={css`
+                            float: right;
+                            font-size: ${theme.fontSizeSM}px;
+                          `}
+                        >
+                          {selectedComparisonColumns.includes(column.key) && (
+                            <CheckOutlined />
+                          )}
+                        </span>
+                      </>
+                    ),
+                  }),
+                ),
+              },
+            ],
+          }}
+          trigger={['click']}
+        >
+          <span>
+            <TableOutlined /> <DownOutlined />
+          </span>
+        </Dropdown>
+      </>
     );
   };
 
@@ -759,9 +783,18 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     // Sort entries by their first column index to ensure correct left-to-right order.
     // Object.entries() maintains insertion order, but when columns are filtered,
     // the first occurrence of each metric might not match the visual column order.
-    const sortedEntries = Object.entries(groupHeaderColumns || {}).sort(
-      (a, b) => a[1][0] - b[1][0],
-    );
+    // Reordering can split a comparison group into several contiguous runs.
+    const sortedEntries = Object.entries(groupHeaderColumns || {})
+      .flatMap(([key, indices]) => {
+        const runs: number[][] = [];
+        indices.forEach(index => {
+          const last = runs[runs.length - 1];
+          if (last && last[last.length - 1] === index - 1) last.push(index);
+          else runs.push([index]);
+        });
+        return runs.map(run => [key, run] as [string, number[]]);
+      })
+      .sort((a, b) => a[1][0] - b[1][0]);
 
     sortedEntries.forEach(([key, value]) => {
       // Calculate the number of placeholder columns needed before the current header
@@ -788,7 +821,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
       // Add the current header <th>
       headers.push(
-        <th key={`header-${key}`} colSpan={colSpan} style={{ borderBottom: 0 }}>
+        <th
+          key={`header-${key}-${startPosition}`}
+          colSpan={colSpan}
+          style={{ borderBottom: 0 }}
+        >
           {originalLabel}
           <span
             css={css`
@@ -820,6 +857,15 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       // Update the current column index
       currentColumnIndex = startPosition + colSpan;
     });
+    for (let i = currentColumnIndex; i < visibleColumnsMeta.length; i += 1) {
+      headers.push(
+        <th
+          key={`placeholder-${i}`}
+          style={{ borderBottom: 0 }}
+          aria-label={`Header-${i}`}
+        />,
+      );
+    }
 
     return (
       <tr
@@ -936,7 +982,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         columnKey: key,
         accessor: ((datum: D) => datum[key]) as never,
         Cell: ({ value, row }: { value: DataRecordValue; row: Row<D> }) => {
-          const [isHtml, text] = formatColumnValue(column, value, row.original);
+          const [isHtml, formattedText] = formatColumnValue(
+            column,
+            value,
+            row.original,
+          );
+          const text =
+            customPeriodComparison && value == null ? '—' : formattedText;
           const html = isHtml && allowRenderHtml ? { __html: text } : undefined;
 
           let backgroundColor;
@@ -944,7 +996,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           let backgroundColorCellBar;
           let valueRangeFlag = true;
           let arrow = '';
-          const originKey = column.key.substring(column.label.length).trim();
+          const originKey = column.key
+            .substring(
+              customPeriodComparison
+                ? column.key.indexOf(' ') + 1
+                : column.label.length,
+            )
+            .trim();
           if (!hasColumnColorFormatters && hasBasicColorFormatters) {
             backgroundColor =
               basicColorFormatters[row.index][originKey]?.backgroundColor;
@@ -1033,6 +1091,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               ? `${theme.fontWeightBold}`
               : `${theme.fontWeightNormal}`};
             background: ${backgroundColor || undefined};
+            --table-cell-background: ${backgroundColor ||
+            theme.colorBgContainer};
             padding-left: ${column.isChildColumn
               ? `${theme.sizeUnit * 5}px`
               : `${theme.sizeUnit}px`};
@@ -1181,7 +1241,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             </StyledCell>
           );
         },
-        Header: ({ column: col, onClick, style, onDragStart, onDrop }) => (
+        Header: ({
+          column: col,
+          onClick,
+          style,
+          onDragStart,
+          onDrop,
+          onContextMenu: onHeaderContextMenu,
+        }) => (
           <th
             id={`header-${headerId}`}
             title={
@@ -1195,11 +1262,17 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
               // programatically sort column on keypress
               if (Object.values(ACTION_KEYS).includes(e.key)) {
-                col.toggleSortBy();
+                if (personalSortEnabled) {
+                  e.preventDefault();
+                  e.currentTarget.click();
+                } else {
+                  col.toggleSortBy();
+                }
               }
             }}
             role="columnheader button"
             onClick={onClick}
+            onContextMenu={onHeaderContextMenu}
             data-column-name={col.id}
             {...(allowRearrangeColumns && {
               draggable: 'true',
@@ -1234,7 +1307,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         ),
 
         Footer: displayedTotals ? (
-          i === 0 ? (
+          i === 0 &&
+          (!customPeriodComparison || (!isMetric && !isPercentMetric)) ? (
             <th key={`footer-summary-${i}`}>
               <div
                 css={css`
@@ -1259,13 +1333,18 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           ) : (
             <td key={`footer-total-${i}`} style={sharedStyle}>
               <strong>
-                {formatColumnValue(column, displayedTotals[key])[1]}
+                {customPeriodComparison && displayedTotals[key] == null
+                  ? '—'
+                  : formatColumnValue(column, displayedTotals[key])[1]}
               </strong>
             </td>
           )
         ) : undefined,
         sortDescFirst: sortDesc,
-        sortType: getSortTypeByDataType(dataType),
+        sortType:
+          customPeriodComparison && dataType === GenericDataType.String
+            ? sortCustomPeriodStrings
+            : getSortTypeByDataType(dataType),
       };
     },
     [
@@ -1274,6 +1353,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       defaultColorPN,
       columnColorFormatters,
       isUsingTimeComparison,
+      customPeriodComparison,
       basicColorFormatters,
       showCellBars,
       isRawRecords,
@@ -1290,6 +1370,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       toggleFilter,
       handleContextMenu,
       allowRearrangeColumns,
+      personalSortEnabled,
     ],
   );
 
@@ -1302,7 +1383,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const handleFilteredDataChange = useCallback(
     (rows: Row<D>[], searchText?: string) => {
-      if (!totals || serverPagination) {
+      if (!totals || serverPagination || customPeriodComparison) {
         return;
       }
 
@@ -1327,7 +1408,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
       setDisplayedTotals(updatedTotals as D);
     },
-    [filteredColumnsMeta, serverPagination, totals],
+    [filteredColumnsMeta, serverPagination, totals, customPeriodComparison],
   );
 
   useEffect(() => {
@@ -1335,10 +1416,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       columns as unknown as ColumnWithLooseAccessor &
         {
           columnKey: string;
-          sortType?: string;
+          sortType?: string | typeof sortCustomPeriodStrings;
         }[]
     )
-      .filter(col => col?.sortType === 'alphanumeric')
+      .filter(
+        col =>
+          col?.sortType === 'alphanumeric' ||
+          col?.sortType === sortCustomPeriodStrings,
+      )
       .map(column => ({
         value: column.columnKey,
         label: column.columnKey,
@@ -1352,13 +1437,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   const handleServerPaginationChange = useCallback(
     (pageNumber: number, pageSize: number) => {
       const modifiedOwnState = {
+        ...ownState,
         ...serverPaginationData,
         currentPage: pageNumber,
         pageSize,
       };
       updateTableOwnState(setDataMask, modifiedOwnState);
     },
-    [serverPaginationData, setDataMask],
+    [serverPaginationData, setDataMask, ownState],
   );
 
   useEffect(() => {
@@ -1414,6 +1500,24 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const handleSortByChange = useCallback(
     (sortBy: SortByItem[]) => {
+      if (personalSortEnabled) {
+        const criterion = sortBy[0];
+        const field = criterion?.key && sortFields[criterion.key];
+        setDataMask({
+          ownState: {
+            ...ownState,
+            currentPage: 0,
+            personalSort:
+              criterion && field
+                ? {
+                    ...field,
+                    direction: criterion.desc ? 'desc' : 'asc',
+                  }
+                : null,
+          },
+        });
+        return;
+      }
       if (!serverPagination) return;
       const modifiedOwnState = {
         ...serverPaginationData,
@@ -1421,8 +1525,32 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       };
       updateTableOwnState(setDataMask, modifiedOwnState);
     },
-    [serverPagination, serverPaginationData, setDataMask],
+    [
+      serverPagination,
+      serverPaginationData,
+      setDataMask,
+      personalSortEnabled,
+      sortFields,
+      ownState,
+    ],
   );
+
+  const personalSortBy = useMemo(() => {
+    if (!personalSort || personalSort.mode === 'custom') return [];
+    const key = Object.keys(sortFields).find(
+      column => sortFields[column].field === personalSort.field,
+    );
+    const column = columns.find(entry => entry.columnKey === key);
+    return column
+      ? [
+          {
+            id: String(column.id),
+            key,
+            desc: personalSort.direction === 'desc',
+          },
+        ]
+      : [];
+  }, [columns, personalSort, sortFields]);
 
   const handleSearch = (searchText: string) => {
     const modifiedOwnState = {
@@ -1455,9 +1583,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     () =>
       visibleColumnsMeta.map(col => ({
         key: col.key,
-        label: col.config?.customColumnName || col.originalLabel || col.key,
+        label:
+          customPeriodComparison && col.originalLabel
+            ? `${col.originalLabel} · ${col.config?.customColumnName || col.label}`
+            : col.config?.customColumnName || col.originalLabel || col.key,
       })),
-    [visibleColumnsMeta],
+    [visibleColumnsMeta, customPeriodComparison],
   );
 
   // Use a ref to store previous clientViewRows and exportColumns for robust change detection
@@ -1508,8 +1639,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         onServerPaginationChange={handleServerPaginationChange}
         onColumnOrderChange={() => setColumnOrderToggle(!columnOrderToggle)}
         initialSearchText={serverPaginationData?.searchText || ''}
-        sortByFromParent={serverPaginationData?.sortBy || []}
-        searchInputId={`${slice_id}-search`}
+        sortByFromParent={
+          personalSortEnabled
+            ? personalSortBy
+            : serverPaginationData?.sortBy || []
+        }
+        personalSortEnabled={personalSortEnabled}
+        personalSortableColumns={Object.keys(sortFields)}
+        searchInputId={`${sliceId}-search`}
         // 9 page items in > 340px works well even for 100+ pages
         maxPageItemCount={width > 340 ? 9 : 7}
         noResults={getNoResultsMessage}
@@ -1517,6 +1654,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         selectPageSize={pageSize !== null && SelectPageSize}
         // not in use in Superset, but needed for unit tests
         sticky={sticky}
+        frozenColumnCount={frozenColumns}
+        onFrozenColumnsChange={count => {
+          setFrozenColumns(count);
+          props.onFrozenColumnsChange?.(count);
+        }}
         renderGroupingHeaders={
           !isEmpty(groupHeaderColumns) ? renderGroupingHeaders : undefined
         }

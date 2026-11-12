@@ -17,7 +17,15 @@
  * under the License.
  */
 /* eslint-disable camelcase */
-import { invert } from 'lodash';
+import {
+  chronologicalRows,
+  getChartPersonalSort,
+  getPersonalCategoryValues,
+  getPersonalSeriesOrder,
+  orderRowsByDimension,
+} from '../utils/personalSort';
+import { escape, invert } from 'lodash';
+import { alignPeriodAxis } from '../utils/periodAxis';
 import { t } from '@apache-superset/core/translation';
 import {
   AnnotationLayer,
@@ -26,6 +34,7 @@ import {
   CategoricalColorNamespace,
   CurrencyFormatter,
   ensureIsArray,
+  getCustomPeriodComparison,
   tooltipHtml,
   getCustomFormatter,
   getMetricLabel,
@@ -77,14 +86,20 @@ import {
   extractDataTotalValues,
   extractSeries,
   extractShowValueIndexes,
+  extractPeriodStackValues,
+  getTimeCompareStackId,
   extractTooltipKeys,
   getAxisType,
   getColtypesMapping,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getMinAndMaxFromBounds,
+  buildLegendGroupMetadata,
+  resolveLegendState,
 } from '../utils/series';
 import { resolveLegendLayout } from '../utils/legendLayout';
+
+import type { LegendGroupInput, LegendGroupMetadata } from '../utils/series';
 import {
   extractAnnotationLabels,
   getAnnotationData,
@@ -109,12 +124,22 @@ import {
   transformTimeseriesAnnotation,
 } from './transformers';
 import {
+  NULL_STRING,
   OpacityEnum,
   StackControlsValue,
   TIMEGRAIN_TO_TIMESTAMP,
   TIMESERIES_CONSTANTS,
 } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
+import { applyComparisonStyles } from '../utils/comparisonStyles';
+import {
+  CUSTOM_TIME_TEXT_COLOR,
+  CUSTOM_PERIOD_TOOLTIP_STYLE,
+  formatCustomPeriodTooltip,
+  getCustomTimeControlledFormatter,
+  formatCustomPeriodLegendLabel,
+  maskCustomPeriodCurrentData,
+} from '../utils/customPeriodTooltip';
 import {
   getPercentFormatter,
   getTooltipTimeFormatter,
@@ -122,7 +147,12 @@ import {
   getYAxisFormatter,
 } from '../utils/formatters';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
+import { getMetricDisplayName } from '../utils/metricDisplayName';
 import { mergeCustomEChartOptions } from '../utils/mergeCustomEChartOptions';
+import { layoutCategoryBars } from '../utils/barLayout';
+import { applyAutomaticBarSizing } from '../utils/barSizing';
+import type { YAXisComponentOption } from 'echarts';
+import { buildSkuSelection, expandSkuAliases } from '../utils/skuLabels';
 
 const visibleDashPatterns: ([number, number] | 'dashed' | 'dotted')[] = [
   'dashed',
@@ -178,9 +208,36 @@ function getSymbolMarker(symbol: string, color: string) {
   }
 }
 
+
+/*
+ * 功能审计（可重写规格）：折线图点击聚焦富提示框系列
+ * - 功能目的与触发方式：用户点击标准时序图系列时，为开启该开关的富提示框提供单系列聚焦。
+ * - 输入契约：clickToFocusTooltipSeries 为可选布尔值，缺失按关闭处理；组件只传入非空真实 seriesName。
+ * - 输出契约：首次点击选中系列，再次点击同系列恢复全部，点击其他系列切换目标；选中时隐藏 Total/百分比汇总。
+ * - 处理流程：transformProps 保存当前图表实例的选中系列；tooltip formatter 仅过滤当前参数中存在的目标系列；组件在点击后重新显示当前 tooltip。
+ * - 业务规则：富提示框和开关同时开启才聚焦；开关关闭或目标缺失时保持原有 tooltip 与交叉筛选行为。
+ * - 状态与副作用：状态只存在当前 transform 闭包，不写数据库、接口、缓存或浏览器存储。
+ * - 外部依赖：ECharts series click、tooltip formatter 和 Timeseries 组件回调。
+ * - 异常与边界：目标系列不在当前横坐标数据中时回退全部系列，避免空提示框；空点击不改变状态。
+ * - 不变量与约束：状态按图表实例隔离；图例、查询数据、颜色、数字显示和注释行为不受影响。
+ * - 验证方式：EchartsTimeseries 组件测试覆盖开关开启、重复点击、延迟单击和关闭开关回归。
+ */
 export default function transformProps(
   chartProps: EchartsTimeseriesChartProps,
 ): TimeseriesChartTransformedProps {
+  /*
+   * 功能审计（可重写规格）：时序图指标与维度图例合并
+   * - 功能目的与触发方式：时序图完成查询数据转换后，为带 groupby 维度或 time_compare 偏移的系列生成可读、可联动的图例。
+   * - 输入契约：time_compare 为偏移文本数组；groupby 优先取当前表单，当前表单缺失维度时取原始图表表单；序列名由查询结果和 label_map 提供，允许有维度与多个指标。
+   * - 输出契约：同一指标下的多个维度系列只生成一个指标图例；每个时间偏移只生成一个偏移图例；真实系列和数据仍完整保留。
+   * - 处理流程：先从系列名移除配置的时间偏移，再按偏移优先、指标其次归组，最后由图表组件把虚拟图例状态同步到真实系列。
+   * - 业务规则：维度值不作为额外图例；时间偏移系列按偏移合并且默认关闭；没有 groupby/time_compare 时沿用原系列名。
+   * - 状态与副作用：仅生成 ECharts 选项和前端 legendState，不写入数据源；图例点击只改变当前图实例显示。
+   * - 外部依赖：依赖 chart-controls 的时间偏移/原始系列解析和 ECharts legend 事件。
+   * - 异常与边界：无法匹配指标的系列保持原名；空数据、空维度或空偏移不合并不相关系列。
+   * - 不变量与约束：查询结果、tooltip、颜色和真实系列名称不变；点击指标或偏移图例必须同步其全部成员。
+   * - 验证方式：Timeseries transformProps 单测覆盖无偏移维度合并、有偏移维度合并和真实系列保留；浏览器验证销售数量走势图例。
+   */
   const {
     width,
     height,
@@ -197,6 +254,7 @@ export default function transformProps(
   } = chartProps;
 
   let focusedSeries: string | null = null;
+  let selectedTooltipSeries: string | null = null;
 
   const {
     verboseMap = {},
@@ -221,6 +279,8 @@ export default function transformProps(
     contributionMode,
     forecastEnabled,
     groupby,
+    hideZeroRows,
+    hideNullRows,
     legendOrientation,
     legendType,
     legendMargin,
@@ -243,7 +303,7 @@ export default function transformProps(
     sliceId,
     sortSeriesType,
     sortSeriesAscending,
-    timeGrainSqla,
+    timeGrainSqla: _timeGrainSqla,
     forceMaxInterval,
     timeCompare,
     timeShiftColor,
@@ -252,6 +312,7 @@ export default function transformProps(
     tooltipSortByMetric,
     showTooltipTotal,
     showTooltipPercentage,
+    clickToFocusTooltipSeries,
     truncateXAxis,
     truncateYAxis,
     xAxis: xAxisOrig,
@@ -275,8 +336,21 @@ export default function transformProps(
     stackDimension,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
 
+  const timeGrainSqla =
+    (formData as any).extra_form_data?.time_grain_sqla ||
+    (chartProps as any).ownState?.time_grain_sqla ||
+    (chartProps as any).rawFormData?.extra_form_data?.time_grain_sqla ||
+    (chartProps as any).rawFormData?.time_grain_sqla ||
+    (formData as any).time_grain_sqla ||
+    _timeGrainSqla;
+
   const refs: Refs = {};
-  const groupBy = ensureIsArray(groupby);
+  const configuredGroupBy = ensureIsArray(groupby);
+  // 看板级表单合并可能只保留原始图表配置；查询结果仍按原始 groupby 返回时，必须继续按维度合并图例。
+  const groupBy =
+    configuredGroupBy.length > 0
+      ? configuredGroupBy
+      : ensureIsArray(chartProps.rawFormData?.groupby);
   const labelMap: { [key: string]: string[] } = Object.entries(
     label_map,
   ).reduce((acc, entry) => {
@@ -290,7 +364,6 @@ export default function transformProps(
     return { ...acc, [entry[0]]: entry[1] };
   }, {});
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
-  const rebasedData = rebaseForecastDatum(data, verboseMap);
   let xAxisLabel = getXAxisLabel(chartProps.rawFormData) as string;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
@@ -298,33 +371,210 @@ export default function transformProps(
   ) {
     xAxisLabel = verboseMap[xAxisLabel];
   }
+  const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
+  const xAxisType = getAxisType(stack, xAxisForceCategorical, xAxisDataType, seriesType);
+  const personalSort = getChartPersonalSort(chartProps.rawFormData);
+  const array = ensureIsArray(
+    chartProps.rawFormData?.extra_form_data?.time_compare ??
+      chartProps.rawFormData?.time_compare,
+  );
+  const selectedPeriod = getCustomPeriodComparison(chartProps.rawFormData);
+  const customPeriod = array.includes(selectedPeriod?.comparisonTimeRange ?? '')
+    ? selectedPeriod
+    : undefined;
+  let unfilteredData = maskCustomPeriodCurrentData(
+    rebaseForecastDatum(data, verboseMap),
+    xAxisLabel,
+    xAxisDataType === GenericDataType.Temporal ? customPeriod : undefined,
+    timeGrainSqla,
+    String(chartProps.rawFormData.comparison_type ?? 'values'),
+  );
+  const hideEmptyRows =
+    seriesType === EchartsTimeseriesSeriesType.Bar &&
+    (hideZeroRows || hideNullRows);
+  const inverted = invert(verboseMap);
+  if (hideEmptyRows) {
+    const rowMetricLabels = ensureIsArray(metrics).map(getMetricLabel);
+    const metricKeys = Object.keys(unfilteredData[0] || {}).filter(
+      key =>
+        key !== xAxisLabel &&
+        (rowMetricLabels.includes(
+          getOriginalSeries(inverted[key] || key, array),
+        ) ||
+          array.includes(key)),
+    );
+    unfilteredData = unfilteredData.filter(row =>
+      metricKeys.some(key => {
+        const value = row[key];
+        return (
+          value !== null &&
+          value !== undefined &&
+          (!hideZeroRows || value !== 0)
+        );
+      }),
+    );
+  }
+  let personalCategoryValues =
+    personalSort && xAxisDataType !== GenericDataType.Temporal
+      ? getPersonalCategoryValues(
+          queriesData,
+          [unfilteredData],
+          xAxisLabel,
+          personalSort,
+          getXAxisLabel(chartProps.rawFormData),
+        )
+      : undefined;
+  if (hideEmptyRows && personalCategoryValues) {
+    const visibleCategories = new Set(
+      unfilteredData.map(row => row[xAxisLabel]),
+    );
+    personalCategoryValues = personalCategoryValues.filter(value =>
+      visibleCategories.has(value),
+    );
+  }
+  if (personalSort)
+    unfilteredData =
+      xAxisDataType === GenericDataType.Temporal
+        ? chronologicalRows(unfilteredData, xAxisLabel)
+        : orderRowsByDimension(
+            unfilteredData,
+            xAxisLabel,
+            personalCategoryValues,
+          );
   const isHorizontal = orientation === OrientationType.Horizontal;
+  const isSkuAxis =
+    seriesType === EchartsTimeseriesSeriesType.Bar &&
+    xAxisType === AxisType.Category &&
+    /sku/i.test(JSON.stringify(chartProps.rawFormData?.x_axis ?? xAxisOrig));
+  const skuGroupIndex = groupBy.findIndex(column =>
+    /sku/i.test(typeof column === 'string' ? column : (column.label ?? '')),
+  );
+  const aliasedSkuData =
+    isSkuAxis && /简称/.test(xAxisLabel) && skuGroupIndex >= 0
+      ? expandSkuAliases(
+          unfilteredData,
+          xAxisLabel,
+          Object.fromEntries(
+            Object.entries(labelMap)
+              .filter(([, values]) => values.length >= groupBy.length)
+              .map(([key, values]) => [
+                key,
+                String(values[values.length - groupBy.length + skuGroupIndex]),
+              ]),
+          ),
+        )
+      : undefined;
+  const skuData = aliasedSkuData?.data ?? unfilteredData;
+  const skuSelection = isSkuAxis
+    ? {
+        ...buildSkuSelection(
+          xAxisLabel,
+          skuData.map(row => String(row[xAxisLabel] ?? '')),
+          legendState,
+        ),
+        axisValues: aliasedSkuData?.axisValues,
+      }
+    : undefined;
+  const visibleSkus = new Set(
+    skuSelection?.names
+      .filter(key => skuSelection.selected[key])
+      .map(key => skuSelection.values[key]),
+  );
+  const skuLabels: Record<string, string> = Object.fromEntries(
+    skuSelection?.names.map(key => [
+      skuSelection.values[key],
+      skuSelection.labels[key],
+    ]) ?? [],
+  );
+  const skuRanking = Boolean(skuSelection && isHorizontal);
+  const rebasedData = skuSelection
+    ? skuData.filter(row => visibleSkus.has(String(row[xAxisLabel] ?? '')))
+    : skuData;
+  const extraMetricLabels = extractExtraMetrics(chartProps.rawFormData).map(
+    getMetricLabel,
+  );
+  const metricLabels = Array.from(
+    new Set(
+      [
+        ...ensureIsArray(metrics).map(getMetricLabel),
+        ...extraMetricLabels,
+      ].filter(Boolean),
+    ),
+  ).sort((left, right) => right.length - left.length);
+  const getCurrentLegendLabel = (seriesName: string): string => {
+    if (array.includes(seriesName) && metricLabels.length === 1)
+      return metricLabels[0];
+    const originalName = getOriginalSeries(seriesName, array);
+    if (groupBy.length === 0) return originalName;
+    return (
+      metricLabels.find(
+        metric =>
+          originalName === metric || originalName.startsWith(`${metric}, `),
+      ) ?? originalName.split(',')[0].trim()
+    );
+  };
+  const stackLegendState =
+    !colorByPrimaryAxis && (array.length || groupBy.length)
+      ? resolveLegendState(
+          legendState,
+          buildLegendGroupMetadata(
+            Object.keys(rebasedData[0] ?? {})
+              .filter(
+                name =>
+                  name !== xAxisLabel &&
+                  !extraMetricLabels.includes(name) &&
+                  extractForecastSeriesContext(name).type ===
+                    ForecastSeriesEnum.Observation,
+              )
+              .map(name => ({
+                name,
+                currentLabel: getCurrentLegendLabel(name),
+                timeOffset: array.includes(name)
+                  ? name
+                  : getTimeOffset({ name }, array),
+              })),
+            Boolean(customPeriod),
+          ),
+          customPeriod?.comparisonTimeRange,
+        )
+      : legendState;
+  const stackDimensionIndex =
+    stack === StackControlsValue.Stack && stackDimension
+      ? ensureIsArray(chartProps.rawFormData.groupby).indexOf(stackDimension)
+      : -1;
+  const stackIdForSeries = (name: string) => {
+    const period = getTimeCompareStackId('obs', array, name);
+    if (stackDimensionIndex < 0) return period;
+    const columns =
+      labelMap[name] ??
+      labelMap[inverted[name]] ??
+      labelMap[getOriginalSeries(name, array)];
+    const dimension =
+      columns?.[
+        Math.max(0, columns.length - groupBy.length) + stackDimensionIndex
+      ];
+    return dimension === undefined
+      ? period
+      : JSON.stringify([period, dimension]);
+  };
   const { totalStackedValues, thresholdValues } = extractDataTotalValues(
     rebasedData,
     {
       stack,
       percentageThreshold,
       xAxisCol: xAxisLabel,
-      legendState,
+      legendState: stackLegendState,
+      timeCompare: array,
     },
-  );
-  const extraMetricLabels = extractExtraMetrics(chartProps.rawFormData).map(
-    getMetricLabel,
   );
 
   const isMultiSeries = groupBy.length || metrics?.length > 1;
-  const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
-  const xAxisType = getAxisType(
-    stack,
-    xAxisForceCategorical,
-    xAxisDataType,
-    seriesType,
-  );
 
   const [rawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
     {
-      fillNeighborValue: stack && !forecastEnabled ? 0 : undefined,
+      fillNeighborValue:
+        stack && !forecastEnabled && !customPeriod ? 0 : undefined,
       xAxis: xAxisLabel,
       extraMetricLabels,
       stack,
@@ -332,16 +582,34 @@ export default function transformProps(
       isHorizontal,
       sortSeriesType,
       sortSeriesAscending,
-      xAxisSortSeries: isMultiSeries ? xAxisSort : undefined,
-      xAxisSortSeriesAscending: isMultiSeries ? xAxisSortAsc : undefined,
+      xAxisSortSeries: !personalSort && isMultiSeries ? xAxisSort : undefined,
+      xAxisSortSeriesAscending:
+        !personalSort && isMultiSeries ? xAxisSortAsc : undefined,
+      personalSeriesOrder: personalSort
+        ? getPersonalSeriesOrder(queriesData, labelMap, groupBy)
+        : undefined,
       xAxisType,
+      timeCompare: array,
+      legendState: stackLegendState,
     },
   );
   const showValueIndexes = extractShowValueIndexes(rawSeries, {
     stack,
     onlyTotal,
     isHorizontal,
-    legendState,
+    legendState: stackLegendState,
+  });
+  const periodStackValues = extractPeriodStackValues(rawSeries, {
+    stack,
+    onlyTotal,
+    isHorizontal,
+    legendState: stackLegendState,
+    timeCompare: array,
+    percentageThreshold,
+    stackId:
+      stackDimensionIndex >= 0
+        ? entry => stackIdForSeries(String(entry.name))
+        : undefined,
   });
   const seriesContexts = extractForecastSeriesContexts(
     rawSeries.map(series => series.name as string),
@@ -378,10 +646,32 @@ export default function transformProps(
     currencyCodeColumn,
   );
 
-  const array = ensureIsArray(chartProps.rawFormData?.time_compare);
-  const inverted = invert(verboseMap);
+  const effectiveRawFormData = {
+    ...chartProps.rawFormData,
+    time_compare: array,
+  };
 
-  const offsetLineWidths: { [key: string]: number } = {};
+  // 图例是展示层分组；真实系列名仍保留维度，便于 tooltip、颜色和 ECharts 交互使用。
+  const metricLegendNames = Array.from(
+    new Set(
+      ensureIsArray(metrics)
+        .map(metric => getMetricLabel(metric))
+        .filter((name): name is string => Boolean(name)),
+    ),
+  );
+  const getMetricLegendName = (seriesName: string): string => {
+    const originalSeriesName = getOriginalSeries(seriesName, array);
+    return (
+      metricLegendNames.find(
+        metricName =>
+          originalSeriesName === metricName ||
+          originalSeriesName.startsWith(`${metricName}, `),
+      ) ||
+      (groupBy.length > 0 && metricLegendNames.length === 1
+        ? metricLegendNames[0]
+        : seriesName)
+    );
+  };
 
   // For horizontal bar charts, calculate min/max from data to avoid cutting off labels
   const shouldCalculateDataBounds =
@@ -391,6 +681,7 @@ export default function transformProps(
   let dataMax: number | undefined;
   let dataMin: number | undefined;
 
+  const offsetLineWidths: Record<string, number> = {};
   rawSeries.forEach(entry => {
     const entryName = String(entry.name || '');
     const seriesName = inverted[entryName] || entryName;
@@ -400,7 +691,7 @@ export default function transformProps(
     // - exact match "1 day ago" (via seriesName parameter)
     const derivedSeries = isDerivedSeries(
       entry,
-      chartProps.rawFormData,
+      effectiveRawFormData,
       seriesName,
     );
 
@@ -460,7 +751,7 @@ export default function transformProps(
         s =>
           !isDerivedSeries(
             s,
-            chartProps.rawFormData,
+            effectiveRawFormData,
             inverted[String(s.name || '')] || String(s.name || ''),
           ),
       );
@@ -478,14 +769,14 @@ export default function transformProps(
       colorScaleKey,
       {
         area,
-        connectNulls: derivedSeries,
+        connectNulls: customPeriod ? false : derivedSeries,
         filterState,
         seriesContexts,
         markerEnabled,
         markerSize,
         areaOpacity: opacity,
         seriesType,
-        legendState,
+        legendState: stackLegendState,
         stack,
         formatter: forcePercentFormatter
           ? percentFormatter
@@ -499,6 +790,7 @@ export default function transformProps(
         totalStackedValues: sortedTotalValues,
         showValueIndexes,
         thresholdValues,
+        ...periodStackValues[stackIdForSeries(String(entry.name))],
         richTooltip,
         sliceId,
         isHorizontal,
@@ -512,6 +804,11 @@ export default function transformProps(
       },
     );
     if (transformedSeries) {
+      if (
+        stackDimensionIndex >= 0 &&
+        (transformedSeries.type === 'bar' || transformedSeries.type === 'line')
+      )
+        transformedSeries.stack = stackIdForSeries(String(entry.name));
       if (stack === StackControlsValue.Stream) {
         // bug in Echarts - `stackStrategy: 'all'` doesn't work with nulls, so we cast them to 0
         series.push({
@@ -652,26 +949,6 @@ export default function transformProps(
       }
     });
 
-  if (
-    stack === StackControlsValue.Stack &&
-    stackDimension &&
-    chartProps.rawFormData.groupby
-  ) {
-    const idxSelectedDimension =
-      formData.metrics.length > 1
-        ? 1
-        : 0 + chartProps.rawFormData.groupby.indexOf(stackDimension);
-    for (const s of series) {
-      if (s.id) {
-        const columnsArr = labelMap[s.id];
-        const dimensionValue = columnsArr?.[idxSelectedDimension];
-        if (dimensionValue !== undefined) {
-          (s as any).stack = dimensionValue;
-        }
-      }
-    }
-  }
-
   // axis bounds need to be parsed to replace incompatible values with undefined
   const [xAxisMin, xAxisMax] = (xAxisBounds || []).map(parseAxisBound);
   let [yAxisMin, yAxisMax] = (yAxisBounds || []).map(parseAxisBound);
@@ -715,13 +992,18 @@ export default function transformProps(
     }
   }
 
+  const controlledTimeFormatter = getCustomTimeControlledFormatter(
+    chartProps.rawFormData.extra_form_data,
+  );
   const tooltipFormatter =
     xAxisDataType === GenericDataType.Temporal
-      ? getTooltipTimeFormatter(tooltipTimeFormat)
+      ? (controlledTimeFormatter ??
+        getTooltipTimeFormatter(tooltipTimeFormat, timeGrainSqla, customPeriod))
       : String;
   const xAxisFormatter =
     xAxisDataType === GenericDataType.Temporal
-      ? getXAxisFormatter(xAxisTimeFormat, timeGrainSqla)
+      ? (controlledTimeFormatter ??
+        getXAxisFormatter(xAxisTimeFormat, timeGrainSqla))
       : xAxisDataType === GenericDataType.Numeric
         ? getNumberFormatter(xAxisNumberFormat)
         : String;
@@ -738,6 +1020,76 @@ export default function transformProps(
     !!yAxisTitle && convertInteger(yAxisTitleMargin) !== 0;
   const addXAxisLabelOffset =
     !!xAxisTitle && convertInteger(xAxisTitleMargin) !== 0;
+  const hasTimeCompare = array.length > 0;
+  const legendVisible =
+    skuSelection && colorByPrimaryAxis
+      ? false
+      : hasTimeCompare
+        ? true
+        : showLegend;
+
+
+  /*
+   * 功能审计（可重写规格）：标准时序图逻辑图例
+   * - 功能目的与触发方式：标准 bar、line、smooth、scatter、step 时序图完成系列转换后调用，统一处理维度合并、时间对比和用户图例状态。
+   * - 输入契约：真实 series.name、metrics、groupby、time_compare 和 ChartRenderer 传入的 legendState；比较偏移为空表示当前期。
+   * - 输出契约：legend.data 使用真实系列代表值，formatter 单独映射显示文本；legend.selected 展开到所有真实成员，legendGroups 提供分组及父子关系。
+   * - 处理流程：按当前指标或 offset 建立逻辑组，解析旧状态和本次 ECharts 事件状态，再生成图例和系列选择配置。
+   * - 业务规则：同一指标的多个维度共用一个当前图例；同一 offset 共用一个对比图例；对比系列必须同时满足 offset 组和父当前指标组打开；当前组默认打开、对比组默认关闭。
+   * - 状态与副作用：只生成客户端 ECharts 选项并回传图例状态，不写看板数据库、接口或浏览器存储；点击提示框聚焦逻辑保持不变。
+   * - 外部依赖：依赖 chart-controls 的时间偏移解析、ECharts legend 事件和 ChartRenderer 的按图表实例状态保存。
+   * - 异常与边界：缺失 groupby 时回退 rawFormData；无法匹配指标标签时使用去偏移系列名；colorByPrimaryAxis 不进入逻辑分组。
+   * - 不变量与约束：图例代表值必须是实际 series.name；查询刷新和比较开关切换不能清除仍存在的隐藏状态；普通 tooltip、数字显示、颜色、注释和分页保持不变；自定义期间 tooltip 按对齐桶显示当前和对比列。
+   * - 验证方式：Timeseries transform/component 单测覆盖标准图、维度、多个 offset、父组关闭、全选和无对比回归。
+   */
+  const shouldGroupLogicalLegends =
+    !colorByPrimaryAxis && (hasTimeCompare || groupBy.length > 0);
+  const annotationLabels = new Set(extractAnnotationLabels(annotationLayers));
+  const legendInputs: LegendGroupInput[] = series
+    .filter(
+      entry =>
+        extractForecastSeriesContext(String(entry.name || '')).type ===
+          ForecastSeriesEnum.Observation &&
+        !annotationLabels.has(String(entry.name || '')),
+    )
+    .map(entry => ({
+      name: String(entry.name || ''),
+      currentLabel: getCurrentLegendLabel(String(entry.name || '')),
+      timeOffset:
+        customPeriod && array.includes(String(entry.name))
+          ? String(entry.name)
+          : getTimeOffset(entry, array) || undefined,
+    }));
+  const emptyLegendMetadata: LegendGroupMetadata = {
+    groups: {},
+    labels: {},
+    kinds: {},
+    parents: {},
+    stateKeys: {},
+  };
+  const legendGroups = shouldGroupLogicalLegends
+    ? buildLegendGroupMetadata(legendInputs, Boolean(customPeriod))
+    : emptyLegendMetadata;
+  const comparisonGroups = buildLegendGroupMetadata(
+    legendInputs.map(input =>
+      array.includes(input.name)
+        ? {
+            ...input,
+            currentLabel:
+              metricLabels.length === 1 ? metricLabels[0] : input.currentLabel,
+            timeOffset: input.name,
+          }
+        : input,
+    ),
+    true,
+  );
+  const groupedLegendState = shouldGroupLogicalLegends
+    ? resolveLegendState(
+        legendState,
+        legendGroups,
+        customPeriod?.comparisonTimeRange,
+      )
+    : legendState;
   const legendData =
     colorByPrimaryAxis && groupBy.length === 0 && series.length > 0
       ? (() => {
@@ -764,14 +1116,23 @@ export default function transformProps(
           }
           return [];
         })()
-      : rawSeries
-          .filter(
-            entry =>
-              extractForecastSeriesContext(entry.name || '').type ===
-              ForecastSeriesEnum.Observation,
-          )
-          .map(entry => entry.name || '')
-          .concat(extractAnnotationLabels(annotationLayers));
+      : // Otherwise show original series names or logical group representatives
+        shouldGroupLogicalLegends
+        ? Object.keys(legendGroups.groups)
+            .filter(
+              entry =>
+                extractForecastSeriesContext(entry).type ===
+                ForecastSeriesEnum.Observation,
+            )
+            .concat(extractAnnotationLabels(annotationLayers))
+        : rawSeries
+            .filter(
+              entry =>
+                extractForecastSeriesContext(entry.name || '').type ===
+                ForecastSeriesEnum.Observation,
+            )
+            .map(entry => entry.name || '')
+            .concat(extractAnnotationLabels(annotationLayers));
 
   const sortedLegendData = [...legendData].sort((a: string, b: string) => {
     if (!legendSort) return 0;
@@ -783,7 +1144,7 @@ export default function transformProps(
   }));
   const getLegendLayout = (candidateLegendMargin?: string | number | null) => {
     const padding = getPadding(
-      showLegend,
+      legendVisible,
       legendOrientation,
       addYAxisLabelOffset,
       zoomable,
@@ -814,7 +1175,7 @@ export default function transformProps(
           : sortedLegendData,
       legendMargin: candidateLegendMargin,
       orientation: legendOrientation,
-      show: showLegend,
+      show: legendVisible,
       showSelectors: !(colorByPrimaryAxis && groupBy.length === 0),
       theme,
       type: legendType,
@@ -835,7 +1196,7 @@ export default function transformProps(
       ? legendMargin
       : legendLayout.effectiveLegendMargin;
   const padding = getPadding(
-    showLegend,
+    legendVisible,
     legendOrientation,
     addYAxisLabelOffset,
     zoomable,
@@ -896,6 +1257,9 @@ export default function transformProps(
       // from overlapping each other, with showMaxLabel to ensure
       // the last data point label stays visible (#37181).
       hideOverlap: !(xAxisType === AxisType.Time && xAxisLabelRotation !== 0),
+      ...(controlledTimeFormatter && xAxisDataType === GenericDataType.Temporal
+        ? { color: CUSTOM_TIME_TEXT_COLOR }
+        : {}),
       formatter: deduplicatedFormatter,
       rotate: xAxisLabelRotation,
       interval: xAxisLabelInterval,
@@ -999,18 +1363,100 @@ export default function transformProps(
         TIMESERIES_CONSTANTS.horizontalBarLabelRightPadding,
       );
     }
+    // Explicitly set yAxis.data to preserve SQL ORDER BY for categorical axis.
+    // Without this, ECharts auto-sorts categories alphabetically.
+    if (xAxisType === AxisType.Category && rawSeries.length > 0) {
+      const firstSeries = rawSeries[0];
+      const seenCats = new Set<string>();
+      const categoryData: string[] = [];
+      if (Array.isArray(firstSeries.data)) {
+        (firstSeries.data as any[]).forEach(d => {
+          const cat = Array.isArray(d) ? d[1] : (d as any)?.value?.[1];
+          const catStr = String(cat ?? '');
+          if (cat !== null && cat !== undefined && !seenCats.has(catStr)) {
+            seenCats.add(catStr);
+            categoryData.push(catStr);
+          }
+        });
+      }
+      if (categoryData.length > 0) {
+        (yAxis as any).data = categoryData;
+      }
+    }
   }
+
+  if (personalCategoryValues) {
+    // Horizontal categories otherwise run bottom to top, reversing private ranks.
+    if (isHorizontal) yAxis.inverse = true;
+    (isHorizontal ? yAxis : xAxis).data = personalCategoryValues.map(value =>
+      value === null ? NULL_STRING : value,
+    );
+  }
+
+  if (skuSelection) {
+    const categoryAxis = isHorizontal ? yAxis : xAxis;
+    categoryAxis.axisLabel = {
+      ...categoryAxis.axisLabel,
+      formatter: (value: string) => skuLabels[value] ?? value,
+      width: skuRanking
+        ? Math.max(100, width - 64)
+        : Math.max(72, Math.min(190, width * 0.3)),
+      overflow: skuRanking ? 'break' : 'truncate',
+      rotate: 0,
+      color: theme.colorTextSecondary,
+      ...(skuRanking
+        ? {
+            inside: true,
+            align: 'left',
+            verticalAlign: 'bottom',
+            padding: 0,
+            margin: 0,
+            lineHeight: 16,
+            fontSize: 13,
+            interval: 0,
+            hideOverlap: false,
+          }
+        : {}),
+    };
+    categoryAxis.triggerEvent = true;
+    categoryAxis.data = [
+      ...new Set(rebasedData.map(row => String(row[xAxisLabel] ?? ''))),
+    ];
+    categoryAxis.name = skuRanking ? '' : 'SKU';
+    categoryAxis.tooltip = {
+      show: !skuRanking,
+      formatter: ({ value }: { value: string }) => escape(String(value)),
+    };
+    if (skuRanking) {
+      categoryAxis.axisLine = { show: false };
+      categoryAxis.axisTick = { show: false };
+      Object.assign(padding, { left: 16, right: 84, top: 38, bottom: 42 });
+    }
+  }
+
+  const legendProps = getLegendProps(
+    effectiveLegendType,
+    legendOrientation,
+    isSmallChart ? false : legendVisible,
+    theme,
+    zoomable,
+    colorByPrimaryAxis ? legendState : groupedLegendState,
+    padding,
+  );
 
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
+    ...(skuSelection ? { backgroundColor: theme.colorBgContainer } : {}),
     grid: {
       ...defaultGrid,
       ...padding,
+      ...(skuRanking ? { containLabel: false } : {}),
     },
     xAxis,
     yAxis,
     tooltip: {
       ...getDefaultTooltip(refs),
+      ...(customPeriod ? CUSTOM_PERIOD_TOOLTIP_STYLE : {}),
       show: !inContextMenu,
       trigger: richTooltip ? 'axis' : 'item',
       formatter: (params: any) => {
@@ -1059,12 +1505,54 @@ export default function transformProps(
           0,
         );
         const allowTotal = Boolean(isMultiSeries) && richTooltip && !isForecast;
-        const showPercentage =
-          allowTotal && !forcePercentFormatter && showTooltipPercentage;
         const keys = Object.keys(forecastValues);
+        const selectedSeriesName =
+          richTooltip &&
+          clickToFocusTooltipSeries &&
+          selectedTooltipSeries &&
+          keys.includes(selectedTooltipSeries)
+            ? selectedTooltipSeries
+            : null;
+        if (customPeriod && !isForecast) {
+          const tooltipPoints = sortedKeys.flatMap(key =>
+            forecastValue.filter(point => String(point.seriesId) === key),
+          );
+          return formatCustomPeriodTooltip({
+            params: stack ? tooltipPoints.reverse() : tooltipPoints,
+            series: echartOptions.series as SeriesOption[],
+            period: customPeriod,
+            timeGrain: timeGrainSqla,
+            temporalAxis: xAxisDataType === GenericDataType.Temporal,
+            xIndex,
+            yIndex,
+            itemTooltip: !richTooltip,
+            legendState: groupedLegendState,
+            focusedSeries,
+            selectedSeries: selectedSeriesName,
+            originalSeriesForKey: key =>
+              key === customPeriod.comparisonTimeRange &&
+              metrics.length === 1 &&
+              groupBy.length === 0
+                ? getMetricDisplayName(metrics[0], verboseMap)
+                : getOriginalSeries(key, array),
+            formatterForSeries: () => formatter,
+            comparisonTypeForSeries: () =>
+              String(chartProps.rawFormData.comparison_type ?? 'values'),
+          });
+        }
+        const isTooltipSeriesSelected = selectedSeriesName !== null;
+        const showPercentage =
+          allowTotal &&
+          !isTooltipSeriesSelected &&
+          !forcePercentFormatter &&
+          showTooltipPercentage;
         let focusedRow;
         sortedKeys
-          .filter(key => keys.includes(key))
+          .filter(
+            key =>
+              keys.includes(key) &&
+              (selectedSeriesName === null || key === selectedSeriesName),
+          )
           .forEach(key => {
             const value = forecastValues[key];
             if (value.observation === 0 && stack) {
@@ -1113,21 +1601,47 @@ export default function transformProps(
           }
           rows.push(totalRow);
         }
-        return tooltipHtml(rows, tooltipFormatter(xValue), focusedRow);
+        return tooltipHtml(
+          rows,
+          skuRanking
+            ? `<span style="display:inline-block;max-width:360px;white-space:normal;overflow-wrap:anywhere">${escape(skuLabels[String(xValue)] ?? String(xValue)).replace(/\n/g, '<br/>')}</span>`
+            : tooltipFormatter(xValue),
+          focusedRow,
+        );
       },
     },
     legend: {
-      ...getLegendProps(
-        effectiveLegendType,
-        legendOrientation,
-        // Hide legend on compact charts — not enough vertical space
-        isSmallChart ? false : showLegend,
-        theme,
-        zoomable,
-        legendState,
-        padding,
-      ),
+      ...legendProps,
+      ...(skuRanking && legendData.length <= 1 ? { show: false } : {}),
+      ...(customPeriod ? { itemWidth: 14, itemHeight: 9, itemGap: 16 } : {}),
+      ...(controlledTimeFormatter || customPeriod || skuSelection
+        ? {
+            textStyle: {
+              ...legendProps.textStyle,
+              color: skuSelection
+                ? theme.colorTextSecondary
+                : CUSTOM_TIME_TEXT_COLOR,
+            },
+            selectorLabel: {
+              ...legendProps.selectorLabel,
+              color: skuSelection
+                ? theme.colorTextSecondary
+                : CUSTOM_TIME_TEXT_COLOR,
+            },
+          }
+        : {}),
       scrollDataIndex: legendIndex || 0,
+      ...(shouldGroupLogicalLegends
+        ? {
+            formatter: (name: string) =>
+              customPeriod && legendGroups.kinds[name] === 'comparison'
+                ? formatCustomPeriodLegendLabel(
+                    customPeriod,
+                    legendGroups.labels[name],
+                  )
+                : (legendGroups.labels[name] ?? name),
+          }
+        : {}),
       data:
         colorByPrimaryAxis && groupBy.length === 0
           ? colorByPrimaryAxisLegendData
@@ -1184,6 +1698,12 @@ export default function transformProps(
     focusedSeries = seriesName;
   };
 
+  const onTooltipSeriesClick = (seriesName: string) => {
+    if (!richTooltip || !clickToFocusTooltipSeries) return;
+    selectedTooltipSeries =
+      selectedTooltipSeries === seriesName ? null : seriesName;
+  };
+
   let customEchartOptions;
   try {
     // Parse custom EChart options safely using AST analysis
@@ -1194,12 +1714,71 @@ export default function transformProps(
     customEchartOptions = undefined;
   }
 
-  const mergedEchartOptions = customEchartOptions
-    ? mergeCustomEChartOptions(echartOptions, customEchartOptions)
-    : echartOptions;
+  const alignedEchartOptions = alignPeriodAxis(
+    echartOptions,
+    timeGrainSqla,
+    isHorizontal,
+    Boolean(controlledTimeFormatter),
+  );
+  let mergedEchartOptions = customEchartOptions
+    ? mergeCustomEChartOptions(alignedEchartOptions, customEchartOptions)
+    : alignedEchartOptions;
+
+  let minCategoryHeight: number | undefined;
+  if (
+    seriesType === EchartsTimeseriesSeriesType.Bar &&
+    isHorizontal &&
+    xAxisType === AxisType.Category
+  ) {
+    const [categoryAxis] = ensureIsArray(
+      mergedEchartOptions.yAxis as YAXisComponentOption[],
+    );
+    const labels = skuSelection
+      ? skuLabels
+      : Object.fromEntries(
+          (categoryAxis?.data ?? []).map(value => [
+            String(value),
+            String(value),
+          ]),
+        );
+    const layout = layoutCategoryBars(
+      mergedEchartOptions,
+      width,
+      labels,
+      legendGroups,
+      array,
+    );
+    mergedEchartOptions = layout.echartOptions;
+    ({ minCategoryHeight } = layout);
+  } else if (!isHorizontal) {
+    mergedEchartOptions = applyAutomaticBarSizing(mergedEchartOptions, width);
+  }
+
+  // If visualMap is configured, remove static itemStyle.color from series so
+  // visualMap can control per-bar colors (static color overrides visualMap).
+  if (
+    (mergedEchartOptions as any).visualMap &&
+    Array.isArray((mergedEchartOptions as any).series)
+  ) {
+    mergedEchartOptions = {
+      ...mergedEchartOptions,
+      series: ((mergedEchartOptions as any).series as any[]).map(s => {
+        if (s && s.itemStyle && s.itemStyle.color !== undefined) {
+          const { color: _color, ...restItemStyle } = s.itemStyle;
+          return { ...s, itemStyle: restItemStyle };
+        }
+        return s;
+      }),
+    };
+  }
 
   return {
-    echartOptions: mergedEchartOptions,
+    echartOptions: applyComparisonStyles(
+      mergedEchartOptions,
+      comparisonGroups,
+      alignedEchartOptions,
+      theme.colorBgContainer,
+    ),
     emitCrossFilters,
     formData,
     groupby: groupBy,
@@ -1210,9 +1789,14 @@ export default function transformProps(
     setControlValue,
     width,
     legendData,
+    legendGroups,
+    comparisonGroups,
+    skuSelection,
+    minCategoryHeight,
     onContextMenu,
     onLegendStateChanged,
     onFocusedSeries,
+    onTooltipSeriesClick,
     xValueFormatter: tooltipFormatter,
     xAxis: {
       label: xAxisLabel,

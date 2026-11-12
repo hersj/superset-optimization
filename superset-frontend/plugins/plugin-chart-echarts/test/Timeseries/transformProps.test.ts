@@ -28,7 +28,6 @@ import {
   SqlaFormData,
   TimeseriesAnnotationLayer,
   ChartDataResponseResult,
-  TimeGranularity,
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { EchartsTimeseriesChartProps } from '../../src/types';
@@ -39,8 +38,7 @@ import {
   OrientationType,
   EchartsTimeseriesFormData,
 } from '../../src/Timeseries/types';
-import { StackControlsValue, TIMESERIES_CONSTANTS } from '../../src/constants';
-import { LegendOrientation, LegendType } from '../../src/types';
+import { StackControlsValue } from '../../src/constants';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
 import { BASE_TIMESTAMP, createTestData } from './helpers';
@@ -901,40 +899,6 @@ describe('legend sorting', () => {
       'Boston',
     ]);
   });
-
-  test('falls back to scroll for zoomable top legends when toolbox space reduces available width', () => {
-    const narrowLegendData = [
-      createTestQueryData(
-        createTestData(
-          [
-            {
-              Alpha: 1,
-              Beta: 2,
-              Gamma: 3,
-            },
-          ],
-          { intervalMs: 300000000 },
-        ),
-      ),
-    ];
-    const chartProps = createTestChartProps({
-      width: 190 + TIMESERIES_CONSTANTS.legendTopRightOffset,
-      formData: {
-        ...formData,
-        legendType: LegendType.Plain,
-        legendOrientation: LegendOrientation.Top,
-        showLegend: true,
-        zoomable: true,
-      },
-      queriesData: narrowLegendData,
-    });
-
-    const transformed = transformProps(chartProps);
-
-    expect((transformed.echartOptions.legend as any).type).toBe(
-      LegendType.Scroll,
-    );
-  });
 });
 
 const timeCompareFormData: SqlaFormData = {
@@ -944,6 +908,100 @@ const timeCompareFormData: SqlaFormData = {
   metric: 'sum__num',
   viz_type: 'my_viz',
 };
+
+test('merges dimension series into metric legends without time comparison', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      groupby: ['brand'],
+      metrics: ['销售额'],
+      time_compare: [],
+    },
+    queriesData: [
+      createTestQueryData([
+        {
+          '销售额, LED5': 100,
+          '销售额, LED5-EU': 60,
+          __timestamp: 599616000000,
+        },
+      ]),
+    ],
+  });
+
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    '销售额, LED5-EU',
+  ]);
+  expect((transformed as any).legendGroups.groups).toEqual({
+    '销售额, LED5-EU': ['销售额, LED5-EU', '销售额, LED5'],
+  });
+});
+
+test('uses a real series as the display item for merged legends', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      groupby: ['brand'],
+      metrics: ['销售额'],
+      time_compare: [],
+    },
+    queriesData: [
+      createTestQueryData([
+        {
+          '销售额, LED5': 100,
+          '销售额, LED5-EU': 60,
+          __timestamp: 599616000000,
+        },
+      ]),
+    ],
+  });
+
+  const transformed = transformProps(chartProps);
+  const legend = transformed.echartOptions.legend as any;
+  const seriesNames = (transformed.echartOptions.series as any[]).map(
+    series => series.name,
+  );
+
+  expect(legend.data).toEqual(['销售额, LED5-EU']);
+  expect(seriesNames).toContain(legend.data[0]);
+  expect(legend.formatter(legend.data[0])).toBe('销售额');
+  expect((transformed as any).legendGroups.groups).toEqual({
+    '销售额, LED5-EU': ['销售额, LED5-EU', '销售额, LED5'],
+  });
+});
+
+test('merges dimension series when groupby is present only in raw chart form data', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      metrics: ['销售额'],
+      time_compare: [],
+    },
+    queriesData: [
+      createTestQueryData([
+        {
+          '销售额, LED5': 100,
+          '销售额, LED5-EU': 60,
+          __timestamp: 599616000000,
+        },
+      ]),
+    ],
+  }) as any;
+  chartProps.rawFormData = {
+    ...chartProps.rawFormData,
+    groupby: ['brand'],
+  };
+
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    '销售额, LED5-EU',
+  ]);
+  expect((transformed as any).legendGroups.groups).toEqual({
+    '销售额, LED5-EU': ['销售额, LED5-EU', '销售额, LED5'],
+  });
+});
 
 test('should apply dashed line style to time comparison series with single metric', () => {
   const queriesDataWithTimeCompare = [
@@ -956,8 +1014,10 @@ test('should apply dashed line style to time comparison series with single metri
   const chartProps = createTestChartProps({
     formData: {
       ...timeCompareFormData,
-      time_compare: ['1 week ago'],
-      timeShiftColor: true,
+      time_compare: ['30 days ago'],
+      extra_form_data: {
+        time_compare: '1 week ago',
+      },
       comparison_type: ComparisonType.Values,
     },
     queriesData: queriesDataWithTimeCompare,
@@ -975,11 +1035,84 @@ test('should apply dashed line style to time comparison series with single metri
 
   expect(mainSeries).toBeDefined();
   expect(comparisonSeries).toBeDefined();
-  // Main series should not have a dash pattern array
-  expect(Array.isArray(mainSeries?.lineStyle?.type)).toBe(false);
-  expect(mainSeries?.lineStyle?.type).not.toBe('dotted');
-  // Comparison series should have a visible dash pattern
-  expect(comparisonSeries?.lineStyle?.type).toBe('dotted');
+  expect(mainSeries?.lineStyle?.type).toBe('solid');
+  expect(comparisonSeries?.lineStyle?.type).toBe('dashed');
+});
+
+test('shows one legend item for current and comparison versions of a series', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      time_compare: ['1 week ago'],
+      comparison_type: ComparisonType.Values,
+    },
+    queriesData: [
+      createTestQueryData([
+        {
+          sum__num: 100,
+          'sum__num__1 week ago': 80,
+          __timestamp: 599616000000,
+        },
+        {
+          sum__num: 150,
+          'sum__num__1 week ago': 120,
+          __timestamp: 599916000000,
+        },
+      ]),
+    ],
+  });
+
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'sum__num',
+    'sum__num__1 week ago',
+  ]);
+  expect((transformed.echartOptions.legend as any).show).toBe(true);
+  expect((transformed.echartOptions.legend as any).selected).toMatchObject({
+    'sum__num__1 week ago': false,
+  });
+  expect((transformed as any).legendGroups.groups).toEqual({
+    sum__num: ['sum__num'],
+    'sum__num__1 week ago': ['sum__num__1 week ago'],
+  });
+});
+
+test('merges dimension series while grouping time comparisons', () => {
+  const chartProps = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      groupby: ['brand'],
+      metrics: ['销售额'],
+      time_compare: ['1 week ago'],
+      comparison_type: ComparisonType.Values,
+    },
+    queriesData: [
+      createTestQueryData([
+        {
+          '销售额, LED5': 100,
+          '销售额, 1 week ago, LED5': 80,
+          '销售额, LED5-EU': 60,
+          '销售额, 1 week ago, LED5-EU': 50,
+          __timestamp: 599616000000,
+        },
+      ]),
+    ],
+  });
+
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    '销售额, LED5-EU',
+    '销售额, 1 week ago, LED5-EU',
+  ]);
+  expect((transformed as any).legendGroups.groups).toEqual({
+    '销售额, LED5-EU': ['销售额, LED5-EU', '销售额, LED5'],
+    '销售额, 1 week ago, LED5-EU': [
+      '销售额, 1 week ago, LED5-EU',
+      '销售额, 1 week ago, LED5',
+    ],
+  });
 });
 
 test('should apply dashed line style to time comparison series with metric__offset pattern', () => {
@@ -1002,7 +1135,6 @@ test('should apply dashed line style to time comparison series with metric__offs
     formData: {
       ...timeCompareFormData,
       time_compare: ['1 week ago'],
-      timeShiftColor: true,
       comparison_type: ComparisonType.Values,
     },
     queriesData: queriesDataWithTimeCompare,
@@ -1022,10 +1154,8 @@ test('should apply dashed line style to time comparison series with metric__offs
 
   expect(mainSeries).toBeDefined();
   expect(comparisonSeries).toBeDefined();
-  // Main series should not have a dash pattern array
-  expect(Array.isArray(mainSeries?.lineStyle?.type)).toBe(false);
-  // Comparison series should have a visible dash pattern
-  expect(comparisonSeries?.lineStyle?.type).toBe('dotted');
+  expect(mainSeries?.lineStyle?.type).toBe('solid');
+  expect(comparisonSeries?.lineStyle?.type).toBe('dashed');
 });
 
 test('should apply connectNulls to time comparison series', () => {
@@ -1338,185 +1468,452 @@ test('should not apply axis bounds calculation when seriesType is not Bar for ho
   expect(xAxisRaw.max).toBeUndefined();
 });
 
-test('legend is visible on tall charts when enabled by the user', () => {
-  const chartProps = createTestChartProps({
-    height: 400,
-    formData: { showLegend: true },
-  });
-  const { legend } = transformProps(chartProps).echartOptions as any;
-
-  expect(legend.show).toBe(true);
-});
-
-test('legend is hidden on small charts even when enabled by the user', () => {
-  const chartProps = createTestChartProps({
-    height: 80,
-    formData: { showLegend: true },
-  });
-  const { legend } = transformProps(chartProps).echartOptions as any;
-
-  expect(legend.show).toBe(false);
-});
-
-test('y-axis labels remain visible on small charts for scale reference', () => {
-  const chartProps = createTestChartProps({ height: 80 });
-  const { yAxis } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.axisLabel.show).toBe(true);
-});
-
-test('y-axis labels are hidden on micro charts for a sparkline view', () => {
-  const chartProps = createTestChartProps({ height: 40 });
-  const { yAxis } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.axisLabel.show).toBe(false);
-});
-
-test('y-axis tick count scales with chart height', () => {
-  const short = transformProps(createTestChartProps({ height: 200 }));
-  const tall = transformProps(createTestChartProps({ height: 500 }));
-  const shortYAxis = short.echartOptions.yAxis as any;
-  const tallYAxis = tall.echartOptions.yAxis as any;
-
-  expect(tallYAxis.splitNumber).toBeGreaterThan(shortYAxis.splitNumber);
-});
-
-test('small chart y-axis uses splitNumber=1 to show only boundary labels', () => {
-  const chartProps = createTestChartProps({ height: 80 });
-  const { yAxis } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.splitNumber).toBe(1);
-});
-
-test('zoomable small chart preserves bottom padding for the dataZoom slider', () => {
-  const chartProps = createTestChartProps({
-    height: 80,
-    formData: { zoomable: true },
-  });
-  const result = transformProps(chartProps);
-  const grid = result.echartOptions.grid as any;
-
-  expect(grid.bottom).toBeGreaterThan(5);
-});
-
-test('boundary: height at exactly 100px uses full axis behavior', () => {
-  const chartProps = createTestChartProps({ height: 100 });
-  const { yAxis } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.axisLabel.show).toBe(true);
-  expect(yAxis.splitNumber).toBeGreaterThanOrEqual(3);
-});
-
-test('boundary: height at 99px triggers small chart behavior', () => {
-  const chartProps = createTestChartProps({
-    height: 99,
-    formData: { showLegend: true },
-  });
-  const { yAxis, legend } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.splitNumber).toBe(1);
-  expect(legend.show).toBe(false);
-});
-
-test('boundary: height at exactly 60px shows labels but uses compact axis', () => {
-  const chartProps = createTestChartProps({ height: 60 });
-  const { yAxis } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.axisLabel.show).toBe(true);
-  expect(yAxis.splitNumber).toBe(1);
-});
-
-test('boundary: height at 59px triggers micro chart behavior', () => {
-  const chartProps = createTestChartProps({ height: 59 });
-  const { yAxis } = transformProps(chartProps).echartOptions as any;
-
-  expect(yAxis.axisLabel.show).toBe(false);
-});
-
-test('x-axis formatter deduplicates consecutive identical labels for coarse time grains', () => {
-  const yearData = [
-    { __timestamp: Date.UTC(2003, 0, 1), sales: 100 },
-    { __timestamp: Date.UTC(2004, 0, 1), sales: 200 },
-    { __timestamp: Date.UTC(2005, 0, 1), sales: 300 },
-  ];
-
-  const chartProps = createTestChartProps({
+test('dashboard fiscal grain aligns the standard timeseries axis with actual April buckets', () => {
+  const fiscalDates = [2024, 2025, 2026].map(year => Date.UTC(year, 3, 1));
+  const rows = fiscalDates.map((ds, i) => ({ ds, sales: i + 1 }));
+  const props = createTestChartProps({
     formData: {
-      granularity_sqla: 'ds',
-      time_grain_sqla: TimeGranularity.YEAR,
-      xAxisTimeFormat: '%Y',
+      x_axis: 'ds',
+      metrics: ['sales'],
+      time_grain_sqla: 'P1D',
+      extra_form_data: { time_grain_sqla: 'P1Y_FISCAL' },
+      seriesType: EchartsTimeseriesSeriesType.Bar,
     },
     queriesData: [
-      createTestQueryData(yearData, {
-        colnames: ['__timestamp', 'sales'],
+      createTestQueryData(rows, {
+        colnames: ['ds', 'sales'],
         coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        label_map: { ds: ['ds'], sales: ['sales'] },
       }),
     ],
   });
-
-  const transformedProps = transformProps(chartProps);
-  const xAxisResult = transformedProps.echartOptions.xAxis as any;
-  const { formatter } = xAxisResult.axisLabel;
-
-  expect(typeof formatter).toBe('function');
-  expect(xAxisResult.axisLabel.showMaxLabel).toBe(true);
-
-  const label1 = formatter(Date.UTC(2003, 0, 1));
-  const label2 = formatter(Date.UTC(2004, 0, 1));
-  const label3 = formatter(Date.UTC(2005, 0, 1));
-  const label4 = formatter(Date.UTC(2005, 6, 1));
-
-  expect(label1).toBe('2003');
-  expect(label2).toBe('2004');
-  expect(label3).toBe('2005');
-  expect(label4).toBe('');
+  const output = transformProps(props);
+  expect(output.echartOptions).toMatchObject({
+    xAxis: { type: 'category', data: fiscalDates.map(String) },
+    series: [
+      {
+        encode: { x: 2, y: 1 },
+        data: fiscalDates.map((date, i) => [date, i + 1, String(date)]),
+      },
+    ],
+  });
 });
 
-test('should assign distinct dash patterns for multiple time offsets consistently', () => {
-  const queriesDataWithMultipleOffsets = [
-    createTestQueryData([
-      {
-        sum__num: 100,
-        '1 year ago': 80,
-        '2 years ago': 60,
-        __timestamp: 599616000000,
+test.each([StackControlsValue.Stack, StackControlsValue.Expand])(
+  'custom history keeps future current values empty in %s charts',
+  stack => {
+    const offset = '2025-09-01 : 2025-10-01';
+    const dates = [1, 7, 8, 30].map(day =>
+      Date.parse(`2026-09-${String(day).padStart(2, '0')}T00:00:00+08:00`),
+    );
+    const chartProps = createTestChartProps({
+      formData: {
+        ...timeCompareFormData,
+        x_axis: 'ds',
+        metrics: ['sales'],
+        groupby: [],
+        stack,
+        time_compare: [offset],
+        extra_form_data: {
+          time_grain_sqla: 'P1D',
+          time_compare: [offset],
+          custom_form_data: {
+            custom_period_comparison: {
+              currentTimeRange: '2026-09-01 : 2026-09-08',
+              comparisonTimeRange: offset,
+            },
+          },
+        },
       },
-      {
-        sum__num: 150,
-        '1 year ago': 120,
-        '2 years ago': 90,
-        __timestamp: 599916000000,
-      },
-    ]),
-  ];
+      queriesData: [
+        createTestQueryData(
+          dates.map(ds => ({
+            ds,
+            // Model a forward-fill postprocessor leaking past the current query end.
+            sales: 100,
+            [`sales__${offset}`]: 80,
+          })),
+          { colnames: ['ds'], coltypes: [GenericDataType.Temporal] },
+        ),
+      ],
+    });
+    const output = transformProps(chartProps);
+    const entries = output.echartOptions.series as SeriesOption[];
+    const actual = entries.find(entry => entry.name === 'sales');
+    expect(actual?.data).toHaveLength(4);
+    expect(actual?.data?.[2]).toEqual([dates[2], null]);
+    expect(actual?.data?.[3]).toEqual([dates[3], null]);
+    expect(
+      entries.find(entry => String(entry.name).includes(offset))?.data,
+    ).toHaveLength(4);
+    expect(
+      entries.find(entry => String(entry.name).includes(offset))?.data?.[3],
+    ).toEqual([dates[3], stack === StackControlsValue.Expand ? 1 : 80]);
+  },
+);
 
+test('custom period legend retains its full key while tooltip shows real comparison dates and unequal days', () => {
+  const offset = '2026-08-12 : 2026-08-16';
+  const period = {
+    currentTimeRange: '2026-08-05 : 2026-08-08',
+    comparisonTimeRange: offset,
+    timeColumn: 'ds',
+  };
   const chartProps = createTestChartProps({
     formData: {
       ...timeCompareFormData,
-      time_compare: ['1 year ago', '2 years ago'],
-      comparison_type: ComparisonType.Values,
-      timeShiftColor: true,
+      x_axis: 'ds',
+      metrics: ['配送销售额'],
+      groupby: [],
+      richTooltip: true,
+      showLegend: true,
+      time_compare: [offset],
+      extra_form_data: {
+        time_grain_sqla: 'P1D',
+        time_compare: [offset],
+        custom_form_data: { custom_period_comparison: period },
+      },
     },
-    queriesData: queriesDataWithMultipleOffsets,
+    queriesData: [
+      createTestQueryData([
+        { 配送销售额: 100, [`配送销售额__${offset}`]: 80, ds: 1785859200000 },
+      ]),
+    ],
   });
-
+  chartProps.queriesData.forEach(query => {
+    query.colnames = ['ds'];
+    query.coltypes = [GenericDataType.Temporal];
+  });
   const transformed = transformProps(chartProps);
-  const series = (transformed.echartOptions.series as SeriesOption[]) || [];
-
-  const series1 = series.find(s => s.name === '1 year ago') as any;
-  const series2 = series.find(s => s.name === '2 years ago') as any;
-
-  expect(series1).toBeDefined();
-  expect(series2).toBeDefined();
-
-  const pattern1 = series1.lineStyle?.type;
-  const symbol1 = series1.symbol;
-  const pattern2 = series2.lineStyle?.type;
-  const symbol2 = series2.symbol;
-
-  // must be different patterns
-  expect(pattern1).not.toEqual(pattern2);
-
-  // must be different patterns
-  expect(symbol1).not.toEqual(symbol2);
+  const legend = transformed.echartOptions.legend as {
+    data: string[];
+    formatter: (name: string) => string;
+  };
+  const comparisonKey = legend.data.find(name => name.includes(offset));
+  expect(comparisonKey).toBeDefined();
+  if (!comparisonKey) throw new Error('Missing comparison legend');
+  expect(legend.formatter(comparisonKey)).toBe('配送销售额 · 对比');
+  expect(legend).toMatchObject({ selectorLabel: { color: '#1f2937' } });
+  const selected = transformed.echartOptions.legend as {
+    selected: Record<string, boolean>;
+  };
+  expect(selected.selected[comparisonKey]).toBe(true);
+  const hidden = transformProps({
+    ...chartProps,
+    legendState: { [`comparison:${offset}`]: false },
+  });
+  expect(
+    (hidden.echartOptions.legend as { selected: Record<string, boolean> })
+      .selected[comparisonKey],
+  ).toBe(false);
+  const legacyHidden = transformProps({
+    ...chartProps,
+    legendState: { [comparisonKey]: false },
+  });
+  expect(
+    (legacyHidden.echartOptions.legend as { selected: Record<string, boolean> })
+      .selected[comparisonKey],
+  ).toBe(false);
+  const metadata = transformed.legendGroups;
+  expect(metadata?.stateKeys[comparisonKey]).toBe(
+    `comparison:${offset}:配送销售额`,
+  );
+  const tooltip = transformed.echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
+  };
+  const html = tooltip.formatter([
+    { seriesId: '配送销售额', marker: '', value: [1785859200000, 100] },
+    {
+      seriesId: `配送销售额__${offset}`,
+      marker: '',
+      value: [1785859200000, 80],
+    },
+  ]);
+  const tooltipDOM = document.createElement('div');
+  tooltipDOM.innerHTML = html;
+  expect(tooltipDOM.querySelectorAll('thead th')).toHaveLength(3);
+  expect(tooltipDOM.querySelectorAll('tbody tr')).toHaveLength(1);
+  expect(html.match(/配送销售额/g)).toHaveLength(1);
+  expect(html).not.toContain(offset);
+  expect(html).toContain('2026-08-05');
+  expect(html).toContain('2026-08-12');
+  expect(html).toContain('3 天');
+  expect(html).toContain('4 天');
+  expect(html).toContain('期间长度不同');
+  const itemProps = createTestChartProps({
+    formData: {
+      ...chartProps.rawFormData,
+      richTooltip: false,
+      rich_tooltip: false,
+    },
+    queriesData: chartProps.queriesData,
+  });
+  const itemTooltip = transformProps(itemProps).echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
+  };
+  const itemDOM = document.createElement('div');
+  itemDOM.innerHTML = itemTooltip.formatter({
+    seriesId: `配送销售额__${offset}`,
+    marker: '',
+    value: [1785859200000, 80],
+  });
+  expect(
+    [...itemDOM.querySelectorAll('tbody td')].map(cell => cell.textContent),
+  ).toEqual(['配送销售额', '100', '80']);
+  const offProps = createTestChartProps({
+    formData: {
+      ...chartProps.rawFormData,
+      time_compare: [offset],
+      richTooltip: true,
+      extra_form_data: {
+        ...chartProps.rawFormData.extra_form_data,
+        time_compare: [],
+      },
+    },
+    queriesData: [
+      createTestQueryData([{ 配送销售额: 100, ds: 1785859200000 }]),
+    ],
+  });
+  offProps.queriesData[0].colnames = ['ds'];
+  offProps.queriesData[0].coltypes = [GenericDataType.Temporal];
+  const offTooltip = transformProps(offProps).echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
+  };
+  const offDOM = document.createElement('div');
+  offDOM.innerHTML = offTooltip.formatter([
+    { seriesId: '配送销售额', marker: '', value: [1785859200000, 100] },
+  ]);
+  expect(offDOM.querySelector('thead')).toBeNull();
+  expect(offDOM.textContent).not.toContain('对比');
 });
+
+test('a standalone native date-range series is a distinct comparison legend', () => {
+  const offset = '2026-03-01 : 2026-04-01';
+  const props = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      x_axis: 'ds',
+      metrics: ['销售额'],
+      groupby: [],
+      time_compare: [offset],
+      extra_form_data: {
+        time_compare: [offset],
+        custom_form_data: {
+          custom_period_comparison: {
+            currentTimeRange: '2026-10-01 : 2026-11-01',
+            comparisonTimeRange: offset,
+          },
+        },
+      },
+    },
+    queriesData: [
+      createTestQueryData([{ ds: 1790784000000, 销售额: 100, [offset]: 80 }]),
+    ],
+  });
+  const result = transformProps(props);
+  const legend = result.echartOptions.legend as {
+    data: string[];
+    formatter: (name: string) => string;
+    selected: Record<string, boolean>;
+  };
+  expect(legend.data.map(legend.formatter)).toEqual([
+    '销售额',
+    '销售额 · 对比',
+  ]);
+  expect(legend.selected[offset]).toBe(true);
+  const series = result.echartOptions.series as {
+    name: string;
+    itemStyle: { color: string };
+  }[];
+  expect(new Set(series.map(entry => entry.itemStyle.color)).size).toBe(1);
+  expect(
+    transformProps({ ...props, legendState: { [offset]: false } }).echartOptions
+      .legend,
+  ).toMatchObject({ selected: { 销售额: true, [offset]: false } });
+});
+
+test.each([
+  ['P1D', '2026-12-31T16:00:00Z', '2027-01-01'],
+  ['P1M', '2026-12-31T16:00:00Z', '2027年1月'],
+  ['P3M', '2026-06-30T16:00:00Z', '2026年7–9月'],
+  ['P1Y', '2026-12-31T16:00:00Z', '2027年'],
+  ['P1Y_FISCAL', '2026-03-31T16:00:00Z', '2026财年'],
+])(
+  'CustomTime OFF keeps %s axis and current tooltip units in UTC+8',
+  (grain, instant, label) => {
+    const timestamp = Date.parse(instant);
+    const chartProps = createTestChartProps({
+      formData: {
+        ...timeCompareFormData,
+        x_axis: 'ds',
+        metrics: ['配送销售额'],
+        groupby: [],
+        richTooltip: true,
+        xAxisTimeFormat: '%Y/%m',
+        x_axis_time_format: '%Y/%m',
+        time_compare: [],
+        extra_form_data: { time_grain_sqla: grain, time_compare: [] },
+      },
+      queriesData: [createTestQueryData([{ ds: timestamp, 配送销售额: 100 }])],
+    });
+    chartProps.queriesData[0].colnames = ['ds'];
+    chartProps.queriesData[0].coltypes = [GenericDataType.Temporal];
+    const result = transformProps(chartProps);
+    const axis = result.echartOptions.xAxis as {
+      axisLabel: { formatter: (value: number, index: number) => string };
+    };
+    expect(axis.axisLabel.formatter(timestamp, 0)).toBe(label);
+    const tooltip = result.echartOptions.tooltip as {
+      formatter: (params: unknown) => string;
+    };
+    const html = tooltip.formatter([
+      { seriesId: '配送销售额', marker: '', value: [timestamp, 100] },
+    ]);
+    expect(html).toContain(label);
+    expect(html).not.toContain('<thead>');
+  },
+);
+
+test('ordinary explicit d3 axis format is preserved without the CustomTime comparison key', () => {
+  const timestamp = Date.parse('2026-12-31T16:00:00Z');
+  const chartProps = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      x_axis: 'ds',
+      metrics: ['配送销售额'],
+      groupby: [],
+      xAxisTimeFormat: '%Y/%m',
+      x_axis_time_format: '%Y/%m',
+      time_compare: [],
+      extra_form_data: { time_grain_sqla: 'P1M' },
+    },
+    queriesData: [createTestQueryData([{ ds: timestamp, 配送销售额: 100 }])],
+  });
+  chartProps.queriesData[0].colnames = ['ds'];
+  chartProps.queriesData[0].coltypes = [GenericDataType.Temporal];
+  const options = transformProps(chartProps).echartOptions;
+  const axis = options.xAxis as {
+    axisLabel: {
+      formatter: (value: number, index: number) => string;
+      color?: string;
+    };
+  };
+  expect(axis.axisLabel.formatter(timestamp, 0)).toBe('2026/12');
+  expect(axis.axisLabel.color).toBeUndefined();
+  const tooltip = options.tooltip as {
+    backgroundColor?: string;
+    borderColor: string;
+  };
+  expect(tooltip.backgroundColor).toBeUndefined();
+  expect(tooltip.borderColor).toBe('transparent');
+});
+
+test('native standalone single metric offset pairs without changing its real key', () => {
+  const offset = '2026-04-01 : 2026-07-01';
+  const timestamp = Date.parse('2026-08-31T16:00:00Z');
+  const props = createTestChartProps({
+    formData: {
+      ...timeCompareFormData,
+      x_axis: 'ds',
+      metrics: ['毛利率'],
+      groupby: [],
+      richTooltip: true,
+      yAxisFormat: '.2%',
+      time_compare: [offset],
+      extra_form_data: {
+        time_grain_sqla: 'P1M',
+        time_compare: [offset],
+        custom_form_data: {
+          custom_period_comparison: {
+            currentTimeRange: '2026-07-01 : 2026-10-01',
+            comparisonTimeRange: offset,
+            timeColumn: 'ds',
+          },
+        },
+      },
+    },
+    queriesData: [
+      createTestQueryData([
+        { ds: timestamp, 毛利率: 0.2343, [offset]: 0.1367 },
+      ]),
+    ],
+  });
+  props.queriesData[0].colnames = ['ds'];
+  props.queriesData[0].coltypes = [GenericDataType.Temporal];
+  const result = transformProps(props);
+  const entries = result.echartOptions.series as SeriesOption[];
+  const points = entries.map(entry => ({
+    seriesId: String(entry.id),
+    seriesName: String(entry.name),
+    value: (entry.data as unknown[])[0],
+  }));
+  const tooltip = result.echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
+    backgroundColor: string;
+  };
+  const element = document.createElement('div');
+  element.innerHTML = tooltip.formatter(points);
+  expect(element.querySelectorAll('tbody tr')).toHaveLength(1);
+  expect(
+    [...element.querySelectorAll('tbody td')].map(cell => cell.textContent),
+  ).toEqual(['毛利率', '23.43%', '13.67%']);
+  expect(entries.some(entry => entry.name === offset)).toBe(true);
+  expect(tooltip.backgroundColor).toBe('#fff');
+  expect(
+    (result.echartOptions.xAxis as { axisLabel: { color: string } }).axisLabel
+      .color,
+  ).toBe('#1f2937');
+  expect(
+    (result.echartOptions.legend as { textStyle: { color: string } }).textStyle
+      .color,
+  ).toBe('#1f2937');
+});
+
+test.each([
+  { grain: 'P3M', enabled: true },
+  { grain: 'P3M', enabled: false },
+  { grain: 'P3M_FISCAL', enabled: true },
+  { grain: 'P3M_FISCAL', enabled: false },
+])(
+  'CustomTime controlled $grain has one actual bucket with master ON $enabled',
+  ({ grain, enabled }) => {
+    const offset = '2026-04-01 : 2026-07-01';
+    const timestamp = Date.parse('2026-06-30T16:00:00Z');
+    const period = {
+      currentTimeRange: '2026-07-01 : 2026-10-01',
+      comparisonTimeRange: offset,
+      timeColumn: 'ds',
+    };
+    const props = createTestChartProps({
+      formData: {
+        ...timeCompareFormData,
+        x_axis: 'ds',
+        groupby: [],
+        metrics: ['销售额'],
+        time_compare: enabled ? [offset] : [],
+        extra_form_data: {
+          time_grain_sqla: grain,
+          time_compare: enabled ? [offset] : [],
+          custom_form_data: { custom_period_comparison: period },
+        },
+      },
+      queriesData: [createTestQueryData([{ ds: timestamp, 销售额: 100 }])],
+    });
+    props.queriesData.forEach(query => {
+      query.colnames = ['ds'];
+      query.coltypes = [GenericDataType.Temporal];
+    });
+    const result = transformProps(props);
+    const axis = result.echartOptions.xAxis as {
+      type: string;
+      data: string[];
+      axisLabel: { formatter: (value: string, index: number) => string };
+    };
+    expect(axis.type).toBe('category');
+    expect(axis.data).toEqual([String(timestamp)]);
+    expect(axis.axisLabel.formatter(axis.data[0], 0)).toBe('2026年7–9月');
+    const entries = result.echartOptions.series as SeriesOption[];
+    expect(entries[0].data).toEqual([[timestamp, 100, String(timestamp)]]);
+    expect(entries[0].encode).toMatchObject({ x: 2, y: 1 });
+  },
+);

@@ -20,6 +20,40 @@
 import { mergeCustomEChartOptions } from './mergeCustomEChartOptions';
 import type { CustomEChartOptions } from './eChartOptionsSchema';
 
+test.each(['xAxis', 'yAxis'] as const)(
+  'object styles preserve all generated %s components and their formatters',
+  axis => {
+    const formatter = (value: number) => `${value}%`;
+    const base = {
+      [axis]: [
+        { type: 'value', min: 0, axisLabel: { formatter } },
+        { type: 'value', position: 'right', axisLabel: { color: '#123' } },
+      ],
+    };
+    const before = base[axis].map(entry => ({
+      ...entry,
+      axisLabel: { ...entry.axisLabel },
+    }));
+    const result = mergeCustomEChartOptions(base, {
+      [axis]: { axisLabel: { fontSize: 13, margin: 40 } },
+    });
+
+    expect(result[axis]).toEqual([
+      {
+        type: 'value',
+        min: 0,
+        axisLabel: { formatter, fontSize: 13, margin: 40 },
+      },
+      {
+        type: 'value',
+        position: 'right',
+        axisLabel: { color: '#123', fontSize: 13, margin: 40 },
+      },
+    ]);
+    expect(base[axis]).toEqual(before);
+  },
+);
+
 test('mergeCustomEChartOptions returns base options when custom is undefined', () => {
   const base = { title: { text: 'Base Title' } };
   const result = mergeCustomEChartOptions(base, undefined);

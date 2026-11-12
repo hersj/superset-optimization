@@ -2011,3 +2011,628 @@ def test_filter_by_verbose_name_resolves_to_column(
     assert "WHERE" in sql, f"Expected WHERE clause, got SQL: {sql}"
     assert "country_code" in sql, f"Expected filter on 'country_code', got SQL: {sql}"
     assert "'US'" in sql, f"Expected filter value 'US', got SQL: {sql}"
+
+
+def test_point_union_executes_without_gaps_and_keeps_rls(database: Database):
+    from sqlalchemy import text
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.exceptions import QueryObjectValidationError
+    from superset.utils.core import TIME_COMPARISON
+    from superset.utils.selected_time_ranges import PREVIOUS_SELECTED_PERIOD
+
+    with database.get_sqla_engine() as engine:
+        engine.execute(
+            text(
+                "CREATE TABLE point_events (event_date DATETIME, shop TEXT, profit INTEGER)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO point_events VALUES ('2025-04-27 12:00:00', 'A', 10), ('2025-06-01 12:00:00', 'A', 1000), ('2026-07-05 12:00:00', 'A', 20), ('2026-07-05 12:00:00', 'B', 900)"
+            )
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="point_events",
+        columns=[
+            TableColumn(column_name="event_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="shop", type="TEXT"),
+            TableColumn(column_name="profit", type="INTEGER"),
+        ],
+    )
+    metric = {
+        "expressionType": "SQL",
+        "sqlExpression": "SUM(profit)",
+        "label": "profit",
+    }
+    selected = ["2025-04-27 : 2025-05-04", "2026-07-05 : 2026-07-12"]
+    with patch.object(
+        table, "get_sqla_row_level_filters", return_value=[text("shop = 'A'")]
+    ):
+        for values, expected in [(selected, 30), ([], None)]:
+            query = table.get_sqla_query(
+                columns=[],
+                metrics=[metric],
+                extras={},
+                is_timeseries=False,
+                filter=[{"col": "event_date", "op": "TEMPORAL_RANGE", "val": values}],
+            )
+            with database.get_sqla_engine() as engine:
+                assert engine.execute(query.sqla_query).scalar() == expected, str(
+                    query.sqla_query.compile(compile_kwargs={"literal_binds": True})
+                )
+        for column, value in [
+            ("missing", selected),
+            ("shop", selected),
+            ("event_date", ["bad"]),
+        ]:
+            with pytest.raises(QueryObjectValidationError):
+                table.get_sqla_query(
+                    columns=[],
+                    metrics=[metric],
+                    extras={},
+                    is_timeseries=False,
+                    filter=[{"col": column, "op": "TEMPORAL_RANGE", "val": value}],
+                )
+        # 真正走 datasource 的 query → normalize → offsets → compare，不只检查拼出的SQL。
+        previous = TIME_COMPARISON.join(["profit", PREVIOUS_SELECTED_PERIOD])
+        comparison = QueryObject(
+            columns=[
+                {
+                    "sqlExpression": "event_date",
+                    "label": "event_date",
+                    "expressionType": "SQL",
+                    "columnType": "BASE_AXIS",
+                    "timeGrain": "P1D",
+                    "isColumnReference": True,
+                }
+            ],
+            metrics=[metric],
+            is_timeseries=False,
+            row_limit=100,
+            filters=[
+                {
+                    "col": "event_date",
+                    "op": "TEMPORAL_RANGE",
+                    "val": ["2025-04-27 : 2025-04-28", "2026-07-05 : 2026-07-06"],
+                }
+            ],
+            time_range="2025-04-27 : 2026-07-06",
+            time_offsets=[PREVIOUS_SELECTED_PERIOD],
+            post_processing=[
+                {
+                    "operation": "compare",
+                    "options": {
+                        "source_columns": ["profit"],
+                        "compare_columns": [previous],
+                        "compare_type": "percentage",
+                    },
+                }
+            ],
+        )
+        comparison.validate()
+        result = table.get_query_result(comparison)
+        assert result.df["profit"].tolist() == [10, 20]
+        assert result.df.iloc[1, -1] == 1
+
+@pytest.mark.parametrize("legacy_granularity", [None, "event_date"])
+@pytest.mark.parametrize("envelope", [None, "2026-09-01 : 2026-09-04"])
+@pytest.mark.parametrize(
+    "selected",
+    [
+        ["2026-09-01 : 2026-09-02", "2026-09-03 : 2026-09-04"],
+        [],
+    ],
+)
+def test_point_ranges_survive_query_context_factory(
+    database, legacy_granularity, envelope, selected
+):
+    """复现线上入口：工厂处理后执行 SQL，不得混入中间日期或越过 RLS。"""
+    from sqlalchemy import text
+
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    with database.get_sqla_engine() as engine:
+        engine.execute(
+            text(
+                "CREATE TABLE selected_days "
+                "(event_date DATETIME, shop TEXT, profit INTEGER)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO selected_days VALUES "
+                "('2026-09-01 12:00:00','A',10), "
+                "('2026-09-02 12:00:00','A',1000), "
+                "('2026-09-03 12:00:00','A',20), "
+                "('2026-09-03 12:00:00','B',900)"
+            )
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="selected_days",
+        columns=[
+            TableColumn(column_name="event_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="shop", type="TEXT"),
+            TableColumn(column_name="profit", type="INTEGER"),
+        ],
+    )
+    payload = dict(
+        columns=["event_date"],
+        metrics=[
+            {"expressionType": "SQL", "sqlExpression": "SUM(profit)", "label": "profit"}
+        ],
+        granularity=legacy_granularity,
+        time_range=envelope,
+        filters=[
+            {"col": "event_date", "op": "TEMPORAL_RANGE", "val": selected},
+            {"col": "event_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+        ],
+    )
+    with (
+        patch(
+            "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+        ),
+        patch.object(
+            table, "get_sqla_row_level_filters", return_value=[text("shop = 'A'")]
+        ),
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[payload],
+            form_data={"x_axis": "event_date"},
+        )
+        query = context.queries[0]
+        result = table.get_query_result(query)
+        assert result.df["profit"].tolist() == ([10, 20] if selected else [])
+        assert query.filter == [
+            {"col": "event_date", "op": "TEMPORAL_RANGE", "val": selected}
+        ]
+
+@pytest.mark.parametrize("form_limit", [1, "1"])
+def test_personal_pivot_sort_executes_original_ratio_and_keeps_other_columns(
+    database, form_limit
+):
+    from types import SimpleNamespace
+
+    from flask import current_app
+    from sqlalchemy import text
+
+    from superset.common.personal_sort_query import prepare_personal_sort
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    with database.get_sqla_engine() as engine:
+        engine.execute(
+            text(
+                "CREATE TABLE personal_sales (sku TEXT, country TEXT, shop TEXT, "
+                "sales FLOAT, profit FLOAT)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO personal_sales VALUES "
+                "('sku-a','US','allowed',100,10), "
+                "('sku-a','CA','allowed',100,190), "
+                "('sku-b','US','allowed',100,40), "
+                "('sku-b','CA','allowed',900,10), "
+                "('private','US','denied',1,9999)"
+            )
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="personal_sales",
+        columns=[
+            TableColumn(
+                column_name=name,
+                type="TEXT" if name in ("sku", "country", "shop") else "FLOAT",
+            )
+            for name in ("sku", "country", "shop", "sales", "profit")
+        ],
+    )
+    ratio = {
+        "expressionType": "SQL",
+        "sqlExpression": "SUM(profit) * 1.0 / NULLIF(SUM(sales),0)",
+        "label": "margin",
+        "optionName": "margin-id",
+    }
+    form = {
+        "viz_type": "pivot_table_v2",
+        "metrics": [ratio],
+        "groupbyRows": ["sku"],
+        "groupbyColumns": ["country"],
+        "row_limit": form_limit,
+        "personal_sort": {
+            "mode": "metric",
+            "field": "margin-id",
+            "direction": "desc",
+            "columnValues": ["US"],
+        },
+    }
+    query = QueryObject(columns=["sku", "country"], metrics=[ratio], row_limit=1)
+    calls = []
+
+    def execute(candidate, force_cached):
+        calls.append(candidate)
+        result = table.get_query_result(candidate)
+        assert result.error_message is None
+        return {"df": result.df}
+
+    processor = SimpleNamespace(
+        _query_context=SimpleNamespace(form_data=form, queries=[query]),
+        _personal_sort_candidates={},
+        get_df_payload=execute,
+    )
+    with (
+        patch.object(
+            table, "get_sqla_row_level_filters", return_value=[text("shop = 'allowed'")]
+        ),
+        patch.dict(current_app.config, SQL_MAX_ROW=100),
+    ):
+        order = prepare_personal_sort(processor, query, False)
+        assert order == {"columns": ["sku"], "values": [["sku-b"]]}
+        result = table.get_query_result(query)
+    assert result.error_message is None
+    assert result.df["sku"].tolist() == ["sku-b", "sku-b"]
+    assert result.df["country"].tolist() == ["CA", "US"]
+    assert result.df["margin"].tolist() == pytest.approx([10 / 900, 0.4])
+    assert len(calls) == 1
+
+@pytest.fixture
+def personal_history_case(database):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from sqlalchemy import text
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    with database.get_sqla_engine() as engine:
+        engine.execute(
+            text(
+                "CREATE TABLE cohort_history (event_date DATE, order_date DATE, "
+                "department TEXT, country TEXT, shop TEXT, profit FLOAT)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO cohort_history VALUES "
+                "('2026-09-01','2026-01-01','A','US','allowed',4),"
+                "('2026-10-01','2026-01-01','A','US','allowed',3),"
+                "('2026-11-01','2026-01-01','A','US','allowed',10),"
+                "('2026-04-01','2026-01-01','A','US','allowed',99),"
+                "('2026-05-01','2026-01-01','A','US','allowed',6),"
+                "('2026-11-01','2026-01-01','private','US','denied',999)"
+            )
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="cohort_history",
+        columns=[
+            TableColumn(
+                column_name=name,
+                type="DATE"
+                if name.endswith("date")
+                else "FLOAT"
+                if name == "profit"
+                else "TEXT",
+                is_dttm=name.endswith("date"),
+            )
+            for name in (
+                "event_date",
+                "order_date",
+                "department",
+                "country",
+                "shop",
+                "profit",
+            )
+        ],
+    )
+    axes = [
+        {
+            "label": name,
+            "sqlExpression": name,
+            "expressionType": "SQL",
+            "columnType": "BASE_AXIS",
+            "timeGrain": "P1M",
+        }
+        for name in ("event_date", "order_date")
+    ]
+    metric = {
+        "expressionType": "SQL",
+        "sqlExpression": "SUM(profit)",
+        "label": "profit",
+    }
+    form = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [*axes, "department"],
+        "groupbyColumns": ["country"],
+        "metrics": [metric],
+        "row_limit": 1,
+        "personal_sort": {"mode": "metric", "field": "profit", "direction": "desc"},
+    }
+    query = QueryObject(
+        columns=[*axes, "department", "country"],
+        metrics=[metric],
+        granularity="event_date",
+        extras={"time_grain_sqla": "P1M"},
+        row_limit=1,
+        from_dttm=datetime(2026, 10, 1),
+        to_dttm=datetime(2026, 12, 1),
+        time_range="2026-10-01 : 2026-12-01",
+        filters=[
+            {
+                "col": "event_date",
+                "op": "TEMPORAL_RANGE",
+                "val": "2026-10-01 : 2026-12-01",
+            },
+            {"col": "order_date", "op": "==", "val": "2026-01-01"},
+        ],
+    )
+
+    def execute(candidate, force_cached):
+        result = table.get_query_result(candidate)
+        assert result.error_message is None
+        return {"df": result.df}
+
+    processor = SimpleNamespace(
+        _qc_datasource=table,
+        _query_context=SimpleNamespace(form_data=form, queries=[query]),
+        _personal_sort_candidates={},
+        get_df_payload=execute,
+    )
+    with patch.object(
+        table, "get_sqla_row_level_filters", return_value=[text("shop = 'allowed'")]
+    ):
+        yield table, query, processor
+
+def test_personal_date_cohort_legacy_offset_maps_current_bucket_before_sql(
+    personal_history_case,
+):
+    from superset.common.personal_sort_query import prepare_personal_sort
+    from superset.utils.core import TIME_COMPARISON
+
+    table, query, processor = personal_history_case
+    query.time_offsets = ["1 month ago"]
+    order = prepare_personal_sort(processor, query, False)
+    result = table.get_query_result(query)
+    assert result.error_message is None
+    print("COHORT_SQL", result.query)
+    print("COHORT_BIND", query.personal_sort)
+    assert result.df["profit"].tolist() == [10], (
+        result.query,
+        query.personal_sort,
+        [
+            [type(v).__name__ for v in row]
+            for row in query.personal_sort["cohort_values"]
+        ],
+    )
+    assert result.df[TIME_COMPARISON.join(["profit", "1 month ago"])].tolist() == [3], (
+        result.query
+    )
+    assert str(order["values"][0][0]).startswith("2026-11-01")
+    assert str(order["values"][0][1]).startswith("2026-01-01")
+    assert str(query.personal_sort["cohort_values"][0][0]).startswith("2026-11-01")
+
+def test_personal_date_cohort_custom_pivot_queries_bind_distinct_period_buckets(
+    personal_history_case,
+):
+    from copy import deepcopy
+    from datetime import datetime
+
+    from superset.common.personal_sort_query import prepare_personal_sort
+
+    table, current, processor = personal_history_case
+    comparison = deepcopy(current)
+    comparison.from_dttm, comparison.to_dttm = (
+        datetime(2026, 4, 1),
+        datetime(2026, 6, 1),
+    )
+    comparison.time_range = "2026-04-01 : 2026-06-01"
+    comparison.filter[0]["val"] = comparison.time_range
+    processor._query_context.queries = [current, comparison]
+    order = prepare_personal_sort(processor, current, False)
+    assert prepare_personal_sort(processor, comparison, False) == order
+    result = table.get_query_result(comparison)
+    assert result.error_message is None
+    print("COHORT_SQL", result.query)
+    print("COHORT_BIND", comparison.personal_sort)
+    assert result.df["profit"].tolist() == [6], (
+        result.query,
+        comparison.personal_sort,
+        [
+            [type(v).__name__ for v in row]
+            for row in comparison.personal_sort["cohort_values"]
+        ],
+    )
+    assert str(result.df["event_date"].iloc[0]).startswith("2026-05-01")
+    assert str(result.df["order_date"].iloc[0]).startswith("2026-01-01")
+    assert str(comparison.personal_sort["cohort_values"][0][0]).startswith("2026-05-01")
+    assert str(current.personal_sort["cohort_values"][0][0]).startswith("2026-11-01")
+    assert str(order["values"][0][0]).startswith("2026-11-01")
+
+@pytest.mark.parametrize("grain", ["P1D", "P1M"])
+def test_personal_date_cohort_real_base_axis_compiles_postgres(database, grain):
+    from datetime import date
+
+    from sqlalchemy.dialects import postgresql
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        table_name="cohort_axis",
+        columns=[
+            TableColumn(column_name="earliest_ship_date", type="DATE", is_dttm=True),
+            TableColumn(column_name="department", type="TEXT"),
+            TableColumn(column_name="profit", type="FLOAT"),
+        ],
+    )
+    axis = {
+        "label": "earliest_ship_date",
+        "timeGrain": grain,
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "earliest_ship_date",
+        "expressionType": "SQL",
+    }
+    result = table.get_sqla_query(
+        columns=[axis, "department"],
+        metrics=[
+            {"expressionType": "SQL", "sqlExpression": "SUM(profit)", "label": "profit"}
+        ],
+        extras={},
+        is_timeseries=False,
+        personal_sort={
+            "mode": "metric",
+            "field": "profit",
+            "direction": "asc",
+            "cohort_columns": [axis, "department"],
+            "cohort_values": [[date(2026, 10, 7), "A"], [date(2026, 10, 8), "B"]],
+        },
+    )
+    sql = str(
+        result.sqla_query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "2026-10-07" in sql
+    assert "2026-10-08" in sql
+
+@pytest.mark.parametrize(
+    "selected,shop_a,expected",
+    [
+        (["2026-01-12 : 2026-01-13", "2026-01-10 : 2026-01-11"], 10, [(40,)]),
+        (
+            [
+                "2026-01-10 : 2026-01-11",
+                "2026-01-10 : 2026-01-11",
+                "2026-01-12 : 2026-01-13",
+            ],
+            10,
+            [(40,)],
+        ),
+        ([], 10, []),
+        (["2026-01-10 : 2026-01-11", "2026-01-12 : 2026-01-13"], 9, []),
+    ],
+)
+@pytest.mark.parametrize("placeholder_first", [False, True])
+def test_selected_day_growth_keeps_gaps_rls_and_thresholds(
+    database, selected, shop_a, expected, placeholder_first
+):
+    from datetime import datetime
+    from pathlib import Path
+    from runpy import run_path
+
+    from sqlalchemy import text
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.utils import json
+
+    with database.get_sqla_engine() as engine:
+        engine.raw_connection().create_function("btrim", 1, lambda value: value.strip())
+        engine.execute(
+            text(
+                "CREATE TABLE growth (earliest_ship_date DATETIME, shop TEXT, "
+                "kk_sku TEXT, shipped_num INTEGER)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO growth VALUES "
+                "('2026-01-08 00:00:00','A','sku',:previous),"
+                "('2026-01-09 00:00:00','A','sku',:previous),"
+                "('2026-01-10 00:00:00','A','sku',30),"
+                "('2026-01-11 00:00:00','A','sku',10000),"
+                "('2026-01-12 00:00:00','A','sku',30),"
+                "('2026-01-10 00:00:00','B','sku',9000)"
+            ),
+            {"previous": shop_a},
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="growth",
+        columns=[
+            TableColumn(
+                column_name="earliest_ship_date", type="DATETIME", is_dttm=True
+            ),
+            TableColumn(column_name="shop", type="TEXT"),
+            TableColumn(column_name="kk_sku", type="TEXT"),
+            TableColumn(column_name="shipped_num", type="INTEGER"),
+        ],
+    )
+    # Migration leaves continuous SQL verbatim; this query exercises its point branch.
+    old = {
+        "metrics": [
+            {
+                "label": "销量增量",
+                "expressionType": "SQL",
+                "sqlExpression": "get_time_filter metric",
+            }
+        ],
+        "adhoc_filters": [
+            {
+                "expressionType": "SQL",
+                "clause": clause,
+                "sqlExpression": "get_time_filter " + clause,
+            }
+            for clause in ["WHERE", "HAVING"]
+        ],
+    }
+    runner = (
+        Path(__file__).parents[3] / "deploy/selected-time-calendar/update_metrics.py"
+    )
+    params, _ = run_path(str(runner))["rewrite"](774, json.dumps(old), "{}")
+    params = json.loads(params)
+    from superset.common.query_context_factory import QueryContextFactory
+
+    filters = [
+        {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": selected},
+        {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+    ]
+    if placeholder_first:
+        filters.reverse()
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[
+                {
+                    "columns": [],
+                    "metrics": params["metrics"],
+                    "filters": filters,
+                    "extras": {
+                        "where": "("
+                        + params["adhoc_filters"][0]["sqlExpression"]
+                        + ")",
+                        "having": "("
+                        + params["adhoc_filters"][1]["sqlExpression"]
+                        + ")",
+                    },
+                }
+            ],
+            form_data={"x_axis": "kk_sku"},
+        )
+    query_object = context.queries[0]
+    query_object.validate()
+    with patch.object(
+        table, "get_sqla_row_level_filters", return_value=[text("shop='A'")]
+    ):
+        query = table.get_sqla_query(
+            columns=[],
+            metrics=params["metrics"],
+            is_timeseries=False,
+            granularity="earliest_ship_date",
+            from_dttm=datetime(2026, 1, 10),
+            to_dttm=datetime(2026, 1, 13),
+            filter=[
+                {"col": "earliest_ship_date", "op": "TEMPORAL_RANGE", "val": selected}
+            ],
+            extras=query_object.extras,
+        )
+        with database.get_sqla_engine() as engine:
+            assert engine.execute(query.sqla_query).fetchall() == expected

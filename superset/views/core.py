@@ -22,6 +22,7 @@ import logging
 import os
 import re
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any, Callable, cast
 from urllib import parse
 
@@ -128,6 +129,15 @@ PARAMETER_MISSING_ERR = __(
 )
 
 SqlResults = dict[str, Any]
+
+IMAGE_MIMETYPES = {
+    ".gif": "image/gif",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+IMAGE_SUFFIXES = frozenset(IMAGE_MIMETYPES)
 
 
 class Superset(BaseSupersetView):
@@ -908,11 +918,41 @@ class Superset(BaseSupersetView):
         file_path = safe_join(base_dir, lang, "LC_MESSAGES", "messages.json")
 
         if file_path and os.path.isfile(file_path):
-            return send_file(file_path, mimetype="application/json")
+            response = send_file(file_path, mimetype="application/json")
+            response.headers["Cache-Control"] = (
+                "no-store, no-cache, must-revalidate, max-age=0"
+            )
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+            return response
 
         return json_error_response(
             "Language pack doesn't exist on the server", status=404
         )
+
+    @event_logger.log_this
+    @expose("/image/<path:image_key>", methods=("GET",))
+    def image(self, image_key: str) -> FlaskResponse:
+        if not g.user or not get_user_id():
+            return redirect_to_login()
+
+        path = PurePosixPath(image_key)
+        if (
+            path.is_absolute()
+            or path.suffix.lower() not in IMAGE_SUFFIXES
+            or any(part in {".", ".."} or part.startswith(".") for part in path.parts)
+        ):
+            abort(404)
+
+        response = Response(
+            status=200,
+            mimetype=IMAGE_MIMETYPES[path.suffix.lower()],
+        )
+        response.headers["X-Accel-Redirect"] = (
+            f"/_protected-images/{parse.quote(image_key, safe='/')}"
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @event_logger.log_this
     @expose("/welcome/")

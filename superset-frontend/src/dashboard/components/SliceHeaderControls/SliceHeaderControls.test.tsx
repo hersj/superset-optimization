@@ -178,6 +178,7 @@ test('Should render default props', () => {
   openMenu();
   expect(screen.getByText('Enter fullscreen')).toBeInTheDocument();
   expect(screen.getByText('Force refresh')).toBeInTheDocument();
+  expect(screen.getByText('复制图表')).toBeInTheDocument();
   expect(screen.getByText('Show chart description')).toBeInTheDocument();
   expect(screen.getByText('Edit chart')).toBeInTheDocument();
   expect(screen.getByText('Download')).toBeInTheDocument();
@@ -673,4 +674,124 @@ test('Should pass formData to Share menu for embed code feature', () => {
   expect(container).toBeInTheDocument();
   openMenu();
   expect(screen.getByText('Share')).toBeInTheDocument();
+});
+
+test('shows the active personal column template on a pivot chart and applies another template', async () => {
+  const props = createProps(VizType.PivotTable);
+  const salesLayout = {
+    version: 1,
+    ordered_metric_ids: ['sales', 'profit'],
+    hidden_metric_ids: [],
+  };
+  const profitLayout = {
+    version: 1,
+    ordered_metric_ids: ['profit', 'sales'],
+    hidden_metric_ids: ['sales'],
+  };
+  Object.assign(props, {
+    formData: {
+      ...props.formData,
+      viz_type: VizType.PivotTable,
+      metrics: ['sales', 'profit'],
+    },
+    personalChartTemplates: [
+      { slot: 1, name: '销量优先', is_default: true, layout: salesLayout },
+      { slot: 2, name: '利润优先', is_default: false, layout: profitLayout },
+    ],
+    personalChartTemplateActiveSlot: 1,
+    personalChartLayout: salesLayout,
+    onApplyPersonalChartLayout: jest.fn(),
+  });
+
+  renderWrapper(props);
+  const selector = screen.getByRole('button', {
+    name: '列模板：销量优先',
+  });
+  expect(selector).toBeInTheDocument();
+
+  userEvent.click(selector);
+  userEvent.click(await screen.findByText('利润优先'));
+  expect(props.onApplyPersonalChartLayout).toHaveBeenCalledWith(
+    profitLayout,
+    2,
+  );
+
+  userEvent.click(selector);
+  userEvent.click(await screen.findByText('系统默认'));
+  expect(props.onApplyPersonalChartLayout).toHaveBeenLastCalledWith(null, null);
+});
+
+test('restored system-default selection is displayed as system default', () => {
+  const props = createProps(VizType.PivotTable);
+  Object.assign(props, {
+    personalChartTemplateActiveSlot: 'system-default',
+    personalChartLayout: {
+      version: 1,
+      ordered_metric_ids: ['sales'],
+      hidden_metric_ids: [],
+      frozen_column_count: 0,
+      frozen_column_key: null,
+    },
+  });
+  renderWrapper(props);
+  expect(
+    screen.getByRole('button', { name: '列模板：系统默认' }),
+  ).toBeInTheDocument();
+});
+
+test('template identity matches after API field ordering and omitted freeze defaults change', () => {
+  const props = createProps(VizType.PivotTable);
+  Object.assign(props, {
+    personalChartTemplates: [
+      {
+        slot: 2,
+        name: '选择的模板',
+        is_default: false,
+        layout: {
+          version: 1,
+          ordered_metric_ids: ['sales'],
+          hidden_metric_ids: [],
+        },
+      },
+    ],
+    personalChartTemplateActiveSlot: 2,
+    personalChartLayout: {
+      hidden_metric_ids: [],
+      frozen_column_count: 0,
+      ordered_metric_ids: ['sales'],
+      version: 1,
+    },
+  });
+  renderWrapper(props);
+  expect(
+    screen.getByRole('button', { name: '列模板：选择的模板' }),
+  ).toBeInTheDocument();
+});
+
+test('changed or deleted source template is shown as custom while the snapshot remains', () => {
+  const props = createProps(VizType.PivotTable);
+  Object.assign(props, {
+    personalChartTemplates: [
+      {
+        slot: 2,
+        name: '已修改模板',
+        is_default: false,
+        layout: {
+          version: 1,
+          ordered_metric_ids: ['sales'],
+          hidden_metric_ids: ['sales'],
+        },
+      },
+    ],
+    personalChartTemplateActiveSlot: 2,
+    personalChartLayout: {
+      version: 1,
+      ordered_metric_ids: ['sales'],
+      hidden_metric_ids: [],
+    },
+  });
+  renderWrapper(props);
+  expect(
+    screen.getByRole('button', { name: '列模板：自定义布局' }),
+  ).toBeInTheDocument();
 });

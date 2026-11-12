@@ -20,6 +20,9 @@ import {
   render,
   waitFor,
   cleanup,
+  act,
+  screen,
+  fireEvent,
 } from '../../../../spec/helpers/testing-library';
 import { AxisType } from '@superset-ui/core';
 import type { EChartsCoreOption } from 'echarts/core';
@@ -39,11 +42,21 @@ import {
 } from './types';
 
 const mockEchart = jest.fn();
+const mockDispatchAction = jest.fn();
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+  useSelector: (selector: (state: unknown) => unknown) =>
+    selector({ user: { userId: 1 } }),
+}));
 
 jest.mock('../components/Echart', () => {
-  const { forwardRef } = jest.requireActual<typeof import('react')>('react');
+  const { forwardRef, useImperativeHandle } =
+    jest.requireActual<typeof import('react')>('react');
   const MockEchart = forwardRef<EchartsHandler | null, EchartsProps>(
-    (props, _ref) => {
+    (props, ref) => {
+      useImperativeHandle(ref, () => ({
+        getEchartInstance: () => ({ dispatchAction: mockDispatchAction }),
+      }));
       mockEchart(props);
       return null;
     },
@@ -93,6 +106,7 @@ afterAll(() => {
 afterEach(() => {
   cleanup();
   mockEchart.mockReset();
+  mockDispatchAction.mockReset();
   (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver =
     originalResizeObserver;
 });
@@ -130,6 +144,7 @@ const defaultFormData: EchartsTimeseriesFormData & {
   tooltipTimeFormat: undefined,
   showTooltipTotal: false,
   showTooltipPercentage: false,
+  clickToFocusTooltipSeries: false,
   truncateXAxis: false,
   truncateYAxis: false,
   yAxisFormat: undefined,
@@ -200,6 +215,7 @@ const defaultProps: TimeseriesChartTransformedProps = {
     type: AxisType.Time,
   },
   onFocusedSeries: jest.fn(),
+  onTooltipSeriesClick: jest.fn(),
 };
 
 function getLatestHeight() {
@@ -208,6 +224,77 @@ function getLatestHeight() {
   const [props] = lastCall as [EchartsProps];
   return props.height;
 }
+
+test('matrix bar clicks filter both categorical dimensions and toggle the selected cell', async () => {
+  const setDataMask = jest.fn();
+  const datum = { value: [0, 0, 100], dimensionValues: ['Sep', 'A'] };
+  const { rerender } = render(
+    <EchartsTimeseries
+      {...defaultProps}
+      matrixDimensions={['month', 'shop']}
+      emitCrossFilters
+      setDataMask={setDataMask}
+    />,
+  );
+  let [chart] = mockEchart.mock.calls.at(-1) as [EchartsProps];
+  chart.eventHandlers!.click({ data: datum });
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [
+            { col: 'month', op: '==', val: 'Sep' },
+            { col: 'shop', op: '==', val: 'A' },
+          ],
+        },
+      }),
+    ),
+  );
+  rerender(
+    <EchartsTimeseries
+      {...defaultProps}
+      matrixDimensions={['month', 'shop']}
+      emitCrossFilters
+      setDataMask={setDataMask}
+      selectedValues={{ 0: JSON.stringify(datum.dimensionValues) }}
+    />,
+  );
+  [chart] = mockEchart.mock.calls.at(-1) as [EchartsProps];
+  chart.eventHandlers!.click({ data: datum });
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith({
+      extraFormData: { filters: [] },
+      filterState: { selectedValues: [] },
+    }),
+  );
+});
+
+test('matrix bar drill-down retains both raw dimensions and the temporal bucket grain', () => {
+  const onContextMenu = jest.fn();
+  render(
+    <EchartsTimeseries
+      {...defaultProps}
+      matrixDimensions={['date', 'shop']}
+      matrixTimeGrain="P1M"
+      onContextMenu={onContextMenu}
+    />,
+  );
+  const [chart] = mockEchart.mock.calls.at(-1) as [EchartsProps];
+  chart.eventHandlers!.contextmenu({
+    data: { value: [0, 0, 12], dimensionValues: [1725148800000, 'A'] },
+    event: { stop: jest.fn(), event: { clientX: 10, clientY: 20 } },
+  });
+  expect(onContextMenu).toHaveBeenCalledWith(
+    10,
+    20,
+    expect.objectContaining({
+      drillToDetail: [
+        { col: 'date', op: '==', val: 1725148800000, grain: 'P1M' },
+        { col: 'shop', op: '==', val: 'A' },
+      ],
+    }),
+  );
+});
 
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();
@@ -395,4 +482,181 @@ test('does not emit cross-filter when no dimensions and time-based X-axis', asyn
     await new Promise(resolve => setTimeout(resolve, 400));
     expect(setDataMaskMock).not.toHaveBeenCalled();
   }
+});
+
+test('clicking a series focuses the tooltip and does not emit a cross-filter', () => {
+  const onTooltipSeriesClick = jest.fn();
+  const setDataMask = jest.fn();
+  const propsWithClickFocus: TimeseriesChartTransformedProps = {
+    ...defaultProps,
+    formData: {
+      ...defaultFormData,
+      richTooltip: true,
+      clickToFocusTooltipSeries: true,
+    },
+    emitCrossFilters: true,
+    groupby: ['metric'],
+    labelMap: { 'Discount rate': ['Discount rate'] },
+    onTooltipSeriesClick,
+    setDataMask,
+  };
+
+  render(<EchartsTimeseries {...propsWithClickFocus} />);
+
+  const lastCall = mockEchart.mock.calls.at(-1);
+  expect(lastCall).toBeDefined();
+  const [props] = lastCall as [EchartsProps];
+  const clickHandler = props.eventHandlers?.click;
+
+  clickHandler?.({
+    componentType: 'series',
+    seriesName: 'Discount rate',
+    seriesIndex: 2,
+    dataIndex: 3,
+  });
+
+  expect(onTooltipSeriesClick).toHaveBeenCalledWith('Discount rate');
+  expect(mockDispatchAction).toHaveBeenNthCalledWith(1, { type: 'hideTip' });
+  expect(mockDispatchAction).toHaveBeenNthCalledWith(2, {
+    type: 'showTip',
+    seriesIndex: 2,
+    dataIndex: 3,
+  });
+  expect(setDataMask).not.toHaveBeenCalled();
+});
+
+test('keeps cross-filter clicks when rich tooltip is disabled', async () => {
+  const onTooltipSeriesClick = jest.fn();
+  const setDataMask = jest.fn();
+  const propsWithoutRichTooltip: TimeseriesChartTransformedProps = {
+    ...defaultProps,
+    formData: {
+      ...defaultFormData,
+      richTooltip: false,
+      clickToFocusTooltipSeries: true,
+    },
+    emitCrossFilters: true,
+    groupby: ['metric'],
+    labelMap: { 'Discount rate': ['Discount rate'] },
+    onTooltipSeriesClick,
+    setDataMask,
+  };
+
+  render(<EchartsTimeseries {...propsWithoutRichTooltip} />);
+
+  const lastCall = mockEchart.mock.calls.at(-1);
+  expect(lastCall).toBeDefined();
+  const [props] = lastCall as [EchartsProps];
+
+  props.eventHandlers?.click?.({
+    componentType: 'series',
+    seriesName: 'Discount rate',
+    seriesIndex: 2,
+    dataIndex: 3,
+  });
+
+  await waitFor(() => {
+    expect(setDataMask).toHaveBeenCalled();
+  });
+  expect(onTooltipSeriesClick).not.toHaveBeenCalled();
+  expect(mockDispatchAction).not.toHaveBeenCalled();
+});
+
+test.each([73, 74, undefined])(
+  'scopes the matrix viewport to chart, dashboard and row dimension (%s)',
+  dashboardId => {
+    render(
+      <EchartsTimeseries
+        {...defaultProps}
+        matrixDimensions={['snapshot_month', 'competitor']}
+        formData={{ ...defaultFormData, sliceId: 726, dashboardId }}
+      />,
+    );
+    expect(mockEchart.mock.calls.at(-1)?.[0].dataZoomStorageKey).toBe(
+      JSON.stringify([dashboardId ?? 'explore', 726, 'competitor']),
+    );
+  },
+);
+
+test('SKU ranking shares the existing private viewport restore and name-detail interaction', () => {
+  const onLegendStateChanged = jest.fn();
+  const sku =
+    'TL-极简圆12-1-11-圆柱-燕麦麻-水转印木纹-触摸-3D-1C3-1S-M66-D15-2307';
+  const key = `sku:${JSON.stringify(['kk_sku', sku])}`;
+  render(
+    <EchartsTimeseries
+      {...defaultProps}
+      formData={{
+        ...defaultFormData,
+        orientation: OrientationType.Horizontal,
+        sliceId: 839,
+        dashboardId: 87,
+      }}
+      xAxis={{ label: 'kk_sku', type: AxisType.Category }}
+      skuSelection={{
+        names: [key],
+        labels: { [key]: 'TL-极简圆12-1-11' },
+        values: { [key]: sku },
+        selected: { [key]: true },
+      }}
+      onLegendStateChanged={onLegendStateChanged}
+    />,
+  );
+  expect(mockEchart.mock.calls.at(-1)?.[0].dataZoomStorageKey).toBe(
+    JSON.stringify([87, 839, 'kk_sku']),
+  );
+  const click = mockEchart.mock.calls.at(-1)?.[0].eventHandlers?.click;
+  act(() => click?.({ componentType: 'yAxis', value: sku }));
+  expect(screen.getByLabelText('SKU完整名称')).toHaveTextContent(sku);
+  expect(screen.getByLabelText('SKU完整名称')).toHaveStyle({
+    position: 'absolute',
+    top: '100%',
+  });
+  expect(onLegendStateChanged).not.toHaveBeenCalled();
+});
+
+test('automatic ranking ignores old geometry and offers one selection entry', async () => {
+  const scope = JSON.stringify([87, 839, 'kk_sku']);
+  const storageKey = `echarts__sku_view:${JSON.stringify([1, scope])}`;
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      comfortable: true,
+      nameWidth: 55,
+      barThickness: 32,
+      range: true,
+    }),
+  );
+  render(
+    <EchartsTimeseries
+      {...defaultProps}
+      formData={{
+        ...defaultFormData,
+        orientation: OrientationType.Horizontal,
+        sliceId: 839,
+        dashboardId: 87,
+      }}
+      minCategoryHeight={32}
+      xAxis={{ label: 'kk_sku', type: AxisType.Category }}
+      skuSelection={{
+        names: ['key'],
+        values: { key: 'SKU1' },
+        labels: { key: 'SKU1' },
+        selected: { key: true },
+      }}
+    />,
+  );
+  expect(
+    screen.queryByRole('button', { name: '紧凑' }),
+  ).not.toBeInTheDocument();
+  expect(mockEchart.mock.calls.at(-1)?.[0].minCategoryHeight).toBe(32);
+  expect(mockEchart.mock.calls.at(-1)?.[0].echartOptions).toBe(
+    defaultProps.echartOptions,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '选择' }));
+  await waitFor(() =>
+    expect(screen.getByLabelText('SKU选择面板')).toBeVisible(),
+  );
+  expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+  localStorage.removeItem(storageKey);
 });

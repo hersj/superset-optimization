@@ -71,6 +71,8 @@ export default function transformProps(
     unsetFocusedFilter,
     setFilterActive,
     inputRef,
+    matchModeContainer: displaySettings?.matchModeContainer,
+    previewSearch: displaySettings?.previewSearch,
     filterBarOrientation: displaySettings?.filterBarOrientation,
     isOverflowingFilterBar: displaySettings?.isOverflowingFilterBar,
     clearAllTrigger,

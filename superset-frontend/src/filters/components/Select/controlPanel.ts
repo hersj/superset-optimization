@@ -25,6 +25,7 @@ import {
 import { DEFAULT_FORM_DATA } from './types';
 
 const {
+  allowFuzzyMatch,
   enableEmptyFilter,
   inverseSelection,
   multiSelect,
@@ -56,6 +57,20 @@ const config: ControlPanelConfig = {
       label: t('UI Configuration'),
       expanded: true,
       controlSetRows: [
+        [
+          {
+            name: 'allowFuzzyMatch',
+            config: {
+              type: 'CheckboxControl',
+              renderTrigger: true,
+              label: t('允许模糊匹配'),
+              default: allowFuzzyMatch,
+              description: t(
+                '控制该文本筛选器是否提供“包含”模式。关闭后仍可选择具体名称、全选和取消全选。',
+              ),
+            },
+          },
+        ],
         [
           {
             name: 'sortAscending',

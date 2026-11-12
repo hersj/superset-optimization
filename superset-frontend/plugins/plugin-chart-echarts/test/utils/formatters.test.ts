@@ -24,6 +24,7 @@ import {
 } from '@superset-ui/core';
 import {
   getPercentFormatter,
+  getTooltipTimeFormatter,
   getXAxisFormatter,
 } from '../../src/utils/formatters';
 
@@ -134,6 +135,20 @@ test('getXAxisFormatter time grain aware formatting should prevent problematic f
   });
 });
 
+test('getXAxisFormatter formats fiscal-year buckets as YYYY财年', () => {
+  const formatter = getXAxisFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.FISCAL_YEAR,
+  );
+
+  expect(
+    (formatter as TimeFormatter).format(new Date('2025-04-01T00:00:00')),
+  ).toEqual('2025财年');
+  expect(
+    (formatter as TimeFormatter).format(new Date('2026-01-01T00:00:00')),
+  ).toEqual('2025财年');
+});
+
 test('getXAxisFormatter time grain parameter should be passed correctly', () => {
   // Test that formatter with time grain is different from formatter without
   const formatterWithGrain = getXAxisFormatter(
@@ -179,3 +194,58 @@ test('getXAxisFormatter without time grain should use standard smart date behavi
 
   expect(standardResult).toBe(timeGrainResult);
 });
+
+test('getXAxisFormatter uses the Sellerfox Sunday-to-Saturday business week', () => {
+  const formatter = getXAxisFormatter(SMART_DATE_ID, 'P1W_SUN');
+
+  expect(
+    (formatter as TimeFormatter).format(new Date('2025-12-28T00:00:00+08:00')),
+  ).toBe('2026年第1周');
+  expect(
+    (formatter as TimeFormatter).format(new Date('2026-06-21T00:00:00+08:00')),
+  ).toBe('2026年第26周');
+});
+
+test('fiscal labels use the business timezone at the April boundary for axes and tooltips', () => {
+  const axisFormatter = getXAxisFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.FISCAL_YEAR,
+  ) as TimeFormatter;
+  const tooltipFormatter = getTooltipTimeFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.FISCAL_YEAR,
+  ) as TimeFormatter;
+  for (const formatter of [axisFormatter, tooltipFormatter]) {
+    expect(formatter(Date.UTC(2024, 3, 1))).toBe('2024财年');
+    expect(formatter(Date.UTC(2024, 2, 31, 15, 59, 59))).toBe('2023财年');
+    expect(formatter(Date.UTC(2024, 2, 31, 16))).toBe('2024财年');
+    expect(formatter(Date.UTC(2025, 3, 1))).toBe('2025财年');
+  }
+});
+
+test.each([
+  [
+    '2026-08-04T16:00:00Z',
+    '2026-08-12 : 2026-08-16',
+    '当前 2026-08-05 / 对比 2026-08-12',
+  ],
+  [
+    '2026-08-07T16:00:00Z',
+    '2026-08-12 : 2026-08-16',
+    '当前 — / 对比 2026-08-15',
+  ],
+  [
+    '2026-08-06T16:00:00Z',
+    '2026-08-12 : 2026-08-14',
+    '当前 2026-08-07 / 对比 —',
+  ],
+])(
+  'custom tooltip real-date header preserves a missing side at %s',
+  (instant, comparisonTimeRange, expected) => {
+    const formatter = getTooltipTimeFormatter(undefined, 'P1D', {
+      currentTimeRange: '2026-08-05 : 2026-08-08',
+      comparisonTimeRange,
+    });
+    expect(formatter(Date.parse(instant))).toContain(expected);
+  },
+);

@@ -25,13 +25,28 @@ import {
   TimeFilterPlugin,
   SelectFilterPlugin,
   RangeFilterPlugin,
+  CustomTimeFilterPlugin,
 } from 'src/filters/components';
 import fetchMock from 'fetch-mock';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import { FILTER_BAR_TEST_ID } from './utils';
-import FilterBar from '.';
+import FilterBar, {
+  AUTO_APPLY_DEBOUNCE_MS,
+  createDebouncedDataMaskApplier,
+  getAutoApplyDataMaskUpdates,
+  getPendingFilterState,
+  getDataMaskForRedux,
+  shouldAutoApplyDataMask,
+  shouldPublishAppliedDataMask,
+  shouldPublishDataMask,
+} from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
 import * as dataMaskActions from 'src/dataMask/actions';
+import dataMaskReducer from 'src/dataMask/reducer';
+import {
+  readPendingFilterState,
+  writePendingFilterState,
+} from 'src/dashboard/util/pendingFilterState';
 
 jest.useFakeTimers();
 
@@ -51,6 +66,7 @@ class MainPreset extends Preset {
         new TimeFilterPlugin().configure({ key: 'filter_time' }),
         new SelectFilterPlugin().configure({ key: 'filter_select' }),
         new RangeFilterPlugin().configure({ key: 'filter_range' }),
+        new CustomTimeFilterPlugin().configure({ key: 'filter_custom_time' }),
       ],
     });
   }
@@ -74,6 +90,258 @@ fetchMock.get('glob:*/api/v1/dataset/7', {
 // Cleanup between tests
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+describe('shouldPublishDataMask', () => {
+  test('does not publish the just-hydrated applied data mask again', () => {
+    const restoredDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    });
+
+    expect(shouldPublishDataMask(restoredDataMask, restoredDataMask)).toBe(
+      false,
+    );
+  });
+
+  test('publishes when the applied data mask changes after hydration', () => {
+    const restoredDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    });
+    const changedDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-b'] } },
+    });
+
+    expect(shouldPublishDataMask(changedDataMask, restoredDataMask)).toBe(true);
+  });
+
+  test('does not publish while filter bar initialization is still adopting hydrated state', () => {
+    const restoredDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    });
+
+    expect(
+      shouldPublishAppliedDataMask({
+        dataMaskText: restoredDataMask,
+        lastPublishedDataMaskText: '{}',
+        isInitialized: false,
+        hasPublishBaseline: true,
+      }),
+    ).toBe(false);
+  });
+
+  test('does not publish the first initialized data mask baseline', () => {
+    const restoredDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    });
+
+    expect(
+      shouldPublishAppliedDataMask({
+        dataMaskText: restoredDataMask,
+        lastPublishedDataMaskText: '{}',
+        isInitialized: true,
+        hasPublishBaseline: false,
+      }),
+    ).toBe(false);
+  });
+
+  test('publishes changed data masks after initialization baseline is established', () => {
+    const restoredDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    });
+    const changedDataMask = JSON.stringify({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-b'] } },
+    });
+
+    expect(
+      shouldPublishAppliedDataMask({
+        dataMaskText: changedDataMask,
+        lastPublishedDataMaskText: restoredDataMask,
+        isInitialized: true,
+        hasPublishBaseline: true,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('pending selection before automatic apply', () => {
+  test('restores a cleared keyword before auto apply or server save can run', () => {
+    localStorage.clear();
+    const id = 'NATIVE_FILTER-1';
+    const applied = {
+      [id]: {
+        id,
+        filterState: { value: ['old'], searchValue: 'old' },
+        extraFormData: {},
+      },
+    };
+    const cleared = {
+      filterState: { value: null, searchValue: '' },
+      extraFormData: {},
+    };
+    const apply = jest.fn();
+    const applier = createDebouncedDataMaskApplier(apply);
+    const pending = getPendingFilterState(
+      { ...applied, [id]: { ...cleared, id } },
+      applied,
+      new Set([id]),
+    );
+    writePendingFilterState(1, 87, 'same-url', JSON.stringify(pending));
+    applier.schedule(id, cleared);
+    expect(apply).not.toHaveBeenCalled();
+    expect(readPendingFilterState(1, 87, 'same-url')).toMatchObject({
+      [id]: { ...cleared, id },
+    });
+    expect(JSON.stringify(pending)).toBe(
+      JSON.stringify(
+        dataMaskReducer(
+          applied,
+          dataMaskActions.updateDataMasks({ [id]: cleared }),
+        ),
+      ),
+    );
+    applier.cancel();
+  });
+
+  test('keeps rapid choices in two filters and ignores out of scope drafts', () => {
+    const a = { id: 'a', filterState: { value: ['old'] }, extraFormData: {} };
+    const b = { id: 'b', filterState: { value: ['old'] }, extraFormData: {} };
+    const applied = { a, b };
+    const first = getPendingFilterState(
+      { a: { ...a, filterState: { value: ['new-a'] } }, b },
+      applied,
+      new Set(['a', 'b']),
+    );
+    const second = getPendingFilterState(
+      {
+        ...first,
+        b: { ...b, filterState: { value: ['new-b'] } },
+        outside: { id: 'outside', filterState: { value: ['ignored'] } },
+      },
+      applied,
+      new Set(['a', 'b']),
+    );
+    expect(second.a.filterState?.value).toEqual(['new-a']);
+    expect(second.b.filterState?.value).toEqual(['new-b']);
+    expect(second).not.toHaveProperty('outside');
+  });
+});
+
+describe('automatic filter apply batching', () => {
+  test('dispatches only the final selected data mask after the debounce window', () => {
+    const apply = jest.fn();
+    const applier = createDebouncedDataMaskApplier(
+      apply,
+      AUTO_APPLY_DEBOUNCE_MS,
+    );
+
+    applier.schedule('NATIVE_FILTER-1', {
+      filterState: { value: ['shop-a'] },
+      extraFormData: {
+        filters: [{ col: 'shop_name', op: 'IN', val: ['shop-a'] }],
+      },
+    });
+    applier.schedule('NATIVE_FILTER-1', {
+      filterState: { value: ['shop-b'] },
+      extraFormData: {
+        filters: [{ col: 'shop_name', op: 'IN', val: ['shop-b'] }],
+      },
+    });
+
+    jest.advanceTimersByTime(AUTO_APPLY_DEBOUNCE_MS - 1);
+    expect(apply).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(1);
+
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith([
+      [
+        'NATIVE_FILTER-1',
+        {
+          filterState: { value: ['shop-b'] },
+          extraFormData: {
+            filters: [{ col: 'shop_name', op: 'IN', val: ['shop-b'] }],
+          },
+        },
+      ],
+    ]);
+  });
+
+  test('does not auto apply restored or equivalent data masks', () => {
+    const selectedMask = {
+      id: 'NATIVE_FILTER-1',
+      filterState: { value: ['shop-a'], validateStatus: 'error' },
+      extraFormData: {
+        filters: [{ col: 'shop_name', op: 'IN', val: ['shop-a'] }],
+      },
+    } as any;
+    const appliedMask = {
+      id: 'NATIVE_FILTER-1',
+      filterState: { value: ['shop-a'] },
+      extraFormData: {
+        filters: [{ col: 'shop_name', op: 'IN', val: ['shop-a'] }],
+      },
+    } as any;
+
+    expect(getDataMaskForRedux(selectedMask)).toEqual(appliedMask);
+    expect(shouldAutoApplyDataMask(selectedMask, appliedMask)).toBe(false);
+  });
+
+  test('builds one bulk update payload from pending auto apply entries', () => {
+    const updates = getAutoApplyDataMaskUpdates(
+      [
+        [
+          'NATIVE_FILTER-1',
+          {
+            filterState: { value: ['shop-b'], validateStatus: 'error' },
+            extraFormData: {
+              filters: [{ col: 'shop_name', op: 'IN', val: ['shop-b'] }],
+            },
+          } as any,
+        ],
+        [
+          'NATIVE_FILTER-2',
+          {
+            filterState: { value: ['same'] },
+            extraFormData: {
+              filters: [{ col: 'country', op: 'IN', val: ['same'] }],
+            },
+          },
+        ],
+        [
+          'NATIVE_FILTER-out-of-scope',
+          {
+            filterState: { value: ['ignored'] },
+          },
+        ],
+      ],
+      {
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          filterState: { value: ['shop-a'] },
+          extraFormData: {
+            filters: [{ col: 'shop_name', op: 'IN', val: ['shop-a'] }],
+          },
+        },
+        'NATIVE_FILTER-2': {
+          id: 'NATIVE_FILTER-2',
+          filterState: { value: ['same'] },
+          extraFormData: {
+            filters: [{ col: 'country', op: 'IN', val: ['same'] }],
+          },
+        },
+      } as any,
+      new Set(['NATIVE_FILTER-1', 'NATIVE_FILTER-2']),
+    );
+
+    expect(updates).toEqual({
+      'NATIVE_FILTER-1': {
+        filterState: { value: ['shop-b'] },
+        extraFormData: {
+          filters: [{ col: 'shop_name', op: 'IN', val: ['shop-b'] }],
+        },
+      },
+    });
+  });
 });
 
 const getTestId = testWithId<string>(FILTER_BAR_TEST_ID, true);
@@ -471,9 +739,9 @@ test('FilterBar renders correctly when filter has complete extraFormData', async
   expect(screen.getByTestId(getTestId('filter-icon'))).toBeInTheDocument();
 });
 
-test('handleClearAll dispatches updateDataMask with value undefined for filter_select', async () => {
+test('handleClearAll dispatches one updateDataMasks payload with value undefined for filter_select', async () => {
   const filterId = 'NATIVE_FILTER-clear-select';
-  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const updateDataMasksSpy = jest.spyOn(dataMaskActions, 'updateDataMasks');
   const selectFilter = createFilter({
     id: filterId,
     name: 'Region',
@@ -518,19 +786,21 @@ test('handleClearAll dispatches updateDataMask with value undefined for filter_s
     userEvent.click(clearBtn);
   });
 
-  expect(updateDataMaskSpy).toHaveBeenCalledWith(filterId, {
-    filterState: { value: undefined },
-    extraFormData: {},
+  expect(updateDataMasksSpy).toHaveBeenCalledWith({
+    [filterId]: {
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
   });
-  updateDataMaskSpy.mockRestore();
+  updateDataMasksSpy.mockRestore();
 });
 
-test('handleClearAll dispatches updateDataMask with [null, null] for filter_range', async () => {
+test('handleClearAll dispatches one updateDataMasks payload with [null, null] for filter_range', async () => {
   fetchMock.post('glob:*/api/v1/chart/data', {
     result: [{ data: [{ min: 0, max: 100 }] }],
   });
   const filterId = 'NATIVE_FILTER-clear-range';
-  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const updateDataMasksSpy = jest.spyOn(dataMaskActions, 'updateDataMasks');
   const rangeFilter = createFilter({
     id: filterId,
     name: 'Age',
@@ -575,17 +845,19 @@ test('handleClearAll dispatches updateDataMask with [null, null] for filter_rang
     userEvent.click(clearBtn);
   });
 
-  expect(updateDataMaskSpy).toHaveBeenCalledWith(filterId, {
-    filterState: { value: [null, null] },
-    extraFormData: {},
+  expect(updateDataMasksSpy).toHaveBeenCalledWith({
+    [filterId]: {
+      filterState: { value: [null, null] },
+      extraFormData: {},
+    },
   });
-  updateDataMaskSpy.mockRestore();
+  updateDataMasksSpy.mockRestore();
 });
 
-test('handleClearAll only dispatches for filters present in dataMask', async () => {
+test('handleClearAll only includes filters present in dataMask', async () => {
   const idInMask = 'NATIVE_FILTER-has-value';
   const idNotInMask = 'NATIVE_FILTER-no-value';
-  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const updateDataMasksSpy = jest.spyOn(dataMaskActions, 'updateDataMasks');
   const filterInMask = createFilter({
     id: idInMask,
     name: 'A',
@@ -638,12 +910,19 @@ test('handleClearAll only dispatches for filters present in dataMask', async () 
     userEvent.click(clearBtn);
   });
 
-  expect(updateDataMaskSpy).toHaveBeenCalledTimes(1);
-  expect(updateDataMaskSpy).toHaveBeenCalledWith(idInMask, {
-    filterState: { value: undefined },
-    extraFormData: {},
+  expect(updateDataMasksSpy).toHaveBeenCalledTimes(1);
+  expect(updateDataMasksSpy).toHaveBeenCalledWith({
+    [idInMask]: {
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
   });
-  updateDataMaskSpy.mockRestore();
+  expect(updateDataMasksSpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      [idNotInMask]: expect.anything(),
+    }),
+  );
+  updateDataMasksSpy.mockRestore();
 });
 
 test('FilterBar Clear All only clears in-scope filters, not out-of-scope ones', async () => {
@@ -651,7 +930,7 @@ test('FilterBar Clear All only clears in-scope filters, not out-of-scope ones', 
   const outOfScopeRequiredFilterId = 'NATIVE_FILTER-out-of-scope-required';
   const outOfScopeNonRequiredFilterId =
     'NATIVE_FILTER-out-of-scope-non-required';
-  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const updateDataMasksSpy = jest.spyOn(dataMaskActions, 'updateDataMasks');
 
   const dashboardLayoutWithTabs = {
     ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
@@ -776,17 +1055,107 @@ test('FilterBar Clear All only clears in-scope filters, not out-of-scope ones', 
     userEvent.click(clearButton);
   });
 
-  // Verify only the in-scope filter was cleared, not the out-of-scope ones
-  const clearedFilterIds = updateDataMaskSpy.mock.calls.map(call => call[0]);
-  expect(clearedFilterIds).toContain(inScopeFilterId);
-  expect(clearedFilterIds).not.toContain(outOfScopeRequiredFilterId);
-  expect(clearedFilterIds).not.toContain(outOfScopeNonRequiredFilterId);
+  const clearedDataMasks = updateDataMasksSpy.mock.calls[0][0];
+  expect(Object.keys(clearedDataMasks)).toContain(inScopeFilterId);
+  expect(Object.keys(clearedDataMasks)).not.toContain(
+    outOfScopeRequiredFilterId,
+  );
+  expect(Object.keys(clearedDataMasks)).not.toContain(
+    outOfScopeNonRequiredFilterId,
+  );
 
   // Verify the in-scope filter was cleared with the correct value
-  expect(updateDataMaskSpy).toHaveBeenCalledWith(inScopeFilterId, {
-    filterState: { value: undefined },
-    extraFormData: {},
+  expect(updateDataMasksSpy).toHaveBeenCalledWith({
+    [inScopeFilterId]: {
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
   });
 
-  updateDataMaskSpy.mockRestore();
+  updateDataMasksSpy.mockRestore();
+});
+
+test.each([
+  ['error', '2026-08-17', '2026-08-05', true],
+  [undefined, '2026-08-05', '2026-08-17', false],
+])(
+  'pending chart customization cannot bypass CustomTime validation %s',
+  (validateStatus, comparisonStartDate, comparisonEndDate, disabled) => {
+    const filterId = 'NATIVE_FILTER-custom-period-validation';
+    const range = '2026-10-01 : 2026-10-14';
+    const dataMask = {
+      ...createDataMask(filterId, range, {
+        custom_form_data: { custom_period_comparison: null },
+      }),
+      filterState: {
+        value: range,
+        grain: 'day',
+        customComparisonMode: 'custom',
+        comparisonStartDate,
+        comparisonEndDate,
+        validateStatus,
+      },
+    };
+    const filter = createFilter({
+      id: filterId,
+      filterType: 'filter_custom_time',
+      targets: [{ datasetId: 7, column: { name: 'Column A' } }],
+      controlValues: { enableCustomComparison: true, defaultGrain: 'day' },
+      defaultDataMask: dataMask,
+    });
+    const state = createStateWithFilter(filter, dataMask, {
+      pendingChartCustomizations: {
+        pending: {
+          id: 'pending',
+          type: 'CHART_CUSTOMIZATION',
+          name: 'Pending chart control',
+          removed: false,
+        },
+      },
+    });
+    renderFilterBar(createClosedBarProps(), state);
+    const apply = screen.getByTestId(getTestId('apply-button'));
+    expect(apply).toHaveProperty('disabled', disabled);
+    const updateSpy = jest.spyOn(dataMaskActions, 'updateDataMasks');
+    if (disabled) userEvent.click(apply);
+    expect(updateSpy).not.toHaveBeenCalled();
+    updateSpy.mockRestore();
+  },
+);
+
+test('an invalid custom period keeps the last valid query and pending refresh memory', () => {
+  const applied = {
+    time: {
+      id: 'time',
+      filterState: {
+        value: '2026-10-01 : 2026-11-01',
+        customComparisonMode: 'custom',
+      },
+      extraFormData: { time_compare: ['2025-10-01 : 2025-11-01'] },
+    },
+  } as any;
+  const invalid = {
+    filterState: {
+      value: '2026-10-01 : 2026-11-01',
+      customComparisonMode: 'custom',
+      comparisonStartDate: '2025-10-05',
+      comparisonEndDate: '2025-10-01',
+      validateStatus: 'error',
+    },
+    extraFormData: {
+      time_compare: ['1 month ago'],
+      custom_form_data: { custom_period_comparison: null },
+    },
+  } as any;
+  expect(shouldAutoApplyDataMask(invalid, applied.time)).toBe(false);
+  expect(
+    getAutoApplyDataMaskUpdates(
+      [['time', invalid]],
+      applied,
+      new Set(['time']),
+    ),
+  ).toEqual({});
+  expect(
+    getPendingFilterState({ time: invalid }, applied, new Set(['time'])),
+  ).toEqual(applied);
 });

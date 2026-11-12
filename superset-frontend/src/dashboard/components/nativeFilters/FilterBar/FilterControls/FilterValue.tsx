@@ -38,6 +38,7 @@ import {
   QueryFormData,
   SuperChart,
   ClientErrorObject,
+  ErrorTypeEnum,
   getClientErrorObject,
   isChartCustomization,
 } from '@superset-ui/core';
@@ -49,6 +50,8 @@ import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import { Loading, Constants, Flex } from '@superset-ui/core/components';
 import { waitForAsyncData } from 'src/middleware/asyncEvent';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import { useChartLayoutItems } from 'src/dashboard/util/useChartLayoutItems';
+import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
 import {
   onFiltersRefreshSuccess,
   setDirectPathToChild,
@@ -60,9 +63,19 @@ import {
 import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import { dispatchHoverAction, dispatchFocusAction } from './utils';
 import { FilterControlProps } from './types';
-import { getFormData } from '../../utils';
+import { getFormData, mergeExtraFormData } from '../../utils';
 import { useFilterDependencies, useTransitiveParentIds } from './state';
 import { useFilterOutlined } from '../useFilterOutlined';
+import {
+  getCascadeFilterOptions,
+  getCascadeComparisonContext,
+  isCascadeFilter,
+} from './cascadeFilterOptions';
+import {
+  NativeFilterDependencyError,
+  resolveNativeFilterDependencies,
+} from './nativeFilterDependencies';
+import type { NativeFilterDependencyResult } from './nativeFilterDependencies';
 
 const HEIGHT = 32;
 
@@ -84,6 +97,76 @@ const StyledDiv = styled.div<{
 
 const queriesDataPlaceholder = [{ data: [{}] }];
 
+const getNativeFilterDependencyError = (
+  message: string,
+): ClientErrorObject => ({
+  error: message,
+  errors: [
+    {
+      error_type: ErrorTypeEnum.GENERIC_BACKEND_ERROR,
+      extra: null,
+      level: 'error',
+      message,
+    },
+  ],
+});
+
+export const shouldStartFilterOptionsRequest = ({
+  isRefreshing,
+  formDataChanged,
+  ownStateChanged,
+  shouldRefresh,
+  shouldLoadOptions = true,
+  hasLoadedOptions = true,
+}: {
+  isRefreshing: boolean;
+  formDataChanged: boolean;
+  ownStateChanged: boolean;
+  shouldRefresh: boolean;
+  shouldLoadOptions?: boolean;
+  hasLoadedOptions?: boolean;
+}) =>
+  shouldLoadOptions &&
+  (formDataChanged ||
+    ownStateChanged ||
+    (!hasLoadedOptions && !isRefreshing) ||
+    (shouldRefresh && !isRefreshing));
+
+export const shouldLoadFilterOptions = ({
+  defaultToFirstItem,
+  hasLoadedOptions,
+  isFilterActive,
+  isBatchableFilter = false,
+  isRangeFilter = false,
+  isTimeFilter = false,
+}: {
+  defaultToFirstItem: boolean;
+  hasLoadedOptions: boolean;
+  isFilterActive: boolean;
+  isBatchableFilter?: boolean;
+  isRangeFilter?: boolean;
+  isTimeFilter?: boolean;
+}) =>
+  defaultToFirstItem ||
+  hasLoadedOptions ||
+  isFilterActive ||
+  isBatchableFilter ||
+  isRangeFilter ||
+  isTimeFilter;
+
+export const shouldApplyFilterOptionsRequestResult = ({
+  requestId,
+  currentRequestId,
+  requestDashboardId,
+  currentDashboardId,
+}: {
+  requestId: number;
+  currentRequestId: number;
+  requestDashboardId: number;
+  currentDashboardId: number;
+}) =>
+  requestId === currentRequestId && requestDashboardId === currentDashboardId;
+
 const useShouldFilterRefresh = () => {
   const isDashboardRefreshing = useSelector<RootState, boolean>(
     state => state.dashboardState.isRefreshing,
@@ -98,6 +181,20 @@ const useShouldFilterRefresh = () => {
 
 export type FilterValueProps = FilterControlProps;
 
+/*
+ * 功能审计（可重写规格）：filter_select 的自定义时间隐式级联
+ * - 功能目的与触发方式：filter_select 首次加载、父筛选器变化、看板刷新或自定义时间筛选器变化时，自动把适用的 filter_custom_time 作为时间父级。
+ * - 输入契约：读取当前 FilterBar 的 filter、按 filterId 的 dataMaskSelected、initializedFilters、nativeFilters、当前看板 chart scope 与 chart→dataset 映射；时间范围必须来自有效字符串或 TEMPORAL_RANGE.val。
+ * - 输出契约：ready 时向级联接口和图表数据请求传递同一个顶层 time_range；unconfigured 时保持旧请求；pending、invalid、conflict 时显示可观察错误并且不发起任一数据请求。
+ * - 处理流程：先由共享 resolver 按目标数据集及既有 scope 判断适用父级，再按每个父级自身 ID 判断 hydrate，生成 effectiveDependencies，最后才决定 cascade 或普通 chart data 请求。
+ * - 业务规则：已 hydrate 的父级只读当前值，清空/非法不得恢复默认；未 hydrate 才允许使用自身 defaultDataMask；多个有效范围必须一致；TEMPORAL_RANGE 不进入 applied_filters；无适用父级才省略时间范围。
+ * - 状态与副作用：只更新当前 FilterValue 的加载、选项和错误状态；正常网络错误保留既有 chart fallback，但必须继续携带已解析时间范围；依赖错误不得 fallback 为全历史。
+ * - 外部依赖：现有 Redux FilterBar 状态、scope helper、slice datasource、getCascadeFilterOptions、getChartDataRequest 和 SuperChart；不写数据库、看板配置、localStorage 或新增状态层。
+ * - 异常与边界：scope、chart 映射或 hydrate 未就绪，以及用户清空、非法或多父级冲突，均停止请求；依赖恢复为合法值后重新计算并请求，过期请求结果仍按现有 dashboard/request guard 丢弃。
+ * - 不变量与约束：每个图表和 child 独立；右上角时间/展示开关只触发重新计算，不改变既有图例或父级状态；无时间对比混合图继续使用原有依赖行为。
+ * - 验证方式：FilterValue.test.ts 的组件回归覆盖阻断、恢复和 time_range；nativeFilterDependencies.test.ts 覆盖 scope/hydrate；cascadeFilterOptions.test.ts 覆盖最终 payload。
+ */
+
 const FilterValue: FC<FilterValueProps> = ({
   dataMaskSelected,
   filter,
@@ -105,12 +202,15 @@ const FilterValue: FC<FilterValueProps> = ({
   inView = true,
   showOverflow,
   parentRef,
+  isFilterActive = false,
   setFilterActive,
   orientation = FilterBarOrientation.Vertical,
   overflow = false,
   validateStatus,
   clearAllTrigger,
   onClearAllComplete,
+  initializedFilters,
+  matchModeContainer,
 }) => {
   const { id, targets, filterType } = filter;
   const isCustomization = isChartCustomization(filter);
@@ -134,7 +234,30 @@ const FilterValue: FC<FilterValueProps> = ({
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,
   );
-
+  const nativeFilters = useSelector<RootState, Record<string, any>>(
+    state => state.nativeFilters.filters,
+  );
+  const comparisonEnabled = useSelector<RootState, boolean>(
+    state =>
+      state.dashboardState.dashboardChartControls?.timeCompareEnabled ?? true,
+  );
+  // 级联请求只使用当前看板 Redux 中已加载的 slice datasource_id；映射未就绪时由共享依赖 resolver 拒绝不明确的 scope。
+  const sliceEntities = useSelector(
+    (state: RootState) => state.sliceEntities.slices,
+  );
+  const chartDatasetIds = useMemo(
+    () =>
+      Object.entries(sliceEntities).reduce<Record<number, number>>(
+        (result, [chartId, slice]) => {
+          if (slice?.datasource_id !== undefined) {
+            result[Number(chartId)] = slice.datasource_id;
+          }
+          return result;
+        },
+        {},
+      ),
+    [sliceEntities],
+  );
   const [error, setError] = useState<ClientErrorObject>();
   const [formData, setFormData] = useState<Partial<QueryFormData>>({
     inView: false,
@@ -149,9 +272,60 @@ const FilterValue: FC<FilterValueProps> = ({
   }: Partial<{ datasetId: number; column: { name?: string } }> = target || {};
   const groupby = column?.name;
   const hasDataSource = !!datasetId;
+
+  const chartIds = useChartIds();
+  const chartLayoutItems = useChartLayoutItems();
+  const implicitTimeDependency = useMemo<NativeFilterDependencyResult>(() => {
+    if (filterType !== 'filter_select' || datasetId === undefined) {
+      return { status: 'unconfigured', timeFilterIds: [] };
+    }
+    return resolveNativeFilterDependencies({
+      datasetId,
+      childFilterId: id,
+      nativeFilters,
+      dataMaskSelected,
+      initializedFilters,
+      chartDatasetIds,
+      chartIds,
+      chartLayoutItems,
+    });
+  }, [
+    filterType,
+    datasetId,
+    id,
+    nativeFilters,
+    dataMaskSelected,
+    initializedFilters,
+    chartDatasetIds,
+    chartIds,
+    chartLayoutItems,
+  ]);
+  const effectiveDependencies = useMemo(
+    () =>
+      mergeExtraFormData(dependencies, implicitTimeDependency.extraFormData),
+    [dependencies, implicitTimeDependency.extraFormData],
+  );
+  const isImplicitTimeDependencyBlocked =
+    filterType === 'filter_select' &&
+    implicitTimeDependency.status !== 'ready' &&
+    implicitTimeDependency.status !== 'unconfigured';
+
   const [isLoading, setIsLoading] = useState<boolean>(hasDataSource);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [previewSearch, setPreviewSearch] = useState<string>();
+  const [hasLoadedOptions, setHasLoadedOptions] = useState(!hasDataSource);
+  const requestIdRef = useRef(0);
+  const searchControllerRef = useRef<AbortController>();
+  const comparisonContextRef = useRef('{}');
+  const dashboardIdRef = useRef(dashboardId);
   const dispatch = useDispatch();
+  useEffect(
+    () => () => {
+      requestIdRef.current += 1;
+      searchControllerRef.current?.abort();
+    },
+    [],
+  );
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
 
@@ -168,6 +342,22 @@ const FilterValue: FC<FilterValueProps> = ({
   }, [hasDeps]);
 
   useEffect(() => {
+    dashboardIdRef.current = dashboardId;
+  }, [dashboardId]);
+
+  useEffect(() => {
+    requestIdRef.current += 1;
+    setIsRefreshing(false);
+    setIsLoading(hasDataSource);
+    setHasLoadedOptions(!hasDataSource);
+    setPreviewSearch(undefined);
+    setState([]);
+    setError(undefined);
+    setFormData({ inView: false });
+    setOwnState({});
+  }, [dashboardId, hasDataSource, id]);
+
+  useEffect(() => {
     if (!inViewFirstTime && inView) {
       setInViewFirstTime(true);
     }
@@ -180,7 +370,7 @@ const FilterValue: FC<FilterValueProps> = ({
     const newFormData = getFormData({
       ...filter,
       datasetId,
-      dependencies,
+      dependencies: effectiveDependencies,
       groupby,
       adhoc_filters: adhocFilters,
       time_range: timeRange,
@@ -188,6 +378,54 @@ const FilterValue: FC<FilterValueProps> = ({
       dashboardId,
     });
     const filterOwnState = filter.dataMask?.ownState || {};
+
+    if (isImplicitTimeDependencyBlocked) {
+      searchControllerRef.current?.abort();
+      // A valid restore must reload even when its query matches the last success.
+      comparisonContextRef.current = '';
+      // Blocking a dependency also invalidates requests already in flight.
+      requestIdRef.current += 1;
+      setFormData(newFormData);
+      setOwnState(filterOwnState);
+      setState([]);
+      setError(
+        getNativeFilterDependencyError(
+          implicitTimeDependency.message ??
+            'Applicable dashboard time filter is not ready',
+        ),
+      );
+      handleFilterLoadFinish();
+      return;
+    }
+
+    let comparisonContext: ReturnType<typeof getCascadeComparisonContext>;
+    try {
+      comparisonContext = getCascadeComparisonContext(
+        nativeFilters,
+        dataMaskSelected,
+        implicitTimeDependency,
+        comparisonEnabled,
+      );
+    } catch (comparisonError) {
+      comparisonContextRef.current = '';
+      requestIdRef.current += 1;
+      setError(
+        getNativeFilterDependencyError(
+          comparisonError instanceof Error
+            ? comparisonError.message
+            : String(comparisonError),
+        ),
+      );
+      handleFilterLoadFinish();
+      return;
+    }
+    const comparisonKey = JSON.stringify(comparisonContext);
+    const hasComparisonContext = Boolean(
+      comparisonContext.comparison_time_ranges?.length ||
+      comparisonContext.time_offsets?.length,
+    );
+
+
     if (transitiveParentIds.length) {
       // Prevent unnecessary backend requests by validating ancestor filter
       // selections first. We walk the full transitive ancestor chain (not just
@@ -229,73 +467,243 @@ const FilterValue: FC<FilterValueProps> = ({
       othValue: Partial<QueryFormData>,
       key: string,
     ) => (key === 'url_params' ? true : undefined);
+    const formDataChanged =
+      !isEqualWith(formData, newFormData, customizer) ||
+      comparisonContextRef.current !== comparisonKey;
+    const ownStateChanged = !isEqual(ownState, filterOwnState);
+    const isContainsSearch =
+      newFormData.allowFuzzyMatch !== false &&
+      filter.dataMask?.filterState?.matchMode === 'contains';
+    const isBatchableFilter =
+      (!filterOwnState.search || isContainsSearch || hasComparisonContext) &&
+      isCascadeFilter(
+        dashboardId,
+        datasetId,
+        filterType,
+        groupby,
+        nativeFilters,
+      );
+    const defaultToFirstItem = Boolean(
+      newFormData.defaultToFirstItem &&
+      filter.dataMask?.filterState?.value === undefined &&
+      !clearAllTrigger,
+    );
+    const shouldLoadOptions = shouldLoadFilterOptions({
+      defaultToFirstItem,
+      hasLoadedOptions,
+      isFilterActive,
+      isBatchableFilter,
+      isRangeFilter: filterType === 'filter_range',
+      isTimeFilter: filterType === 'filter_custom_time',
+    });
+    if (!shouldLoadOptions) {
+      if (formDataChanged) {
+        setFormData(newFormData);
+      }
+      if (ownStateChanged) {
+        setOwnState(filterOwnState);
+      }
+      setIsLoading(false);
+      return;
+    }
     if (
-      !isRefreshing &&
-      (!isEqualWith(formData, newFormData, customizer) ||
-        !isEqual(ownState, filterOwnState) ||
-        shouldRefresh)
+      shouldStartFilterOptionsRequest({
+        isRefreshing,
+        formDataChanged,
+        ownStateChanged: filterType !== 'filter_custom_time' && ownStateChanged,
+        shouldRefresh,
+        shouldLoadOptions,
+        hasLoadedOptions,
+      })
     ) {
       setFormData(newFormData);
       setOwnState(filterOwnState);
       if (!hasDataSource) {
         return;
       }
+      // The dependency is valid now; a pending request must not show its old error.
+      setError(undefined);
       setIsRefreshing(true);
-      getChartDataRequest({
-        formData: newFormData,
-        force: shouldRefresh,
-        ownState: filterOwnState,
-      })
-        .then(({ response, json }) => {
-          if (isFeatureEnabled(FeatureFlag.GlobalAsyncQueries)) {
-            // deal with getChartDataRequest transforming the response data
-            const result = 'result' in json ? json.result[0] : json;
-            if (response.status === 200) {
-              setState([result as ChartDataResponseResult]);
-              handleFilterLoadFinish();
-            } else if (response.status === 202) {
-              waitForAsyncData(result as Parameters<typeof waitForAsyncData>[0])
-                .then((asyncResult: ChartDataResponseResult[]) => {
-                  setState(asyncResult);
-                  handleFilterLoadFinish();
-                })
-                .catch((error: Response) => {
-                  getClientErrorObject(error).then(clientErrorObject => {
-                    setError(clientErrorObject);
-                    handleFilterLoadFinish();
-                  });
-                });
-            } else {
-              throw new Error(
-                `Received unexpected response status (${response.status}) while fetching chart data`,
-              );
-            }
-          } else {
-            setState(json.result as ChartDataResponseResult[]);
-            setError(undefined);
-            handleFilterLoadFinish();
-          }
-        })
-        .catch((error: Response) => {
-          getClientErrorObject(error).then(clientErrorObject => {
-            setError(clientErrorObject);
-            handleFilterLoadFinish();
-          });
+      setHasLoadedOptions(true);
+      comparisonContextRef.current = comparisonKey;
+      const requestId = requestIdRef.current + 1;
+      requestIdRef.current = requestId;
+      searchControllerRef.current?.abort();
+      const searchController = filterOwnState.search
+        ? new AbortController()
+        : undefined;
+      searchControllerRef.current = searchController;
+      const requestDashboardId = dashboardId;
+      const isCurrentRequest = () =>
+        shouldApplyFilterOptionsRequestResult({
+          requestId,
+          currentRequestId: requestIdRef.current,
+          requestDashboardId,
+          currentDashboardId: dashboardIdRef.current,
         });
+      const finishCurrentRequest = () => {
+        if (isCurrentRequest()) {
+          setPreviewSearch(filterOwnState.search);
+          handleFilterLoadFinish();
+        }
+      };
+
+      const loadChartData = () =>
+        getChartDataRequest({
+          formData: newFormData,
+          force: shouldRefresh || filterType === 'filter_custom_time',
+          ownState: filterOwnState,
+          requestParams: searchController
+            ? { signal: searchController.signal }
+            : undefined,
+        })
+          .then(({ response, json }) => {
+            if (!isCurrentRequest()) {
+              return;
+            }
+            if (isFeatureEnabled(FeatureFlag.GlobalAsyncQueries)) {
+              // deal with getChartDataRequest transforming the response data
+              const result = 'result' in json ? json.result[0] : json;
+              if (response.status === 200) {
+                setState([result as ChartDataResponseResult]);
+                finishCurrentRequest();
+              } else if (response.status === 202) {
+                waitForAsyncData(
+                  result as Parameters<typeof waitForAsyncData>[0],
+                )
+                  .then((asyncResult: ChartDataResponseResult[]) => {
+                    if (!isCurrentRequest()) {
+                      return;
+                    }
+                    setState(asyncResult);
+                    finishCurrentRequest();
+                  })
+                  .catch((error: Response) => {
+                    if (!isCurrentRequest()) {
+                      return;
+                    }
+                    getClientErrorObject(error).then(clientErrorObject => {
+                      if (!isCurrentRequest()) {
+                        return;
+                      }
+                      setError(clientErrorObject);
+                      finishCurrentRequest();
+                    });
+                  });
+              } else {
+                throw new Error(
+                  `Received unexpected response status (${response.status}) while fetching chart data`,
+                );
+              }
+            } else {
+              setState(json.result as ChartDataResponseResult[]);
+              setError(undefined);
+              finishCurrentRequest();
+            }
+          })
+          .catch((error: Response) => {
+            if (!isCurrentRequest()) {
+              return;
+            }
+            getClientErrorObject(error).then(clientErrorObject => {
+              if (!isCurrentRequest()) {
+                return;
+              }
+              setError(clientErrorObject);
+              finishCurrentRequest();
+            });
+          });
+
+      if (isBatchableFilter) {
+        getCascadeFilterOptions(
+          dashboardId,
+          datasetId as number,
+          nativeFilters,
+          dataMaskSelected,
+          chartDatasetIds,
+          {
+            childFilterId: id,
+            signal: searchController?.signal,
+            comparisonEnabled,
+            initializedFilters,
+            chartIds,
+            chartLayoutItems,
+            ...((isContainsSearch || hasComparisonContext) &&
+            filterOwnState.search
+              ? {
+                  search: {
+                    column: groupby as string,
+                    value: filterOwnState.search,
+                  },
+                }
+              : {}),
+          },
+        )
+          .then(result => {
+            if (!isCurrentRequest()) {
+              return undefined;
+            }
+            const columnResult = result[groupby as string];
+            if (!columnResult) {
+              if (hasComparisonContext)
+                throw new Error(
+                  'Comparison filter options response is incomplete',
+                );
+              return loadChartData();
+            }
+            setState([columnResult]);
+            setError(undefined);
+            finishCurrentRequest();
+            return undefined;
+          })
+          .catch(error => {
+            if (!isCurrentRequest()) {
+              return undefined;
+            }
+            if (
+              error instanceof NativeFilterDependencyError ||
+              hasComparisonContext
+            ) {
+              if (error instanceof NativeFilterDependencyError) setState([]);
+              setError(
+                getNativeFilterDependencyError(
+                  error instanceof Error ? error.message : String(error),
+                ),
+              );
+              finishCurrentRequest();
+              return undefined;
+            }
+            return loadChartData();
+          });
+      } else {
+        loadChartData();
+      }
     }
   }, [
     inViewFirstTime,
+    dashboardId,
     dependencies,
+    effectiveDependencies,
+    implicitTimeDependency,
+    isImplicitTimeDependencyBlocked,
+    comparisonEnabled,
     datasetId,
     groupby,
     handleFilterLoadFinish,
     filter,
     hasDataSource,
+    hasLoadedOptions,
+    isFilterActive,
     isRefreshing,
     shouldRefresh,
     dataMaskSelected,
     setHasDepsFilterValue,
     transitiveParentIds,
+    nativeFilters,
+    chartDatasetIds,
+    initializedFilters,
+    chartIds,
+    chartLayoutItems,
   ]);
 
   useEffect(() => {
@@ -384,14 +792,24 @@ const FilterValue: FC<FilterValueProps> = ({
     () => ({
       filterBarOrientation: orientation,
       isOverflowingFilterBar: overflow,
+      matchModeContainer,
+      previewSearch,
     }),
-    [orientation, overflow],
+    [orientation, overflow, matchModeContainer, previewSearch],
   );
 
-  if (error) {
+  const queryError =
+    error ||
+    (filterType === 'filter_custom_time' &&
+    hasDataSource &&
+    state.length > 0 &&
+    state[0].data?.[0]?.[groupby as string] == null
+      ? getNativeFilterDependencyError('数据集中没有可用日期，请核对日期来源。')
+      : undefined);
+  if (queryError) {
     return (
       <ErrorMessageWithStackTrace
-        error={error.errors?.[0]}
+        error={queryError.errors?.[0]}
         compact
         fallback={
           <ErrorAlert

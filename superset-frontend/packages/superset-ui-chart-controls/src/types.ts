@@ -489,6 +489,7 @@ export type ConditionalFormattingConfig = {
   targetValueRight?: number;
   column?: string;
   colorScheme?: string;
+  customColor?: string;
   toAllRow?: boolean;
   toTextColor?: boolean;
   useGradient?: boolean;
@@ -669,6 +670,7 @@ export interface ServerPaginationData {
 }
 
 export type TableColumnConfig = {
+  displayOrder?: number;
   d3NumberFormat?: string;
   d3SmallNumberFormat?: string;
   d3TimeFormat?: string;

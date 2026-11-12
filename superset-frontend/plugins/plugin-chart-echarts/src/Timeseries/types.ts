@@ -21,6 +21,8 @@ import {
   AnnotationLayer,
   AxisType,
   ContributionType,
+  DataRecordValue,
+  QueryFormColumn,
   QueryFormData,
   QueryFormMetric,
   TimeFormatter,
@@ -35,6 +37,8 @@ import {
   StackType,
   TitleFormData,
 } from '../types';
+import type { LegendGroupMetadata } from '../utils/series';
+import type { SkuSelection } from '../utils/skuLabels';
 
 export enum OrientationType {
   Vertical = 'vertical',
@@ -58,6 +62,8 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   timeShiftColor?: boolean;
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
+  hideZeroRows?: boolean;
+  hideNullRows?: boolean;
   forecastPeriods: number;
   forecastInterval: number;
   forecastSeasonalityDaily: null;
@@ -99,6 +105,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   percentageThreshold: number;
   colorByPrimaryAxis?: boolean;
   orientation?: OrientationType;
+  yAxisDimension?: QueryFormColumn;
 } & LegendFormData &
   TitleFormData;
 
@@ -111,6 +118,10 @@ export type TimeseriesChartTransformedProps =
     ContextMenuTransformedProps &
     CrossFilterTransformedProps & {
       legendData?: OptionName[];
+      legendGroups?: LegendGroupMetadata;
+      comparisonGroups?: LegendGroupMetadata;
+      skuSelection?: SkuSelection;
+      minCategoryHeight?: number;
       isRefreshing?: boolean;
       xValueFormatter: TimeFormatter | StringConstructor;
       xAxis: {
@@ -118,4 +129,12 @@ export type TimeseriesChartTransformedProps =
         type: AxisType;
       };
       onFocusedSeries: (series: string | null) => void;
+      onTooltipSeriesClick: (series: string) => void;
+      matrixDimensions?: [QueryFormColumn, QueryFormColumn];
+      matrixTimeGrain?: TimeGranularity;
     };
+
+export interface MatrixBarDatum {
+  value: [number, number, number];
+  dimensionValues: [DataRecordValue, DataRecordValue];
+}

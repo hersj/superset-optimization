@@ -17,7 +17,8 @@
  * under the License.
  */
 /* eslint-disable camelcase */
-import { JsonObject } from '@superset-ui/core';
+import { JsonObject, PersonalChartSort } from '@superset-ui/core';
+import { SET_CHART_SORTS, SET_CHART_SORT } from '../actions/chartSorts';
 import {
   ADD_SLICE,
   ON_CHANGE,
@@ -55,7 +56,12 @@ import {
   REMOVE_CHART_STATE,
   RESTORE_CHART_STATES,
   CLEAR_ALL_CHART_STATES,
+  SET_DASHBOARD_CHART_CONTROLS,
 } from '../actions/dashboardState';
+import {
+  SET_CHART_ROW_LIMITS,
+  SET_CHART_ROW_LIMIT,
+} from '../actions/chartRowLimits';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 import {
   SET_AUTO_REFRESH_STATUS,
@@ -66,7 +72,24 @@ import {
   SET_AUTO_REFRESH_FETCH_START_TIME,
   SET_AUTO_REFRESH_PAUSE_ON_INACTIVE_TAB,
 } from '../actions/autoRefresh';
+import {
+  REMOVE_PERSONAL_CHART_LAYOUT,
+  SET_PIVOT_TEMPLATE_LIBRARY,
+  type PivotTemplateLibrary,
+  REMOVE_PERSONAL_CHART_TEMPLATE,
+  SET_PERSONAL_CHART_TEMPLATE_ACTIVE_SLOT,
+  SET_DASHBOARD_PIVOT_LAYOUT,
+  SET_PERSONAL_CHART_LAYOUTS,
+  SET_PERSONAL_CHART_TEMPLATES,
+  UPSERT_PERSONAL_CHART_LAYOUT,
+  UPSERT_PERSONAL_CHART_TEMPLATE,
+  type PersonalChartTemplate,
+  type PersonalChartTemplateSelection,
+  type PersonalChartTemplatesMap,
+} from '../actions/personalChartLayout';
 import { AutoRefreshStatus, ERROR_THRESHOLD_COUNT } from '../types/autoRefresh';
+import type { DashboardChartControls } from '../types';
+import { resolveDashboardChartControls } from '../util/charts/getDashboardChartControls';
 
 interface ChartStateEntry {
   chartId: number;
@@ -105,6 +128,22 @@ interface DashboardStateShape {
   overwriteConfirmMetadata?: JsonObject;
   nativeFiltersBarOpen?: boolean;
   chartStates?: Record<string, ChartStateEntry>;
+  dashboardChartControls?: DashboardChartControls;
+  chartRowLimits?: Record<string, number> | null;
+  chartSorts?: Record<string, PersonalChartSort> | null;
+  personalChartLayouts?: Record<string, JsonObject>;
+  pivotTemplateLibrary?: PivotTemplateLibrary | null;
+  personalChartTemplates?: Record<
+    string,
+    import('../actions/personalChartLayout').PersonalChartTemplate[]
+  >;
+  personalChartTemplateActiveSlots?: Record<
+    string,
+    PersonalChartTemplateSelection
+  >;
+  dashboardPivotLayout?:
+    | import('../actions/personalChartLayout').PersonalChartLayout
+    | null;
   css?: string;
   preselectNativeFilters?: JsonObject;
   autoRefreshStatus?: AutoRefreshStatus;
@@ -147,6 +186,18 @@ interface DashboardStateAction {
   chartState?: JsonObject;
   lastModified?: number;
   chartStates?: Record<string, ChartStateEntry>;
+  dashboardChartControls?: DashboardChartControls;
+  rowLimits?: Record<string, number> | null;
+  sorts?: Record<string, PersonalChartSort> | null;
+  sort?: PersonalChartSort | null;
+  rowLimit?: number | null;
+  layouts?: Record<string, JsonObject>;
+  layout?: JsonObject;
+  templates?: PersonalChartTemplatesMap;
+  library?: PivotTemplateLibrary | null;
+  initialize?: boolean;
+  template?: PersonalChartTemplate;
+  slot?: PersonalChartTemplateSelection;
   status?: string;
   isPaused?: boolean;
   isPausedByTab?: boolean;
@@ -170,10 +221,33 @@ export default function dashboardStateReducer(
   action: DashboardStateAction,
 ): DashboardStateShape {
   const actionHandlers: Record<string, () => DashboardStateShape> = {
+    [SET_CHART_SORTS](): DashboardStateShape {
+      return { ...state, chartSorts: action.sorts };
+    },
+    [SET_CHART_SORT](): DashboardStateShape {
+      const sorts = { ...state.chartSorts };
+      if (action.sort == null) delete sorts[action.chartId!];
+      else sorts[action.chartId!] = action.sort;
+      return { ...state, chartSorts: sorts };
+    },
+    [SET_CHART_ROW_LIMITS](): DashboardStateShape {
+      return { ...state, chartRowLimits: action.rowLimits };
+    },
+    [SET_CHART_ROW_LIMIT](): DashboardStateShape {
+      const limits = { ...state.chartRowLimits };
+      if (action.rowLimit == null) delete limits[action.chartId!];
+      else limits[action.chartId!] = action.rowLimit;
+      return { ...state, chartRowLimits: limits };
+    },
     [HYDRATE_DASHBOARD](): DashboardStateShape {
       const hydratedState: DashboardStateShape = {
         ...state,
         ...action.data?.dashboardState,
+        // hydrate 只提供首次进入的持久化值；未读取到有效偏好时保持未初始化，避免默认显示值覆盖后续 hydrate。
+        dashboardChartControls: resolveDashboardChartControls({
+          current: state.dashboardChartControls,
+          persisted: action.data?.dashboardState.dashboardChartControls,
+        }),
       };
       // Initialize tab activation times for initially active tabs
       if (hydratedState.activeTabs && hydratedState.activeTabs.length > 0) {
@@ -423,6 +497,12 @@ export default function dashboardStateReducer(
         nativeFiltersBarOpen: action.isOpen,
       };
     },
+    [SET_DASHBOARD_CHART_CONTROLS](): DashboardStateShape {
+      return {
+        ...state,
+        dashboardChartControls: action.dashboardChartControls,
+      };
+    },
     [UPDATE_CHART_STATE](): DashboardStateShape {
       const { chartId, vizType, chartState, lastModified } = action;
       return {
@@ -458,6 +538,134 @@ export default function dashboardStateReducer(
       return {
         ...state,
         chartStates: {},
+      };
+    },
+    [SET_PERSONAL_CHART_LAYOUTS](): DashboardStateShape {
+      return {
+        ...state,
+        personalChartLayouts: action.layouts || {},
+      };
+    },
+    [SET_DASHBOARD_PIVOT_LAYOUT](): DashboardStateShape {
+      return { ...state, dashboardPivotLayout: action.layout || null };
+    },
+    [SET_PIVOT_TEMPLATE_LIBRARY](): DashboardStateShape {
+      return {
+        ...state,
+        pivotTemplateLibrary: action.library || null,
+        ...(action.initialize
+          ? {
+              personalChartTemplateActiveSlots: {
+                ...state.personalChartTemplateActiveSlots,
+                ...Object.fromEntries(
+                  Object.keys(action.library?.defaults || {}).map(chartId => [
+                    chartId,
+                    null,
+                  ]),
+                ),
+                ...(action.library?.selections || {}),
+              },
+              personalChartLayouts: {
+                ...state.personalChartLayouts,
+                ...(action.library?.legacy_layout
+                  ? Object.fromEntries(
+                      (state.sliceIds || []).map(id => [
+                        id,
+                        action.library!.legacy_layout!,
+                      ]),
+                    )
+                  : {}),
+                ...(action.library?.defaults || {}),
+              },
+            }
+          : {}),
+      };
+    },
+    [UPSERT_PERSONAL_CHART_LAYOUT](): DashboardStateShape {
+      return {
+        ...state,
+        personalChartLayouts: {
+          ...(state.personalChartLayouts || {}),
+          [action.chartId!]: action.layout!,
+        },
+      };
+    },
+    [REMOVE_PERSONAL_CHART_LAYOUT](): DashboardStateShape {
+      const personalChartLayouts = { ...(state.personalChartLayouts || {}) };
+      delete personalChartLayouts[action.chartId!];
+      return {
+        ...state,
+        personalChartLayouts,
+      };
+    },
+    [SET_PERSONAL_CHART_TEMPLATES](): DashboardStateShape {
+      const personalChartLayouts: Record<string, JsonObject> = {};
+      const personalChartTemplateActiveSlots: Record<
+        string,
+        PersonalChartTemplateSelection
+      > = {};
+      Object.entries(action.templates || {}).forEach(([chartId, templates]) => {
+        const defaultTemplate = (templates as PersonalChartTemplate[]).find(
+          template => template.is_default,
+        );
+        if (defaultTemplate) {
+          personalChartLayouts[chartId] = defaultTemplate.layout as JsonObject;
+          personalChartTemplateActiveSlots[chartId] = defaultTemplate.slot;
+        } else {
+          personalChartTemplateActiveSlots[chartId] = null;
+        }
+      });
+      return {
+        ...state,
+        personalChartTemplates: action.templates || {},
+        personalChartTemplateActiveSlots,
+        personalChartLayouts,
+      };
+    },
+    [UPSERT_PERSONAL_CHART_TEMPLATE](): DashboardStateShape {
+      const previousTemplates =
+        state.personalChartTemplates?.[action.chartId!] || [];
+      const templates = [
+        ...previousTemplates
+          .filter(template => template.slot !== action.template!.slot)
+          .map(template => ({
+            ...template,
+            is_default: action.template!.is_default
+              ? false
+              : template.is_default,
+          })),
+        { ...action.template! },
+      ];
+      templates.sort((left, right) => left.slot - right.slot);
+      return {
+        ...state,
+        personalChartTemplates: {
+          ...(state.personalChartTemplates || {}),
+          [action.chartId!]: templates,
+        },
+      };
+    },
+    [REMOVE_PERSONAL_CHART_TEMPLATE](): DashboardStateShape {
+      const personalChartTemplates = {
+        ...(state.personalChartTemplates || {}),
+      };
+      const templates = (personalChartTemplates[action.chartId!] || []).filter(
+        template => template.slot !== action.slot,
+      );
+      if (templates.length) {
+        personalChartTemplates[action.chartId!] = templates;
+      } else {
+        delete personalChartTemplates[action.chartId!];
+      }
+      return { ...state, personalChartTemplates };
+    },
+    [SET_PERSONAL_CHART_TEMPLATE_ACTIVE_SLOT](): DashboardStateShape {
+      return {
+        ...state,
+        personalChartTemplateActiveSlots: {
+          ...(state.personalChartTemplateActiveSlots || {}),
+          [action.chartId!]: action.slot,
+        },
       };
     },
     // Auto-refresh status indicator handlers

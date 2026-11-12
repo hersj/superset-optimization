@@ -19,6 +19,7 @@
 import {
   useCallback,
   useMemo,
+  useRef,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { MinusSquareOutlined, PlusSquareOutlined } from '@ant-design/icons';
@@ -41,7 +42,18 @@ import {
   NumberFormatter,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
-import { aggregatorTemplates, PivotTable, sortAs } from './react-pivottable';
+import {
+  aggregatorTemplates,
+  naturalSort,
+  PivotTable,
+  sortAs,
+} from './react-pivottable';
+import {
+  createCustomPeriodAggregator,
+  unpivotCustomPeriodData,
+  PERIOD_COLUMNS,
+  PERIOD_KEY,
+} from './plugin/customPeriodComparison';
 import {
   FilterType,
   MetricsLayoutEnum,
@@ -49,6 +61,14 @@ import {
   PivotTableStylesProps,
   SelectedFiltersType,
 } from './types';
+import {
+  PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION,
+  PIVOT_CALENDAR_AVERAGE_FUNCTION,
+  PIVOT_RATIO_AGGREGATE_FUNCTION,
+  PIVOT_RATIO_DENOMINATOR_FIELD,
+  PIVOT_RATIO_NUMERATOR_FIELD,
+  unpivotPivotTableData,
+} from './plugin/pivotRatioMetrics';
 
 const Styles = styled.div<PivotTableStylesProps>`
   ${({ height, width, margin }) => `
@@ -121,10 +141,15 @@ const createCurrencyAwareFormatter = (
   currencyConfig: Currency | undefined,
   d3Format: string,
   fallbackCurrency?: string,
+  nullValue?: string,
 ): ((value: number, aggregator?: CurrencyTrackingAggregator) => string) => {
   const isAutoMode = currencyConfig?.symbol === 'AUTO';
 
   return (value: number, aggregator?: CurrencyTrackingAggregator): string => {
+    if ((value === null || value === undefined) && nullValue !== undefined) {
+      return nullValue;
+    }
+
     // If not AUTO mode, use base formatter directly
     if (!isAutoMode) {
       return baseFormatter(value);
@@ -179,6 +204,28 @@ const aggregatorsFactory = (formatter: NumberFormatter) => ({
   'List Unique Values': aggregatorTemplates.listUnique(', ', formatter),
   Sum: aggregatorTemplates.sum(formatter),
   Average: aggregatorTemplates.average(formatter),
+  [PIVOT_RATIO_AGGREGATE_FUNCTION]: () =>
+    aggregatorTemplates.sumOverSum(formatter)([
+      PIVOT_RATIO_NUMERATOR_FIELD,
+      PIVOT_RATIO_DENOMINATOR_FIELD,
+    ]),
+  [PIVOT_CALENDAR_AVERAGE_FUNCTION]: () =>
+    aggregatorTemplates.sumOverSum(
+      formatter,
+      false,
+      true,
+    )([PIVOT_RATIO_NUMERATOR_FIELD, PIVOT_RATIO_DENOMINATOR_FIELD]),
+  'Calendar days': () =>
+    aggregatorTemplates.sumOverSum(
+      formatter,
+      false,
+      'count',
+    )(['value', 'value']),
+  [PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION]: () =>
+    aggregatorTemplates.sumOverSum(
+      formatter,
+      true,
+    )([PIVOT_RATIO_NUMERATOR_FIELD, PIVOT_RATIO_DENOMINATOR_FIELD]),
   Median: aggregatorTemplates.median(formatter),
   'Sample Variance': aggregatorTemplates.var(1, formatter),
   'Sample Standard Deviation': aggregatorTemplates.stdev(1, formatter),
@@ -223,6 +270,7 @@ const aggregatorsFactory = (formatter: NumberFormatter) => ({
  * or reach out to @betodealmeida.
  */
 export default function PivotTableChart(props: PivotTableProps) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const {
     data,
     height,
@@ -251,12 +299,28 @@ export default function PivotTableChart(props: PivotTableProps) {
     verboseMap,
     columnFormats,
     currencyFormats,
+    metricAggregateFunctions,
+    metricRatioComponents = {},
+    calendarTimeColumn,
+    customPeriodComparison = false,
+    customPeriodComparisonLabel,
+    customPeriodTemporalDimensions = [],
     metricsLayout,
     metricColorFormatters,
     dateFormatters,
     onContextMenu,
     timeGrainSqla,
     allowRenderHtml,
+    pivotNumberFormatRules,
+    pivotNullValue,
+    dimensionLabelOverrides = {},
+    frozenColumnCount = 0,
+    frozenColumnKey,
+    freezeMetricIds = {},
+    personalSort,
+    personalSortEnabled = false,
+    personalSortOrder,
+    ownState = {},
   } = props;
 
   const theme = useTheme();
@@ -281,8 +345,15 @@ export default function PivotTableChart(props: PivotTableProps) {
         currencyFormat,
         valueFormat,
         detectedCurrency ?? undefined,
+        pivotNullValue,
       ),
-    [baseFormatter, currencyFormat, valueFormat, detectedCurrency],
+    [
+      baseFormatter,
+      currencyFormat,
+      valueFormat,
+      detectedCurrency,
+      pivotNullValue,
+    ],
   );
   const customFormatsArray = useMemo(
     () =>
@@ -299,6 +370,27 @@ export default function PivotTableChart(props: PivotTableProps) {
     [columnFormats, currencyFormat, currencyFormats, valueFormat],
   );
   const hasCustomMetricFormatters = customFormatsArray.length > 0;
+  const metricAggregatorNames = useMemo(() => {
+    if (customPeriodComparison) {
+      return {
+        [METRIC_KEY]: Object.fromEntries(
+          metrics.map(metric => {
+            const name =
+              typeof metric === 'string' ? metric : (metric.label as string);
+            return [name, `Custom period: ${name}`];
+          }),
+        ),
+      };
+    }
+    const aggregateEntries = Object.entries(
+      metricAggregateFunctions || {},
+    ).filter(([, aggregateName]) => Boolean(aggregateName));
+    return aggregateEntries.length
+      ? {
+          [METRIC_KEY]: Object.fromEntries(aggregateEntries),
+        }
+      : undefined;
+  }, [metricAggregateFunctions, customPeriodComparison, metrics]);
   const metricFormatters = useMemo(
     () =>
       hasCustomMetricFormatters
@@ -322,13 +414,19 @@ export default function PivotTableChart(props: PivotTableProps) {
                     currency as Currency | undefined,
                     d3Format as string,
                     detectedCurrency ?? undefined,
+                    pivotNullValue,
                   ),
                 ];
               }),
             ),
           }
         : undefined,
-    [customFormatsArray, hasCustomMetricFormatters, detectedCurrency],
+    [
+      customFormatsArray,
+      hasCustomMetricFormatters,
+      detectedCurrency,
+      pivotNullValue,
+    ],
   );
 
   const metricNames = useMemo(
@@ -339,24 +437,53 @@ export default function PivotTableChart(props: PivotTableProps) {
     [metrics],
   );
 
+  const comparisonAggregatorsFactory = useMemo(
+    () => (formatter: NumberFormatter) => ({
+      ...aggregatorsFactory(formatter),
+      'Custom period': () => createCustomPeriodAggregator(formatter),
+      ...Object.fromEntries(
+        metricNames.map(name => [
+          `Custom period: ${name}`,
+          () =>
+            createCustomPeriodAggregator(
+              formatter,
+              Boolean(metricRatioComponents[name]),
+              metricAggregateFunctions?.[name] ===
+                PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION,
+              String(columnFormats[name] || valueFormat).includes('%'),
+            ),
+        ]),
+      ),
+    }),
+    [
+      metricNames,
+      metricRatioComponents,
+      metricAggregateFunctions,
+      columnFormats,
+      valueFormat,
+    ],
+  );
+
   const unpivotedData = useMemo(
     () =>
-      data.reduce(
-        (acc: Record<string, any>[], record: Record<string, any>) => [
-          ...acc,
-          ...metricNames
-            .map((name: string) => ({
-              ...record,
-              [METRIC_KEY]: name,
-              value: record[name],
-              // Mark currency column for per-cell currency detection in aggregators
-              __currencyColumn: currencyCodeColumn,
-            }))
-            .filter(record => record.value !== null),
-        ],
-        [],
+      (customPeriodComparison
+        ? unpivotCustomPeriodData
+        : unpivotPivotTableData)(
+        data,
+        metricNames,
+        metricRatioComponents,
+        METRIC_KEY,
+        currencyCodeColumn,
+        calendarTimeColumn,
       ),
-    [data, metricNames, currencyCodeColumn],
+    [
+      data,
+      metricNames,
+      currencyCodeColumn,
+      metricRatioComponents,
+      customPeriodComparison,
+      calendarTimeColumn,
+    ],
   );
   const groupbyRows = useMemo(
     () => groupbyRowsRaw.map(getColumnLabel),
@@ -366,12 +493,24 @@ export default function PivotTableChart(props: PivotTableProps) {
     () => groupbyColumnsRaw.map(getColumnLabel),
     [groupbyColumnsRaw],
   );
+  const namesMapping = useMemo(
+    () => ({ ...verboseMap, ...dimensionLabelOverrides }),
+    [dimensionLabelOverrides, verboseMap],
+  );
 
   const sorters = useMemo(
     () => ({
       [METRIC_KEY]: sortAs(metricNames),
+      ...(customPeriodComparison
+        ? {
+            [PERIOD_KEY]: sortAs(PERIOD_COLUMNS),
+            ...Object.fromEntries(
+              customPeriodTemporalDimensions.map(name => [name, naturalSort]),
+            ),
+          }
+        : {}),
     }),
-    [metricNames],
+    [metricNames, customPeriodComparison, customPeriodTemporalDimensions],
   );
 
   const [rows, cols] = useMemo(() => {
@@ -384,9 +523,15 @@ export default function PivotTableChart(props: PivotTableProps) {
     } else {
       cols_ = combineMetric ? [...cols_, METRIC_KEY] : [METRIC_KEY, ...cols_];
     }
+    if (customPeriodComparison) {
+      if (metricsLayout === MetricsLayoutEnum.ROWS)
+        rows_.splice(rows_.indexOf(METRIC_KEY) + 1, 0, PERIOD_KEY);
+      else cols_.splice(cols_.indexOf(METRIC_KEY) + 1, 0, PERIOD_KEY);
+    }
     return [rows_, cols_];
   }, [
     combineMetric,
+    customPeriodComparison,
     groupbyColumns,
     groupbyRows,
     metricsLayout,
@@ -460,6 +605,13 @@ export default function PivotTableChart(props: PivotTableProps) {
       }
 
       const [key, val] = Object.entries(value)[0];
+      if (
+        customPeriodComparison &&
+        (key === PERIOD_KEY ||
+          key === METRIC_KEY ||
+          customPeriodTemporalDimensions.includes(key))
+      )
+        return undefined;
       let values = { ...selectedFilters };
       if (isActiveFilterValue(key, val)) {
         values = {};
@@ -511,7 +663,14 @@ export default function PivotTableChart(props: PivotTableProps) {
         isCurrentValueSelected: isActiveFilterValue(key, val),
       };
     },
-    [groupbyColumnsRaw, groupbyRowsRaw, isActiveFilterValue, selectedFilters],
+    [
+      groupbyColumnsRaw,
+      groupbyRowsRaw,
+      isActiveFilterValue,
+      selectedFilters,
+      customPeriodComparison,
+      customPeriodTemporalDimensions,
+    ],
   );
 
   const toggleFilter = useCallback(
@@ -534,6 +693,12 @@ export default function PivotTableChart(props: PivotTableProps) {
 
       const filtersCopy = { ...filters };
       delete filtersCopy[METRIC_KEY];
+      if (customPeriodComparison) {
+        delete filtersCopy[PERIOD_KEY];
+        customPeriodTemporalDimensions.forEach(key => {
+          delete filtersCopy[key];
+        });
+      }
 
       const filtersEntries = Object.entries(filtersCopy);
       if (filtersEntries.length === 0) {
@@ -573,7 +738,14 @@ export default function PivotTableChart(props: PivotTableProps) {
       }
       handleChange(updatedFilters);
     },
-    [emitCrossFilters, isActiveFilterValue, selectedFilters, handleChange],
+    [
+      emitCrossFilters,
+      isActiveFilterValue,
+      selectedFilters,
+      handleChange,
+      customPeriodComparison,
+      customPeriodTemporalDimensions,
+    ],
   );
 
   const tableOptions = useMemo(
@@ -589,19 +761,29 @@ export default function PivotTableChart(props: PivotTableProps) {
         isFeatureEnabled(FeatureFlag.DrillBy) ||
         isFeatureEnabled(FeatureFlag.DrillToDetail),
       highlightedHeaderCells: selectedFilters,
-      omittedHighlightHeaderGroups: [METRIC_KEY],
+      omittedHighlightHeaderGroups: [
+        METRIC_KEY,
+        ...(customPeriodComparison
+          ? [PERIOD_KEY, ...customPeriodTemporalDimensions]
+          : []),
+      ],
       cellColorFormatters: { [METRIC_KEY]: metricColorFormatters },
       dateFormatters,
       cellBackgroundColor: theme.colorBgBase,
       cellTextColor: theme.colorPrimaryText,
       activeHeaderBackgroundColor: theme.colorPrimaryBg,
+      pivotNumberFormatRules,
+      customPeriodComparison,
     }),
     [
       colTotals,
       colSubTotals,
+      customPeriodComparison,
+      customPeriodTemporalDimensions,
       dateFormatters,
       emitCrossFilters,
       metricColorFormatters,
+      pivotNumberFormatRules,
       rowTotals,
       rowSubTotals,
       selectedFilters,
@@ -638,7 +820,13 @@ export default function PivotTableChart(props: PivotTableProps) {
             const col = cols[i];
             const formatter = dateFormatters[col];
             const formattedVal = formatter?.(Number(val)) || String(val);
-            if (i > 0) {
+            if (
+              i > 0 &&
+              (!customPeriodComparison ||
+                (col !== METRIC_KEY &&
+                  col !== PERIOD_KEY &&
+                  !customPeriodTemporalDimensions.includes(col)))
+            ) {
               drillToDetailFilters.push({
                 col,
                 op: '==',
@@ -652,6 +840,13 @@ export default function PivotTableChart(props: PivotTableProps) {
         if (rowKey) {
           rowKey.forEach((val, i) => {
             const col = rows[i];
+            if (
+              customPeriodComparison &&
+              (col === METRIC_KEY ||
+                col === PERIOD_KEY ||
+                customPeriodTemporalDimensions.includes(col))
+            )
+              return;
             const formatter = dateFormatters[col];
             const formattedVal = formatter?.(Number(val)) || String(val);
             drillToDetailFilters.push({
@@ -663,17 +858,28 @@ export default function PivotTableChart(props: PivotTableProps) {
             });
           });
         }
+        const drillDataPoint =
+          customPeriodComparison &&
+          dataPoint &&
+          Object.keys(dataPoint).some(
+            col =>
+              col === METRIC_KEY ||
+              col === PERIOD_KEY ||
+              customPeriodTemporalDimensions.includes(col),
+          )
+            ? undefined
+            : dataPoint;
         onContextMenu(e.clientX, e.clientY, {
           drillToDetail: drillToDetailFilters,
           crossFilter: dataPoint
             ? getCrossFilterDataMask(dataPoint)
             : undefined,
-          drillBy: dataPoint && {
+          drillBy: drillDataPoint && {
             filters: [
               {
-                col: Object.keys(dataPoint)[0],
+                col: Object.keys(drillDataPoint)[0],
                 op: '==',
-                val: Object.values(dataPoint)[0],
+                val: Object.values(drillDataPoint)[0],
               },
             ],
             groupbyFieldName: rowKey ? 'groupbyRows' : 'groupbyColumns',
@@ -685,6 +891,8 @@ export default function PivotTableChart(props: PivotTableProps) {
       cols,
       dateFormatters,
       getCrossFilterDataMask,
+      customPeriodComparison,
+      customPeriodTemporalDimensions,
       onContextMenu,
       rows,
       timeGrainSqla,
@@ -693,22 +901,54 @@ export default function PivotTableChart(props: PivotTableProps) {
 
   return (
     <Styles height={height} width={width} margin={theme.sizeUnit * 4}>
-      <PivotTableWrapper>
+      <PivotTableWrapper
+        ref={scrollContainerRef}
+        data-personal-sort-scroll="pivot"
+      >
+        {customPeriodComparison && (
+          <div role="note">
+            {customPeriodComparisonLabel && (
+              <div>{customPeriodComparisonLabel}</div>
+            )}
+            超过行数限制时不计算对比；四类对比值不互相求和。对齐日期仅用于展示，不参与日期筛选或钻取。
+          </div>
+        )}
         <PivotTable
+          scrollContainerRef={scrollContainerRef}
+          viewportHeight={height}
+          personalSort={personalSort}
+          personalSortOrder={personalSortOrder}
+          onPersonalSortChange={
+            personalSortEnabled
+              ? spec =>
+                  setDataMask({ ownState: { ...ownState, personalSort: spec } })
+              : undefined
+          }
+          frozenColumnCount={frozenColumnCount}
+          frozenColumnKey={frozenColumnKey}
+          freezeMetricIds={freezeMetricIds}
+          freezeMetricAxis={METRIC_KEY}
           data={unpivotedData}
           rows={rows}
           cols={cols}
-          aggregatorsFactory={aggregatorsFactory}
+          aggregatorsFactory={
+            customPeriodComparison
+              ? comparisonAggregatorsFactory
+              : aggregatorsFactory
+          }
           defaultFormatter={defaultFormatter}
           customFormatters={metricFormatters}
-          aggregatorName={aggregateFunction}
+          customAggregatorNames={metricAggregatorNames}
+          aggregatorName={
+            customPeriodComparison ? 'Custom period' : aggregateFunction
+          }
           vals={vals}
           colOrder={colOrder}
           rowOrder={rowOrder}
           sorters={sorters}
           tableOptions={tableOptions}
           subtotalOptions={subtotalOptions}
-          namesMapping={verboseMap}
+          namesMapping={namesMapping}
           onContextMenu={handleContextMenu}
           allowRenderHtml={allowRenderHtml}
         />

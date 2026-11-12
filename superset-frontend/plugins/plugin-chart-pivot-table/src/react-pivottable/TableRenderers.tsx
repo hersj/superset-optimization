@@ -16,9 +16,24 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import {
+  getPeriodOperation,
+  PERIOD_KEY,
+  PERIOD_COLUMNS,
+} from '../plugin/customPeriodComparison';
 
-import { Component, ReactNode, MouseEvent } from 'react';
-import { safeHtmlSpan } from '@superset-ui/core';
+import {
+  Component,
+  ReactNode,
+  MouseEvent,
+  createRef,
+  type RefObject,
+} from 'react';
+import {
+  safeHtmlSpan,
+  type PersonalChartSort,
+  type PersonalSortOrder,
+} from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { supersetTheme } from '@apache-superset/core/theme';
 import PropTypes from 'prop-types';
@@ -33,6 +48,12 @@ import {
 } from '@superset-ui/chart-controls';
 import { PivotData, flatKey } from './utilities';
 import { Styles } from './Styles';
+import { freezePivotColumns, pivotFreezeKey } from './freezePivotColumns';
+import { getVirtualRows } from './virtualRows';
+import {
+  formatPivotValueWithRules,
+  type PivotNumberFormatRule,
+} from '../utils/numberFormatRules';
 
 type ClickCallback = (
   e: MouseEvent,
@@ -66,6 +87,8 @@ interface TableOptions {
   cellBackgroundColor?: string;
   cellTextColor?: string;
   activeHeaderBackgroundColor?: string;
+  pivotNumberFormatRules?: PivotNumberFormatRule[];
+  customPeriodComparison?: boolean;
 }
 
 interface SubtotalDisplay {
@@ -82,6 +105,8 @@ interface SubtotalOptions {
 }
 
 interface TableRendererProps {
+  scrollContainerRef?: RefObject<HTMLDivElement>;
+  viewportHeight?: number;
   cols: string[];
   rows: string[];
   aggregatorName: string;
@@ -95,14 +120,28 @@ interface TableRendererProps {
     filters?: Record<string, string>,
   ) => void;
   allowRenderHtml?: boolean;
+  frozenColumnCount?: number;
+  frozenColumnKey?: string | null;
+  freezeMetricIds?: Record<string, string>;
+  freezeMetricAxis?: string;
+  personalSort?: PersonalChartSort | null;
+  personalSortOrder?: PersonalSortOrder;
+  onPersonalSortChange?: (sort: PersonalChartSort) => void;
   [key: string]: unknown;
 }
 
 interface TableRendererState {
+  scrollTop: number;
+  viewportHeight: number;
+  heightVersion: number;
+  freezeMissing?: boolean;
   collapsedRows: Record<string, boolean>;
   collapsedCols: Record<string, boolean>;
   sortingOrder: string[];
   activeSortColumn?: number | null;
+  // 行维度排序与指标列排序分开记录，避免两个入口的图标状态相互污染。
+  rowSortingOrder: string[];
+  activeSortRowDimension?: number | null;
 }
 
 interface PivotSettings {
@@ -117,8 +156,6 @@ interface PivotSettings {
   arrowExpanded: ReactNode;
   colSubtotalDisplay: SubtotalDisplay;
   rowSubtotalDisplay: SubtotalDisplay;
-  cellCallbacks: Record<string, Record<string, (e: MouseEvent) => void>>;
-  rowTotalCallbacks: Record<string, (e: MouseEvent) => void>;
   colTotalCallbacks: Record<string, (e: MouseEvent) => void>;
   grandTotalCallback: ((e: MouseEvent) => void) | null;
   namesMapping: Record<string, string>;
@@ -184,33 +221,34 @@ export function getCellColor(
   aggValue: string | number | null,
   cellColorFormatters: Record<string, ColorFormatters> | undefined,
   cellBackgroundColor = supersetTheme.colorBgBase,
+  periodOperation?: string,
 ): ResolvedColorFormatterResult {
-  if (!cellColorFormatters) return { backgroundColor: undefined };
+  if (!cellColorFormatters || ['差额', '变化率'].includes(periodOperation || '')) return { backgroundColor: undefined };
+  const formatters = Object.values(cellColorFormatters).flatMap(value => Array.isArray(value) ? value : []);
 
+  const keySet = new Set(keys);
+  const matchingFormatters = formatters.filter(formatter =>
+    keySet.has(formatter.column),
+  );
+  const formatterColumns = new Set(
+    formatters.map(formatter => formatter.column),
+  );
+  const candidateFormatters = matchingFormatters.length
+    ? matchingFormatters
+    : formatterColumns.size === 1
+      ? formatters
+      : [];
   let backgroundColor: string | undefined;
   let color: string | undefined;
   const isTextColorFormatter = (formatter: ColorFormatters[number]) =>
     formatter.objectFormatting === ObjectFormattingEnum.TEXT_COLOR ||
     formatter.toTextColor;
 
-  for (const cellColorFormatter of Object.values(cellColorFormatters)) {
-    if (!Array.isArray(cellColorFormatter)) continue;
-
-    for (const key of keys) {
-      for (const formatter of cellColorFormatter) {
-        if (formatter.column === key) {
-          const result = formatter.getColorFromValue(aggValue);
-          if (result) {
-            if (isTextColorFormatter(formatter)) {
-              color = result;
-            } else if (
-              formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR
-            ) {
-              backgroundColor = result;
-            }
-          }
-        }
-      }
+  for (const formatter of candidateFormatters) {
+    const result = formatter.getColorFromValue(aggValue);
+    if (result) {
+      if (isTextColorFormatter(formatter)) color = result;
+      else if (formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR) backgroundColor = result;
     }
   }
 
@@ -221,6 +259,41 @@ export function getCellColor(
       cellBackgroundColor,
     ),
   };
+}
+
+/**
+ * 功能审计（可重写规格）：透视表已选行视觉高亮
+ * - 功能目的与触发方式：当用户通过透视表行维度选择产生 selectedFilters 时，让同一叶子行的维度单元格和数值单元格呈现统一选中状态，便于用户确认选择目标。
+ * - 输入契约：rowAttrs 与 rowKey 为当前渲染行的维度名称和原始值；仅 rowKey 长度等于 rowAttrs 长度的完整叶子行可选中；highlightedHeaderCells 为外部传入的 {维度名: 已选原始值[]}，可为空。
+ * - 输出契约：返回布尔值；true 时渲染行带 pvtRowSelected class，false 时不增加 class。
+ * - 处理流程：先排除小计/部分行，再提取属于行维度的已选条件；若没有行维度条件返回 false；每个已选行维度都必须与当前 rowKey 对应值匹配才返回 true。
+ * - 业务规则：多个行维度条件按 AND 匹配，避免同一日期下其他 LT 被误高亮；列维度选择不高亮所有行；取消选择后的空对象不高亮任何行。
+ * - 状态与副作用：纯计算，不改变 selectedFilters、不发起筛选请求、不修改透视表数据或总计。
+ * - 外部依赖：依赖 PivotTableChart 既有 highlightedHeaderCells/selectedFilters 传递；无新增配置、接口或持久化状态。
+ * - 异常与边界：未知维度、非数组值或缺失 rowKey 值均视为不匹配；行合并单元格的 rowspan 结构保持原样。
+ * - 不变量与约束：只影响普通数据行的视觉 class；不得改变已有表头 active、条件色计算、点击筛选或展开/排序行为。
+ * - 验证方式：tableRenders 测试覆盖匹配叶子行有 class、相邻非匹配行无 class；页面验收点击 LT 后仅该 LT 行高亮，取消后恢复。
+ */
+function isRowSelectionActive(
+  rowAttrs: string[],
+  rowKey: string[],
+  highlightedHeaderCells: Record<string, unknown[]> | undefined,
+): boolean {
+  if (!highlightedHeaderCells || rowKey.length !== rowAttrs.length) {
+    return false;
+  }
+
+  const selectedRowDimensions = Object.entries(highlightedHeaderCells).filter(
+    ([attr, values]) => rowAttrs.includes(attr) && Array.isArray(values),
+  );
+  if (selectedRowDimensions.length === 0) {
+    return false;
+  }
+
+  return selectedRowDimensions.every(([attr, values]) => {
+    const attrIndex = rowAttrs.indexOf(attr);
+    return values.includes(rowKey[attrIndex]);
+  });
 }
 
 interface HierarchicalNode {
@@ -333,6 +406,14 @@ export class TableRenderer extends Component<
   sortCache: Map<string, string[][]>;
   cachedProps: TableRendererProps | null;
   cachedBasePivotSettings: PivotSettings | null;
+  tableRef = createRef<HTMLTableElement>();
+  freezeFrame = 0;
+  lastFrozenCount = 0;
+  viewportFrame = 0;
+  viewportObserver?: ResizeObserver;
+  scrollContainer?: HTMLDivElement;
+  rowHeights = new Map<string, number>();
+  lastViewportWidth = 0;
 
   static propTypes: Record<string, unknown>;
   static defaultProps: Record<string, unknown>;
@@ -343,12 +424,138 @@ export class TableRenderer extends Component<
     // We need state to record which entries are collapsed and which aren't.
     // This is an object with flat-keys indicating if the corresponding rows
     // should be collapsed.
-    this.state = { collapsedRows: {}, collapsedCols: {}, sortingOrder: [] };
+    // 指标列和顶层行维度使用独立排序状态，切换入口时由对应处理函数重置另一组状态。
+    this.state = {
+      scrollTop: 0,
+      viewportHeight: props.viewportHeight || 600,
+      heightVersion: 0,
+      collapsedRows: {},
+      collapsedCols: {},
+      sortingOrder: [],
+      rowSortingOrder: [],
+    };
     this.sortCache = new Map();
     this.cachedProps = null;
     this.cachedBasePivotSettings = null;
     this.clickHeaderHandler = this.clickHeaderHandler.bind(this);
     this.clickHandler = this.clickHandler.bind(this);
+  }
+
+  // PivotData orders dimension keys independently from SQL. Replay the complete
+  // candidate ranking, keeping generated axes and subtotal parentage intact.
+  applyPersonalSort(rowKeys: string[][], partialOnTop: boolean) {
+    const {
+      personalSort: spec,
+      personalSortOrder: order,
+      rows,
+      cols,
+      freezeMetricAxis = t('Metric'),
+      freezeMetricIds = {},
+    } = this.props;
+    if (!spec) return rowKeys;
+    const realRows = rows.filter(
+      name => name !== freezeMetricAxis && name !== PERIOD_KEY,
+    );
+    const realCols = cols.filter(
+      name => name !== freezeMetricAxis && name !== PERIOD_KEY,
+    );
+    const metricLabel =
+      Object.keys(freezeMetricIds).find(
+        label => freezeMetricIds[label] === spec.field,
+      ) || spec.field;
+    const rank = new Map<string, number>();
+    order?.values.forEach((tuple, index) => {
+      // Prefix ranks keep each parent with its descendants, even when a child's
+      // metric rank differs from that of its parent.
+      realRows.forEach((_, level) => {
+        const prefix = realRows
+          .slice(0, level + 1)
+          .map(name => String(tuple[order.columns.indexOf(name)] ?? 'null'));
+        const key = JSON.stringify(prefix);
+        if (!rank.has(key)) rank.set(key, index);
+      });
+    });
+    let metricData: InstanceType<typeof PivotData> | undefined;
+    let metricKey: string[] = [];
+    if (spec.mode === 'metric' && !order) {
+      // Reuse the metric's aggregator (including ratio components), rather than
+      // summing visible percentage cells or mixing current and history periods.
+      const records = (this.props.data as Record<string, unknown>[]).filter(
+        record =>
+          String(record[freezeMetricAxis]) === metricLabel &&
+          (!record[PERIOD_KEY] || record[PERIOD_KEY] === PERIOD_COLUMNS[0]) &&
+          (!spec.columnValues ||
+            realCols.every(
+              (name, index) =>
+                String(record[name] ?? 'null') === spec.columnValues?.[index],
+            )),
+      );
+      const hasPeriod = records.some(record => record[PERIOD_KEY]);
+      metricKey = [metricLabel, ...(hasPeriod ? [PERIOD_COLUMNS[0]] : [])];
+      metricData = new PivotData(
+        {
+          ...this.props,
+          data: records,
+          rows: realRows,
+          cols: [freezeMetricAxis, ...(hasPeriod ? [PERIOD_KEY] : [])],
+        },
+        { rowEnabled: true, colEnabled: false, rowPartialOnTop: partialOnTop },
+      );
+    }
+    const original = new Map(
+      rowKeys.map((key, index) => [JSON.stringify(key), index]),
+    );
+    const custom = new Map(
+      spec.customOrder?.map((value, index) => [value, index]),
+    );
+    return [...rowKeys].sort((left, right) => {
+      const limit = Math.min(left.length, right.length);
+      for (let level = 0; level < limit; level += 1) {
+        if (left[level] === right[level]) continue;
+        const name = rows[level];
+        if (name === freezeMetricAxis || name === PERIOD_KEY) break;
+        const prefix = (key: string[]) =>
+          key
+            .slice(0, level + 1)
+            .filter((_, index) => realRows.includes(rows[index]));
+        const a = prefix(left);
+        const b = prefix(right);
+        let comparison = 0;
+        if (rank.size) {
+          comparison =
+            (rank.get(JSON.stringify(a)) ?? Number.MAX_SAFE_INTEGER) -
+            (rank.get(JSON.stringify(b)) ?? Number.MAX_SAFE_INTEGER);
+        } else if (spec.mode === 'metric' && metricData) {
+          const av = metricData.getAggregator(a, metricKey).value();
+          const bv = metricData.getAggregator(b, metricKey).value();
+          const aMissing = av == null || !Number.isFinite(Number(av));
+          const bMissing = bv == null || !Number.isFinite(Number(bv));
+          if (aMissing !== bMissing) return aMissing ? 1 : -1;
+          comparison = aMissing
+            ? 0
+            : (Number(av) - Number(bv)) * (spec.direction === 'asc' ? 1 : -1);
+        } else if (name === spec.field) {
+          comparison =
+            spec.mode === 'custom'
+              ? (custom.get(left[level]) ?? Number.MAX_SAFE_INTEGER) -
+                (custom.get(right[level]) ?? Number.MAX_SAFE_INTEGER)
+              : left[level].localeCompare(right[level], undefined, {
+                  numeric: true,
+                }) * (spec.direction === 'asc' ? 1 : -1);
+        }
+        if (comparison) return comparison;
+        break;
+      }
+      if (
+        left.slice(0, limit).every((value, index) => value === right[index])
+      ) {
+        return (left.length - right.length) * (partialOnTop ? 1 : -1);
+      }
+      return (
+        original.get(JSON.stringify(left))! -
+        original.get(JSON.stringify(right))!
+      );
+    });
   }
 
   getBasePivotSettings(): PivotSettings {
@@ -396,43 +603,15 @@ export class TableRenderer extends Component<
       rowPartialOnTop: rowSubtotalDisplay.displayOnTop,
       colPartialOnTop: colSubtotalDisplay.displayOnTop,
     });
-    const rowKeys = pivotData.getRowKeys();
+    const rowKeys = this.applyPersonalSort(
+      pivotData.getRowKeys(),
+      rowSubtotalDisplay.displayOnTop,
+    );
     const colKeys = pivotData.getColKeys();
 
-    // Also pre-calculate all the callbacks for cells, etc... This is nice to have to
-    // avoid re-calculations of the call-backs on cell expansions, etc...
-    const cellCallbacks: Record<
-      string,
-      Record<string, (e: MouseEvent) => void>
-    > = {};
-    const rowTotalCallbacks: Record<string, (e: MouseEvent) => void> = {};
     const colTotalCallbacks: Record<string, (e: MouseEvent) => void> = {};
     let grandTotalCallback: ((e: MouseEvent) => void) | null = null;
     if (tableOptions.clickCallback) {
-      rowKeys.forEach(rowKey => {
-        const flatRowKey = flatKey(rowKey);
-        if (!(flatRowKey in cellCallbacks)) {
-          cellCallbacks[flatRowKey] = {};
-        }
-        colKeys.forEach(colKey => {
-          cellCallbacks[flatRowKey][flatKey(colKey)] = this.clickHandler(
-            pivotData,
-            rowKey,
-            colKey,
-          );
-        });
-      });
-
-      // Add in totals as well.
-      if (rowTotals) {
-        rowKeys.forEach(rowKey => {
-          rowTotalCallbacks[flatKey(rowKey)] = this.clickHandler(
-            pivotData,
-            rowKey,
-            [],
-          );
-        });
-      }
       if (colTotals) {
         colKeys.forEach(colKey => {
           colTotalCallbacks[flatKey(colKey)] = this.clickHandler(
@@ -459,8 +638,6 @@ export class TableRenderer extends Component<
       arrowExpanded: subtotalOptions.arrowExpanded,
       colSubtotalDisplay,
       rowSubtotalDisplay,
-      cellCallbacks,
-      rowTotalCallbacks,
       colTotalCallbacks,
       grandTotalCallback,
       namesMapping,
@@ -686,16 +863,106 @@ export class TableRenderer extends Component<
     );
   }
 
+  sortRowDimension(dimensionIndex: number, rowKeys: string[][]) {
+    if (this.props.onPersonalSortChange) {
+      const field = this.props.rows[dimensionIndex];
+      if (field === this.props.freezeMetricAxis || field === PERIOD_KEY) return;
+      const current = this.props.personalSort;
+      this.props.onPersonalSortChange({
+        mode: 'name',
+        field,
+        direction:
+          current?.mode === 'name' &&
+          current.field === field &&
+          current.direction === 'desc'
+            ? 'asc'
+            : 'desc',
+      });
+      return;
+    }
+    // 只按选中的行维度原始值排序；值相同时保留原索引，使同一配送日期下的
+    // LT 明细和小计维持既有相对顺序，不会被拆散到其他日期分组。
+    this.setState(state => {
+      const { activeSortRowDimension, rowSortingOrder } = state;
+      // 透视表默认已按行键升序展示，因此首次点击直接切为降序，避免用户看到
+      // 箭头变化但日期顺序没有变化；再次点击同一维度时再恢复升序。
+      const newDirection =
+        activeSortRowDimension === dimensionIndex &&
+        rowSortingOrder[dimensionIndex] === 'desc'
+          ? 'asc'
+          : 'desc';
+
+      const sortedRowKeys = rowKeys
+        .map((rowKey, originalIndex) => ({ rowKey, originalIndex }))
+        .sort((left, right) => {
+          const leftValue = String(left.rowKey[dimensionIndex] ?? '');
+          const rightValue = String(right.rowKey[dimensionIndex] ?? '');
+          const comparison = leftValue.localeCompare(rightValue, undefined, {
+            numeric: true,
+            sensitivity: 'base',
+          });
+          if (comparison === 0) {
+            return left.originalIndex - right.originalIndex;
+          }
+          return newDirection === 'asc' ? comparison : -comparison;
+        })
+        .map(({ rowKey }) => rowKey);
+
+      this.cachedBasePivotSettings = {
+        ...this.cachedBasePivotSettings!,
+        rowKeys: sortedRowKeys,
+      };
+
+      const newRowSortingOrder: string[] = [];
+      newRowSortingOrder[dimensionIndex] = newDirection;
+
+      return {
+        rowSortingOrder: newRowSortingOrder,
+        activeSortRowDimension: dimensionIndex,
+        // 用户改按日期维度排序后，清除指标列高亮，确保界面只显示一个生效排序。
+        sortingOrder: [],
+        activeSortColumn: null,
+      };
+    });
+  }
+
   sortData(
     columnIndex: number,
     visibleColKeys: string[][],
     pivotData: InstanceType<typeof PivotData>,
     maxRowIndex: number,
   ) {
-    // Handles column sorting with direction toggling (asc/desc) and implements
-    // caching mechanism to avoid redundant sorting operations. When sorting the same
-    // column multiple times, it cycles through sorting directions. Uses composite
-    // cache keys based on sorting parameters for optimal performance.
+    if (this.props.onPersonalSortChange) {
+      const key = visibleColKeys[columnIndex];
+      const metricIndex = this.props.cols.indexOf(
+        this.props.freezeMetricAxis || t('Metric'),
+      );
+      const label = key?.[metricIndex];
+      if (!label) return;
+      const field = this.props.freezeMetricIds?.[label] || label;
+      const columnValues = key.filter(
+        (_, index) =>
+          this.props.cols[index] !== this.props.freezeMetricAxis &&
+          this.props.cols[index] !== PERIOD_KEY,
+      );
+      const current = this.props.personalSort;
+      this.props.onPersonalSortChange({
+        mode: 'metric',
+        field,
+        columnValues,
+        direction:
+          current?.mode === 'metric' &&
+          current.field === field &&
+          JSON.stringify(current.columnValues || []) ===
+            JSON.stringify(columnValues) &&
+          current.direction === 'asc'
+            ? 'desc'
+            : 'asc',
+      });
+      return;
+    }
+    // 指标列排序在升序和降序之间切换，并按指标、层级配置和方向缓存结果，
+    // 避免用户重复点击同一指标时再次计算整棵行分组。
     this.setState(state => {
       const { sortingOrder, activeSortColumn } = state;
 
@@ -741,6 +1008,9 @@ export class TableRenderer extends Component<
       return {
         sortingOrder: newSortingOrder,
         activeSortColumn: columnIndex,
+        // 用户改按指标排序后，清除日期维度高亮，防止两个入口同时显示为生效。
+        rowSortingOrder: [],
+        activeSortRowDimension: null,
       };
     });
   }
@@ -852,6 +1122,33 @@ export class TableRenderer extends Component<
         const onArrowClick = needToggle ? this.toggleColKey(flatColKey) : null;
         const getSortIcon = (key: number) => {
           const { activeSortColumn, sortingOrder } = this.state;
+          if (this.props.onPersonalSortChange) {
+            const spec = this.props.personalSort;
+            const metricAxis = this.props.freezeMetricAxis || t('Metric');
+            const label = colKey[colAttrs.indexOf(metricAxis)];
+            const context = colKey.filter(
+              (_, index) =>
+                colAttrs[index] !== metricAxis &&
+                colAttrs[index] !== PERIOD_KEY,
+            );
+            const active =
+              spec?.mode === 'metric' &&
+              spec.field === (this.props.freezeMetricIds?.[label] || label) &&
+              JSON.stringify(spec.columnValues || []) ===
+                JSON.stringify(context);
+            const Icon = active
+              ? spec.direction === 'asc'
+                ? FaSortAsc
+                : FaSortDesc
+              : FaSort;
+            return (
+              <Icon
+                onClick={() =>
+                  this.sortData(key, visibleColKeys, pivotData, maxRowIndex)
+                }
+              />
+            );
+          }
 
           if (activeSortColumn !== key) {
             return (
@@ -889,6 +1186,29 @@ export class TableRenderer extends Component<
         attrValueCells.push(
           <th
             className={colLabelClass}
+            data-pivot-freeze-key={
+              colSpan === 1 && attrIdx === colKey.length - 1
+                ? pivotFreezeKey(
+                    colAttrs,
+                    colKey,
+                    this.props.freezeMetricAxis || '',
+                    this.props.freezeMetricIds || {},
+                  )
+                : undefined
+            }
+            data-pivot-freeze-label={colKey
+              .map(
+                (value, index) =>
+                  namesMapping[value] ||
+                  dateFormatters?.[colAttrs[index]]?.(value) ||
+                  value,
+              )
+              .join(' / ')}
+            data-pivot-metric-id={
+              this.props.freezeMetricIds?.[
+                colKey[colAttrs.indexOf(this.props.freezeMetricAxis || '')]
+              ]
+            }
             key={`colKey-${flatColKey}`}
             style={style}
             colSpan={colSpan}
@@ -985,9 +1305,7 @@ export class TableRenderer extends Component<
   }
 
   renderRowHeaderRow(pivotSettings: PivotSettings) {
-    // Render just the attribute names of the rows (the actual attribute values
-    // will show up in the individual rows).
-
+    // 渲染行维度标题；第一层是父分组，允许排序，子维度继续跟随父分组展示。
     const {
       rowAttrs,
       colAttrs,
@@ -1014,8 +1332,33 @@ export class TableRenderer extends Component<
                 : this.expandAttr(true, i, rowKeys);
             subArrow = i + 1 < maxRowVisible! ? arrowExpanded : arrowCollapsed;
           }
+          // 仅开放第一层行维度排序，避免对子维度单独排序后破坏父子分组关系。
+          const isSortableTopLevelDimension = this.props.onPersonalSortChange
+            ? r !== this.props.freezeMetricAxis && r !== PERIOD_KEY
+            : i === 0;
+          const rowDimensionLabel = String(namesMapping[r] || r);
+          const personalRowSort =
+            this.props.onPersonalSortChange &&
+            this.props.personalSort?.mode !== 'metric' &&
+            this.props.personalSort?.field === r;
+          const isActiveRowSort = this.props.onPersonalSortChange
+            ? personalRowSort
+            : this.state.activeSortRowDimension === i;
+          const rowDirection = this.props.onPersonalSortChange
+            ? this.props.personalSort?.direction
+            : this.state.rowSortingOrder?.[i];
+          const RowSortIcon = !isActiveRowSort
+            ? FaSort
+            : rowDirection === 'asc'
+              ? FaSortAsc
+              : FaSortDesc;
           return (
-            <th className="pvtAxisLabel" key={`rowAttr-${i}`}>
+            <th
+              className="pvtAxisLabel"
+              key={`rowAttr-${i}`}
+              data-pivot-freeze-key={JSON.stringify(['dimension', r])}
+              data-pivot-freeze-label={rowDimensionLabel}
+            >
               {displayHeaderCell(
                 needLabelToggle,
                 subArrow,
@@ -1023,6 +1366,25 @@ export class TableRenderer extends Component<
                 r,
                 namesMapping,
                 allowRenderHtml,
+              )}
+              {isSortableTopLevelDimension && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={event => {
+                    event.stopPropagation();
+                    this.sortRowDimension(i, rowKeys);
+                  }}
+                  aria-label={
+                    isActiveRowSort
+                      ? `Sorted by ${rowDimensionLabel} ${
+                          rowDirection === 'asc' ? 'ascending' : 'descending'
+                        }`
+                      : `Sort ${rowDimensionLabel}`
+                  }
+                >
+                  <RowSortIcon />
+                </span>
               )}
             </th>
           );
@@ -1068,8 +1430,6 @@ export class TableRenderer extends Component<
       rowSubtotalDisplay,
       arrowExpanded,
       arrowCollapsed,
-      cellCallbacks,
-      rowTotalCallbacks,
       namesMapping,
       allowRenderHtml,
     } = pivotSettings;
@@ -1083,8 +1443,15 @@ export class TableRenderer extends Component<
       cellBackgroundColor = supersetTheme.colorBgBase,
       cellTextColor = supersetTheme.colorPrimaryText,
       activeHeaderBackgroundColor = supersetTheme.colorPrimaryBg,
+      pivotNumberFormatRules,
+      customPeriodComparison,
     } = this.props.tableOptions;
     const flatRowKey = flatKey(rowKey);
+    const isSelectedRow = isRowSelectionActive(
+      rowAttrs,
+      rowKey,
+      highlightedHeaderCells,
+    );
 
     const colIncrSpan = colAttrs.length !== 0 ? 1 : 0;
     const attrValueCells = rowKey.map((r: string, i: number) => {
@@ -1108,6 +1475,9 @@ export class TableRenderer extends Component<
       }
       const isActiveHeader = valueCellClassName.includes('active');
       const rowSpan = rowAttrSpans![rowIdx][i];
+      if (isSelectedRow && rowSpan === 1) {
+        valueCellClassName += ' pvtRowSelectedCell';
+      }
       if (rowSpan > 0) {
         const flatRowKey = flatKey(rowKey.slice(0, i + 1));
         const colSpan = 1 + (i === rowAttrs.length - 1 ? colIncrSpan : 0);
@@ -1188,7 +1558,6 @@ export class TableRenderer extends Component<
       return null;
     }
 
-    const rowClickHandlers = cellCallbacks[flatRowKey] || {};
     const valueCells = visibleColKeys.map((colKey: string[]) => {
       const flatColKey = flatKey(colKey);
       const agg = pivotData.getAggregator(rowKey, colKey);
@@ -1201,6 +1570,7 @@ export class TableRenderer extends Component<
         aggValue,
         cellColorFormatters,
         cellBackgroundColor,
+        customPeriodComparison ? getPeriodOperation(rowAttrs, rowKey, colAttrs, colKey) : undefined,
       );
 
       const style = agg.isSubtotal
@@ -1214,13 +1584,30 @@ export class TableRenderer extends Component<
       return (
         <td
           role="gridcell"
-          className="pvtVal"
+          className={isSelectedRow ? 'pvtVal pvtRowSelectedCell' : 'pvtVal'}
           key={`pvtVal-${flatColKey}`}
-          onClick={rowClickHandlers[flatColKey]}
+          onClick={
+            this.props.tableOptions.clickCallback
+              ? this.clickHandler(pivotData, rowKey, colKey)
+              : undefined
+          }
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={style}
         >
-          {displayCell(agg.format(aggValue, agg), allowRenderHtml)}
+          {displayCell(
+            formatPivotValueWithRules({
+              value: aggValue,
+              rowAttrs,
+              rowKey,
+              colAttrs,
+              colKey,
+              rules: pivotNumberFormatRules,
+              customPeriodComparison,
+              dateFormatters,
+              defaultFormatter: () => agg.format(aggValue, agg),
+            }),
+            allowRenderHtml,
+          )}
         </td>
       );
     });
@@ -1229,15 +1616,42 @@ export class TableRenderer extends Component<
     if (rowTotals) {
       const agg = pivotData.getAggregator(rowKey, []);
       const aggValue = agg.value();
+      const { backgroundColor, color } = getCellColor(
+        rowKey,
+        aggValue,
+        cellColorFormatters,
+        cellBackgroundColor,
+        customPeriodComparison
+          ? getPeriodOperation(rowAttrs, rowKey, [], [])
+          : undefined,
+      );
       totalCell = (
         <td
           role="gridcell"
           key="total"
-          className="pvtTotal"
-          onClick={rowTotalCallbacks[flatRowKey]}
+          className={isSelectedRow ? 'pvtTotal pvtRowSelectedCell' : 'pvtTotal'}
+          onClick={
+            this.props.tableOptions.clickCallback
+              ? this.clickHandler(pivotData, rowKey, [])
+              : undefined
+          }
           onContextMenu={e => this.props.onContextMenu(e, undefined, rowKey)}
+          style={{ backgroundColor, color }}
         >
-          {displayCell(agg.format(aggValue, agg), allowRenderHtml)}
+          {displayCell(
+            formatPivotValueWithRules({
+              value: aggValue,
+              rowAttrs,
+              rowKey,
+              colAttrs,
+              colKey: [],
+              rules: pivotNumberFormatRules,
+              customPeriodComparison,
+              dateFormatters,
+              defaultFormatter: () => agg.format(aggValue, agg),
+            }),
+            allowRenderHtml,
+          )}
         </td>
       );
     }
@@ -1249,7 +1663,16 @@ export class TableRenderer extends Component<
       totalCell,
     ];
 
-    return <tr key={`keyRow-${flatRowKey}`}>{rowCells}</tr>;
+    return (
+      <tr
+        key={`keyRow-${flatRowKey}`}
+        data-pivot-row-key={flatRowKey}
+        aria-rowindex={rowIdx + colAttrs.length + (rowAttrs.length ? 1 : 0) + 1}
+        className={isSelectedRow ? 'pvtRowSelected' : undefined}
+      >
+        {rowCells}
+      </tr>
+    );
   }
 
   renderTotalsRow(pivotSettings: PivotSettings) {
@@ -1268,6 +1691,14 @@ export class TableRenderer extends Component<
     if (!visibleColKeys) {
       return null;
     }
+
+    const {
+      cellColorFormatters,
+      cellBackgroundColor = supersetTheme.colorBgBase,
+      dateFormatters,
+      pivotNumberFormatRules,
+      customPeriodComparison,
+    } = this.props.tableOptions;
 
     const totalLabelCell = (
       <th
@@ -1295,6 +1726,15 @@ export class TableRenderer extends Component<
       const flatColKey = flatKey(colKey);
       const agg = pivotData.getAggregator([], colKey);
       const aggValue = agg.value();
+      const { backgroundColor, color } = getCellColor(
+        colKey,
+        aggValue,
+        cellColorFormatters,
+        cellBackgroundColor,
+        customPeriodComparison
+          ? getPeriodOperation([], [], colAttrs, colKey)
+          : undefined,
+      );
 
       return (
         <td
@@ -1303,9 +1743,22 @@ export class TableRenderer extends Component<
           key={`total-${flatColKey}`}
           onClick={colTotalCallbacks[flatColKey]}
           onContextMenu={e => this.props.onContextMenu(e, colKey, undefined)}
-          style={{ padding: '5px' }}
+          style={{ padding: '5px', backgroundColor, color }}
         >
-          {displayCell(agg.format(aggValue, agg), this.props.allowRenderHtml)}
+          {displayCell(
+            formatPivotValueWithRules({
+              value: aggValue,
+              rowAttrs,
+              rowKey: [],
+              colAttrs,
+              colKey,
+              rules: pivotNumberFormatRules,
+              customPeriodComparison,
+              dateFormatters,
+              defaultFormatter: () => agg.format(aggValue, agg),
+            }),
+            this.props.allowRenderHtml,
+          )}
         </td>
       );
     });
@@ -1314,6 +1767,11 @@ export class TableRenderer extends Component<
     if (rowTotals) {
       const agg = pivotData.getAggregator([], []);
       const aggValue = agg.value();
+      const { backgroundColor, color } = getCellColor(
+        [],
+        aggValue,
+        cellColorFormatters,
+      );
       grandTotalCell = (
         <td
           role="gridcell"
@@ -1321,8 +1779,22 @@ export class TableRenderer extends Component<
           className="pvtGrandTotal pvtRowTotal"
           onClick={grandTotalCallback || undefined}
           onContextMenu={e => this.props.onContextMenu(e, undefined, undefined)}
+          style={{ backgroundColor, color }}
         >
-          {displayCell(agg.format(aggValue, agg), this.props.allowRenderHtml)}
+          {displayCell(
+            formatPivotValueWithRules({
+              value: aggValue,
+              rowAttrs,
+              rowKey: [],
+              colAttrs,
+              colKey: [],
+              rules: pivotNumberFormatRules,
+              customPeriodComparison,
+              dateFormatters,
+              defaultFormatter: () => agg.format(aggValue, agg),
+            }),
+            this.props.allowRenderHtml,
+          )}
         </td>
       );
     }
@@ -1345,9 +1817,10 @@ export class TableRenderer extends Component<
     return keys.filter(
       (key: string[]) =>
         // Is the key hidden by one of its parents?
-        !key.some(
-          (_k: string, j: number) => collapsed[flatKey(key.slice(0, j))],
-        ) &&
+        (!subtotalDisplay.enabled ||
+          !key.some(
+            (_k: string, j: number) => collapsed[flatKey(key.slice(0, j))],
+          )) &&
         // Leaf key.
         (key.length === numAttrs ||
           // Children hidden. Must show total.
@@ -1361,17 +1834,123 @@ export class TableRenderer extends Component<
     return document.contains(document.querySelector('.dashboard--editing'));
   }
 
+  componentDidMount() {
+    this.viewportFrame = requestAnimationFrame(() => {
+      const container = this.props.scrollContainerRef?.current;
+      if (container) {
+        this.scrollContainer = container;
+        container.addEventListener('scroll', this.scheduleViewport, {
+          passive: true,
+        });
+        this.viewportObserver = new ResizeObserver(this.scheduleViewport);
+        this.viewportObserver.observe(container);
+        this.updateViewport();
+        this.measureRows();
+      }
+    });
+    this.scheduleFreeze();
+  }
+
+  componentDidUpdate() {
+    this.measureRows();
+    this.scheduleFreeze();
+  }
+
+  scheduleViewport = () => {
+    cancelAnimationFrame(this.viewportFrame);
+    this.viewportFrame = requestAnimationFrame(this.updateViewport);
+  };
+
+  updateViewport = () => {
+    const container = this.props.scrollContainerRef?.current;
+    const body = this.tableRef.current?.tBodies[0];
+    if (!container || !body) return;
+    const bodyOffset =
+      body.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop;
+    const scrollTop = Math.max(0, container.scrollTop - bodyOffset);
+    const viewportHeight =
+      container.clientHeight || this.props.viewportHeight || 600;
+    const widthChanged = this.lastViewportWidth !== container.clientWidth;
+    this.lastViewportWidth = container.clientWidth;
+    if (widthChanged) this.rowHeights.clear();
+    if (
+      widthChanged ||
+      scrollTop !== this.state.scrollTop ||
+      viewportHeight !== this.state.viewportHeight
+    )
+      this.setState(state => ({
+        scrollTop,
+        viewportHeight,
+        heightVersion: state.heightVersion + 1,
+      }));
+  };
+
+  measureRows() {
+    if (!this.props.scrollContainerRef) return;
+    let changed = false;
+    this.tableRef.current
+      ?.querySelectorAll<HTMLTableRowElement>('tr[data-pivot-row-key]')
+      .forEach(row => {
+        const key = row.dataset.pivotRowKey!;
+        const { height } = row.getBoundingClientRect();
+        if (height > 0 && this.rowHeights.get(key) !== height) {
+          this.rowHeights.set(key, height);
+          changed = true;
+        }
+      });
+    if (changed)
+      this.setState(state => ({ heightVersion: state.heightVersion + 1 }));
+  }
+
+  scheduleFreeze() {
+    if (
+      !this.props.frozenColumnKey &&
+      !this.props.frozenColumnCount &&
+      !this.lastFrozenCount &&
+      !this.state.freezeMissing
+    )
+      return;
+    cancelAnimationFrame(this.freezeFrame);
+    this.freezeFrame = requestAnimationFrame(() => {
+      if (this.tableRef.current) {
+        const missing = freezePivotColumns(
+          this.tableRef.current,
+          this.props.frozenColumnCount || 0,
+          this.props.frozenColumnKey,
+        );
+        this.lastFrozenCount = this.props.frozenColumnKey
+          ? 1
+          : this.props.frozenColumnCount || 0;
+        if (Boolean(this.state.freezeMissing) !== missing)
+          this.setState({ freezeMissing: missing });
+      }
+    });
+  }
+
   componentWillUnmount() {
+    this.scrollContainer?.removeEventListener('scroll', this.scheduleViewport);
+    this.viewportObserver?.disconnect();
+    cancelAnimationFrame(this.viewportFrame);
+    cancelAnimationFrame(this.freezeFrame);
     this.sortCache.clear();
   }
 
   render() {
     if (this.cachedProps !== this.props) {
+      if (
+        this.cachedProps?.data !== this.props.data ||
+        this.cachedProps?.rows !== this.props.rows
+      )
+        this.rowHeights.clear();
       this.sortCache.clear();
-      // Reset sort state without using setState to avoid re-render during render.
-      // This is safe because the state is being synchronized with new props.
+      // 新查询属性会生成一套新的行键，渲染前同步清空两类排序状态，
+      // 避免旧图表的列索引或日期方向作用到新结果上。
       (this.state as TableRendererState).sortingOrder = [];
       (this.state as TableRendererState).activeSortColumn = null;
+      (this.state as TableRendererState).rowSortingOrder = [];
+      (this.state as TableRendererState).activeSortRowDimension = null;
       this.cachedProps = this.props;
       this.cachedBasePivotSettings = this.getBasePivotSettings();
     }
@@ -1413,9 +1992,50 @@ export class TableRenderer extends Component<
       ...basePivotSettings,
     };
 
+    const window =
+      this.props.scrollContainerRef && visibleRowKeys.length > 200
+        ? getVirtualRows(
+            visibleRowKeys,
+            pivotSettings.rowAttrSpans!,
+            this.rowHeights,
+            this.state.scrollTop,
+            this.state.viewportHeight,
+          )
+        : null;
+    if (window) pivotSettings.rowAttrSpans = window.spans;
+    const span =
+      rowAttrs.length +
+      Math.min(colAttrs.length, 1) +
+      visibleColKeys.length +
+      Number(basePivotSettings.rowTotals);
+    // Dashboard CSS can force cell heights; content must retain the spacer extent.
+    const spacer = (height: number, key: string) =>
+      height > 0 ? (
+        <tr key={key} className="pvtVirtualSpacer" aria-hidden="true">
+          <td colSpan={span} style={{ padding: 0, border: 0 }}>
+            <div style={{ height, maxHeight: 'none' }} />
+          </td>
+        </tr>
+      ) : null;
+
     return (
       <Styles isDashboardEditMode={this.isDashboardEditMode()}>
-        <table className="pvtTable" role="grid">
+        {this.state.freezeMissing && (
+          <div role="status">
+            {t('冻结边界列已隐藏或不存在，当前图表未冻结。请重新选择冻结列。')}
+          </div>
+        )}
+        <table
+          className="pvtTable"
+          role="grid"
+          ref={this.tableRef}
+          aria-rowcount={
+            visibleRowKeys.length +
+            colAttrs.length +
+            Number(rowAttrs.length > 0) +
+            Number(colTotals)
+          }
+        >
           <thead>
             {colAttrs.map((c: string, j: number) =>
               this.renderColHeaderRow(c, j, pivotSettings),
@@ -1423,9 +2043,13 @@ export class TableRenderer extends Component<
             {rowAttrs.length !== 0 && this.renderRowHeaderRow(pivotSettings)}
           </thead>
           <tbody>
-            {visibleRowKeys.map((r: string[], i: number) =>
-              this.renderTableRow(r, i, pivotSettings),
-            )}
+            {spacer(window?.before || 0, 'virtual-before')}
+            {visibleRowKeys
+              .slice(window?.start ?? 0, window?.end ?? visibleRowKeys.length)
+              .map((r: string[], i: number) =>
+                this.renderTableRow(r, i + (window?.start ?? 0), pivotSettings),
+              )}
+            {spacer(window?.after || 0, 'virtual-after')}
             {colTotals && this.renderTotalsRow(pivotSettings)}
           </tbody>
         </table>

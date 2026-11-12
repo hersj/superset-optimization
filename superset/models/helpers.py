@@ -65,13 +65,26 @@ from sqlalchemy_utils import UUIDType
 
 from superset import db, is_feature_enabled
 from superset.advanced_data_type.types import AdvancedDataTypeResponse
+from superset.commands.chart.exceptions import TimeDeltaAmbiguousError
 from superset.common.db_query_status import QueryStatus
+from superset.common.personal_sort_query import remap_personal_sort_cohort
+from superset.common.personal_sort_sql import (
+    apply_sort_predicate,
+    custom_sort_expression,
+    enforce_personal_row_limit,
+)
 from superset.common.utils import dataframe_utils
 from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_time_range,
 )
-from superset.constants import CacheRegion, EMPTY_STRING, NULL_STRING, TimeGrain
+from superset.constants import (
+    CacheRegion,
+    EMPTY_STRING,
+    NO_TIME_RANGE,
+    NULL_STRING,
+    TimeGrain,
+)
 from superset.db_engine_specs.base import TimestampExpression
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -112,7 +125,6 @@ from superset.utils.core import (
     is_adhoc_column,
     MediumText,
     normalize_dttm_col,
-    QueryObjectFilterClause,
     remove_duplicates,
     SqlExpressionType,
     TIME_COMPARISON,
@@ -120,6 +132,11 @@ from superset.utils.core import (
 from superset.utils.date_parser import get_past_or_future, normalize_time_delta
 from superset.utils.dates import datetime_to_epoch
 from superset.utils.rls import apply_rls
+from superset.utils.selected_time_ranges import (
+    parse_selected_time_ranges,
+    PREVIOUS_SELECTED_PERIOD,
+    selected_period_starts,
+)
 
 
 class ValidationResultDict(TypedDict):
@@ -157,6 +174,7 @@ class CachedTimeOffset(TypedDict):
 
 # Keys used to filter QueryObjectDict for get_sqla_query parameters
 SQLA_QUERY_KEYS = {
+    "personal_sort",
     "apply_fetch_values_predicate",
     "columns",
     "extras",
@@ -1318,11 +1336,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         # Execute the base query
         result = self.query(query_object.to_dict())
+        enforce_personal_row_limit(query_object.personal_sort, len(result.df))
         query = result.query + ";\n\n" if result.query else ""
 
         # Process the dataframe if not empty
         df = result.df
-        if not df.empty:
+        if not df.empty or any(
+            self.is_valid_date_range(offset) for offset in query_object.time_offsets
+        ):
             # Normalize datetime columns and metrics
             df = self.normalize_df(df, query_object)
 
@@ -1378,13 +1399,64 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         from superset.common.utils.query_cache_manager import QueryCacheManager
 
         # ensure query_object is immutable
-        query_object_clone = copy.copy(query_object)
+        query_for_bounds = query_object
+        if (
+            any(
+                self.is_valid_date_range(offset) for offset in query_object.time_offsets
+            )
+            and not query_object.time_range
+        ):
+            temporal_col = self._get_temporal_column_for_filter(
+                query_object, get_x_axis_label(query_object.columns)
+            )
+            query_for_bounds = copy.copy(query_object)
+            query_for_bounds.filter = [
+                flt
+                for flt in query_object.filter
+                if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                and flt.get("col") == temporal_col
+            ]
         queries: list[str] = []
         cache_keys: list[str | None] = []
         offset_dfs: dict[str, pd.DataFrame] = {}
 
-        outer_from_dttm, outer_to_dttm = get_since_until_from_query_object(query_object)
+        outer_from_dttm, outer_to_dttm = get_since_until_from_query_object(
+            query_for_bounds
+        )
         if not outer_from_dttm or not outer_to_dttm:
+            if (
+                outer_from_dttm is None
+                and outer_to_dttm is None
+                and query_object.time_range in (None, "", NO_TIME_RANGE)
+                and all(
+                    flt.get("val") in (None, "", NO_TIME_RANGE)
+                    for flt in query_object.filter
+                    if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                )
+                and all(
+                    offset != PREVIOUS_SELECTED_PERIOD
+                    and not self.is_valid_date_range(offset)
+                    for offset in query_object.time_offsets
+                )
+            ):
+                # Saved relative comparisons have no period when dates are cleared.
+                # Keep current results and null history, without inventing dates.
+                try:
+                    for offset in query_object.time_offsets:
+                        normalize_time_delta(offset)
+                except TimeDeltaAmbiguousError as ex:
+                    raise QueryObjectValidationError(str(ex)) from ex
+                return CachedTimeOffset(
+                    df=df.assign(
+                        **{
+                            TIME_COMPARISON.join([metric, offset]): np.nan
+                            for metric in get_metric_names(query_object.metrics)
+                            for offset in query_object.time_offsets
+                        }
+                    ),
+                    queries=[],
+                    cache_keys=[],
+                )
             raise QueryObjectValidationError(
                 _(
                     "An enclosed time range (both start and end) must be specified "
@@ -1397,7 +1469,19 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # use columns that are not metrics as join keys
         join_keys = [col for col in df.columns if col not in metric_names]
 
+        if PREVIOUS_SELECTED_PERIOD in query_object.time_offsets:
+            # 点选比较直接复用本次已带RLS的结果，不向未选日期发起额外查询。
+            return CachedTimeOffset(
+                df=self._compare_selected_periods(
+                    df, query_object, metric_names, join_keys
+                ),
+                queries=[],
+                cache_keys=[],
+            )
+
         for offset in query_object.time_offsets:
+            # Start each offset from original filters to avoid cross-offset leakage.
+            query_object_clone = copy.copy(query_object)
             try:
                 original_offset = offset
                 is_date_range_offset = self.is_valid_date_range(offset)
@@ -1417,6 +1501,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     # Use the specified range directly
                     query_object_clone.from_dttm = offset_from_dttm
                     query_object_clone.to_dttm = offset_to_dttm
+                    query_object_clone.time_range = original_offset
+                    query_object_clone.time_shift = None
+                    if (
+                        not offset_from_dttm
+                        or not offset_to_dttm
+                        or offset_from_dttm >= offset_to_dttm
+                    ):
+                        raise QueryObjectValidationError(
+                            "Comparison date range must have a positive length"
+                        )
 
                     # For date range offsets, we must NOT set inner bounds
                     # These create additional WHERE clauses that conflict with our
@@ -1462,30 +1556,31 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             query_object_clone.time_offsets = []
             query_object_clone.post_processing = []
 
-            # Get time offset index
-            index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
-
             if is_date_range_offset and feature_flag_manager.is_feature_enabled(
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
             ):
                 # Create a completely new filter list to preserve original filters
                 query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
 
-                # Remove any existing temporal filters that might conflict
-                query_object_clone.filter = [
-                    flt
-                    for flt in query_object_clone.filter
-                    if not (flt.get("op") == FilterOperator.TEMPORAL_RANGE)
-                ]
-
-                # Determine the temporal column with multiple fallback strategies
                 temporal_col = self._get_temporal_column_for_filter(
                     query_object, x_axis_label
                 )
-
-                # Always add a temporal filter for date range offsets
-                if temporal_col:
-                    new_temporal_filter: QueryObjectFilterClause = {
+                if not temporal_col:
+                    raise QueryObjectValidationError(
+                        "Unable to identify the bound comparison time column"
+                    )
+                query_object_clone.granularity = temporal_col
+                # Other date columns remain business filters, including their ranges.
+                query_object_clone.filter = [
+                    flt
+                    for flt in query_object_clone.filter
+                    if not (
+                        flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                        and flt.get("col") == temporal_col
+                    )
+                ]
+                query_object_clone.filter.append(
+                    {
                         "col": temporal_col,
                         "op": FilterOperator.TEMPORAL_RANGE,
                         "val": (
@@ -1493,68 +1588,38 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             f"{query_object_clone.to_dttm}"
                         ),
                     }
-                    query_object_clone.filter.append(new_temporal_filter)
-
-                else:
-                    # This should rarely happen with proper fallbacks
-                    raise QueryObjectValidationError(
-                        _(
-                            "Unable to identify temporal column for date range time comparison."  # noqa: E501
-                            "Please ensure your dataset has a properly configured time column."  # noqa: E501
-                        )
-                    )
+                )
 
             else:
-                # RELATIVE OFFSET: Original logic for non-date-range offsets
-                # The comparison is not using a temporal column so we need to modify
-                # the temporal filter so we run the query with the correct time range
-                if not dataframe_utils.is_datetime_series(df.get(index)):
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
-                    # Find and update temporal filters
-                    for flt in query_object_clone.filter:
-                        if flt.get(
-                            "op"
-                        ) == FilterOperator.TEMPORAL_RANGE and isinstance(
-                            flt.get("val"), str
-                        ):
-                            time_range = cast(str, flt.get("val"))
-                            (
-                                new_outer_from_dttm,
-                                new_outer_to_dttm,
-                            ) = get_since_until_from_time_range(
-                                time_range=time_range,
-                                time_shift=offset,
-                            )
-                            flt["val"] = f"{new_outer_from_dttm} : {new_outer_to_dttm}"
-                else:
-                    # If it IS a datetime series, we still need to clear conflicts
-                    query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
-
-                    # For relative offsets with datetime series, ensure the temporal
-                    # filter matches our range
-                    temporal_col = query_object_clone.granularity or x_axis_label
-
-                    # Update any existing temporal filters to match our shifted range
-                    for flt in query_object_clone.filter:
-                        if (
-                            flt.get("op") == FilterOperator.TEMPORAL_RANGE
-                            and flt.get("col") == temporal_col
-                        ):
-                            flt["val"] = (
-                                f"{query_object_clone.from_dttm} : "
-                                f"{query_object_clone.to_dttm}"
-                            )
-
-            # Remove non-temporal x-axis filters (but keep temporal ones)
-            query_object_clone.filter = [
-                flt
-                for flt in query_object_clone.filter
-                if not (
-                    flt.get("col") == x_axis_label
-                    and flt.get("op") != FilterOperator.TEMPORAL_RANGE
+                temporal_col = self._get_temporal_column_for_filter(
+                    query_object, x_axis_label
                 )
-            ]
+                if not temporal_col:
+                    raise QueryObjectValidationError(
+                        "Unable to identify the bound comparison time column"
+                    )
+                query_object_clone.granularity = temporal_col
+                query_object_clone.filter = copy.deepcopy(query_object_clone.filter)
+                # Independent dates and category filters describe the same cohort.
+                for flt in query_object_clone.filter:
+                    if (
+                        flt.get("op") == FilterOperator.TEMPORAL_RANGE
+                        and flt.get("col") == temporal_col
+                        and isinstance(flt.get("val"), str)
+                    ):
+                        flt["val"] = (
+                            f"{query_object_clone.from_dttm} : "
+                            f"{query_object_clone.to_dttm}"
+                        )
+
+            remap_personal_sort_cohort(
+                query_object_clone,
+                query_object,
+                temporal_col,
+                time_grain,
+                relative_offset=None if is_date_range_offset else offset,
+                calendar_years=is_date_range_offset,
+            )
 
             # Continue with the rest of the method (caching, execution, etc.)
             cached_time_offset_key = (
@@ -1589,17 +1654,19 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # to the subquery so we prevent data inconsistency due to missing records
             # in the dataframes when performing the join
             if query_object.row_limit or query_object.row_offset:
-                query_object_clone_dct["row_limit"] = app.config["ROW_LIMIT"]
+                if not (query_object.personal_sort or {}).get("record_limit"):
+                    query_object_clone_dct["row_limit"] = app.config["ROW_LIMIT"]
                 query_object_clone_dct["row_offset"] = 0
 
             # Call the unified query method on the datasource
             result = self.query(query_object_clone_dct)
+            enforce_personal_row_limit(query_object_clone.personal_sort, len(result.df))
 
             queries.append(result.query)
             cache_keys.append(None)
 
             offset_metrics_df = result.df
-            if offset_metrics_df.empty:
+            if offset_metrics_df.empty and not is_date_range_offset:
                 offset_metrics_df = pd.DataFrame(
                     {
                         col: [np.NaN]
@@ -1636,9 +1703,86 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 offset_dfs,
                 time_grain,
                 join_keys,
+                query_object=query_for_bounds,
             )
 
         return CachedTimeOffset(df=df, queries=queries, cache_keys=cache_keys)
+
+    @staticmethod
+    def _compare_selected_periods(
+        df: pd.DataFrame,
+        query_object: QueryObject,
+        metric_names: list[str],
+        join_keys: list[str],
+    ) -> pd.DataFrame:
+        """功能审计（可重写规格）：相邻选中时间周期比较。
+        - 目的与触发：时间轴查询请求“上一选中区间”时，为既有compare后处理提供基期列。
+        - 输入：已执行权限过滤的聚合结果、同一绑定列上的点选TEMPORAL_RANGE数组及时间粒度。
+        - 输出：保留当前值，增加metric__上一选中区间列；第一期/缺数据的基期为NaN。
+        - 流程与规则：从选择而非数据行生成周期顺序；A映射到B、B映射到C，再按全部维度左连接。
+        - 副作用：仅处理当前DataFrame，不重查SQL、不访问共享缓存、不改变RLS或用户身份。
+        - 边界：缺少日期轴、粒度不支持、多个不同点选条件、截断/分页结果或重复聚合键时拒绝比较，不能跨系列串值；不自动放大查询限额。
+        - 约束：缺失B时C仍比B，不跳回A；本方法不计算除法，交给原compare操作及其缺失值规则。
+        - 验证：selected-period测试覆盖乱序、维度隔离、缺期和第一期。
+        """
+        point_filters = [
+            flt
+            for flt in query_object.filter
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+            and isinstance(flt.get("val"), list)
+        ]
+        if not point_filters or query_object.time_offsets != [PREVIOUS_SELECTED_PERIOD]:
+            raise QueryObjectValidationError(
+                "Selected-period comparison requires one point selection"
+            )
+        if query_object.row_offset or (
+            query_object.row_limit and len(df) >= query_object.row_limit
+        ):
+            raise QueryObjectValidationError(
+                "Selected-period comparison requires an untruncated result; "
+                "narrow the selection or raise the chart row limit"
+            )
+        try:
+            ranges = parse_selected_time_ranges(point_filters[0]["val"])
+            if any(
+                parse_selected_time_ranges(flt["val"]) != ranges
+                or flt.get("col") != point_filters[0].get("col")
+                for flt in point_filters[1:]
+            ):
+                raise ValueError("Selected-period filters conflict")
+            periods = selected_period_starts(
+                ranges, ExploreMixin.get_time_grain(query_object)
+            )
+        except ValueError as ex:
+            raise QueryObjectValidationError(str(ex)) from ex
+        index = (get_base_axis_labels(query_object.columns) or [DTTM_ALIAS])[0]
+        if index not in join_keys or not dataframe_utils.is_datetime_series(
+            df.get(index)
+        ):
+            raise QueryObjectValidationError(
+                "Selected-period comparison requires a time axis"
+            )
+        timezone = df[index].dt.tz
+        mapping = {
+            pd.Timestamp(a).tz_localize(timezone): pd.Timestamp(b).tz_localize(timezone)
+            for a, b in zip(periods, periods[1:], strict=False)
+        }
+        previous = df[join_keys + metric_names].copy()
+        previous[index] = previous[index].map(mapping)
+        previous = previous.dropna(subset=[index]).rename(
+            columns={
+                metric: TIME_COMPARISON.join([metric, PREVIOUS_SELECTED_PERIOD])
+                for metric in metric_names
+            }
+        )
+        try:
+            return df.merge(
+                previous, how="left", on=join_keys, validate="one_to_one", sort=False
+            )
+        except pd.errors.MergeError as ex:
+            raise QueryObjectValidationError(
+                "Selected-period comparison has duplicate series keys"
+            ) from ex
 
     @staticmethod
     def get_time_grain(query_object: QueryObject) -> Any | None:
@@ -1701,63 +1845,252 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     def _get_temporal_column_for_filter(  # noqa: C901
         self, query_object: QueryObject, x_axis_label: str | None
     ) -> str | None:
-        """
-        Helper method to reliably determine the temporal column for filtering.
-
-        This method tries multiple strategies to find the correct temporal column:
-        1. Use the column from existing TEMPORAL_RANGE filter
-        2. Use explicitly set granularity
-        3. Use x_axis_label if it exists
-
-        :param query_object: The query object
-        :param x_axis_label: The x-axis label from the query
-        :return: The name of the temporal column, or None if not found
-        """
-        # Strategy 1: Use the column from existing TEMPORAL_RANGE filter
-        if query_object.filter:
-            for flt in query_object.filter:
-                if flt.get("op") == FilterOperator.TEMPORAL_RANGE:
-                    col = flt.get("col")
-                    if isinstance(col, str):
-                        return col
-                    elif isinstance(col, dict) and col.get("sqlExpression"):
-                        return str(col.get("label") or col.get("sqlExpression"))
-
-        # Strategy 2: Use explicitly set granularity
-        if query_object.granularity:
-            return query_object.granularity
-
-        # Strategy 3: Use x_axis_label if it exists
-        if x_axis_label:
-            return x_axis_label
-
-        return None
+        """Prefer a temporal axis; categorical axes do not bind date ranges."""
+        temporal_filters = [
+            flt
+            for flt in query_object.filter
+            if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+            and isinstance(flt.get("col"), str)
+        ]
+        temporal_columns = {flt["col"] for flt in temporal_filters}
+        for candidate in [
+            query_object.granularity, x_axis_label, getattr(self, "main_dttm_col", None)
+        ]:
+            if not isinstance(candidate, str):
+                continue
+            column = (
+                self.get_column(candidate)
+                if candidate and hasattr(self, "get_column")
+                else None
+            )
+            is_temporal = (
+                column.get("is_dttm")
+                if isinstance(column, dict)
+                else getattr(column, "is_dttm", False)
+            )
+            if candidate and (is_temporal or candidate in temporal_columns):
+                return candidate
+        matching_columns = {
+            flt["col"]
+            for flt in temporal_filters
+            if query_object.time_range and flt.get("val") == query_object.time_range
+        }
+        if len(matching_columns) == 1:
+            return next(iter(matching_columns))
+        return next(iter(temporal_columns)) if len(temporal_columns) == 1 else None
 
     def _process_date_range_offset(
         self, offset_df: pd.DataFrame, join_keys: list[str]
     ) -> tuple[pd.DataFrame, list[str]]:
         """Process date range offset data and return modified DataFrame and keys."""
-        temporal_cols = ["ds", "__timestamp", "dttm"]
-        non_temporal_join_keys = [key for key in join_keys if key not in temporal_cols]
+        return offset_df, join_keys
 
-        if non_temporal_join_keys:
-            return offset_df, non_temporal_join_keys
+    def _align_date_range_offset(  # noqa: C901
+        self,
+        df: pd.DataFrame,
+        offset_df: pd.DataFrame,
+        offset: str,
+        time_grain: str | None,
+        join_keys: list[str],
+        query_object: QueryObject | None,
+    ) -> pd.DataFrame:
+        """Align absolute periods, preserving history beyond the current query end."""
+        candidates = (
+            list(get_base_axis_labels(query_object.columns)) if query_object else []
+        )
+        candidates += [DTTM_ALIAS]
+        axis = next(
+            (
+                name
+                for name in candidates
+                if name in join_keys
+                and name in offset_df
+                and (
+                    dataframe_utils.is_datetime_series(df.get(name))
+                    or dataframe_utils.is_datetime_series(offset_df.get(name))
+                )
+            ),
+            None,
+        )
+        if axis is None:
+            # A totals query has exactly one SQL-aggregated row per business key.
+            if not join_keys and (len(df) > 1 or len(offset_df) > 1):
+                raise QueryObjectValidationError(
+                    "Date-range totals require a single aggregate row"
+                )
+            key = "__temp_join_key__"
+            left, right = df.copy(), offset_df.copy()
+            keys = join_keys or [key]
+            if not join_keys:
+                left[key] = right[key] = 1
+            # Outer joins may sort keys: preserve SQL-ranked A, then B-only rows.
+            order = "__comparison_row_order__"
+            while any(
+                name in frame
+                for frame in (left, right)
+                for name in (order, order + R_SUFFIX)
+            ):
+                order += "_"
+            left[order], right[order] = range(len(left)), range(len(right))
+            try:
+                result = left.merge(
+                    right,
+                    how="outer",
+                    on=keys,
+                    suffixes=("", R_SUFFIX),
+                    validate="one_to_one",
+                    sort=False,
+                )
+            except pd.errors.MergeError as ex:
+                raise QueryObjectValidationError(
+                    "Date-range comparison has duplicate series keys"
+                ) from ex
+            result = result.sort_values([order, order + R_SUFFIX], kind="stable")
+            if query_object and query_object.row_limit and query_object.row_limit > 0:
+                result = result.iloc[: query_object.row_limit]
+            return result.drop(
+                columns=[key, order, order + R_SUFFIX], errors="ignore"
+            ).reset_index(drop=True)
+        if query_object is None or not time_grain:
+            raise QueryObjectValidationError(
+                "Date-range alignment requires the original period and time grain"
+            )
+        current_from, current_to = get_since_until_from_query_object(query_object)
+        offset_from, offset_to = get_since_until_from_time_range(time_range=offset)
+        if (
+            current_from is None
+            or current_to is None
+            or offset_from is None
+            or offset_to is None
+            or current_from >= current_to
+        ):
+            raise QueryObjectValidationError(
+                "Date-range alignment requires enclosed periods"
+            )
+        grain = {
+            TimeGrain.WEEK_STARTING_SUNDAY: "P1W_SUN",
+            TimeGrain.WEEK_ENDING_SATURDAY: "P1W_SUN",
+            TimeGrain.WEEK_STARTING_MONDAY: "P1W",
+            TimeGrain.WEEK_ENDING_SUNDAY: "P1W",
+        }.get(time_grain, time_grain)
+        try:
+            current_starts = selected_period_starts([(current_from, current_to)], grain)
+            offset_starts = selected_period_starts([(offset_from, offset_to)], grain)
+        except ValueError as ex:
+            raise QueryObjectValidationError(str(ex)) from ex
+        key = OFFSET_JOIN_COLUMN_SUFFIX + offset
+        left, right = df.copy(), offset_df.copy()
+        left[axis], right[axis] = (
+            pd.to_datetime(left[axis]),
+            pd.to_datetime(right[axis]),
+        )
 
-        metric_columns = [col for col in offset_df.columns if col not in temporal_cols]
+        def business_dates(series: pd.Series) -> pd.Series:
+            return (
+                series.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+                if series.dt.tz
+                else series + pd.Timedelta(hours=8)
+            )
 
-        if metric_columns:
-            aggregated_values = {}
-            for col in metric_columns:
-                if pd.api.types.is_numeric_dtype(offset_df[col]):
-                    aggregated_values[col] = offset_df[col].sum()
-                else:
-                    aggregated_values[col] = (
-                        offset_df[col].iloc[0] if not offset_df.empty else None
+        def ordinals(series: pd.Series, starts: list[datetime]) -> pd.Series:
+            business = business_dates(series)
+            bucket_dates = {
+                value: selected_period_starts(
+                    [
+                        (
+                            value.to_pydatetime(),
+                            value.to_pydatetime() + timedelta(microseconds=1),
+                        )
+                    ],
+                    grain,
+                )[0]
+                for value in business.dropna().unique()
+            }
+            lookup = {pd.Timestamp(value): index for index, value in enumerate(starts)}
+            return business.map(bucket_dates).map(lookup)
+
+        left[key], right[key] = (
+            ordinals(left[axis], current_starts),
+            ordinals(right[axis], offset_starts),
+        )
+        if (
+            grain == "P1D"
+            and (current_from.month, current_from.day)
+            == (offset_from.month, offset_from.day)
+            and current_from.year != offset_from.year
+        ):
+            years = current_from.year - offset_from.year
+
+            def yearly_position(value: pd.Timestamp) -> float:
+                try:
+                    mapped = value.replace(year=value.year + years).normalize()
+                except ValueError:
+                    # Leap-day history has no point on a non-leap calendar axis.
+                    return np.nan
+                return (mapped - pd.Timestamp(current_starts[0])).days
+
+            # Retain only dates actually selected in the historical query.
+            right[key] = (
+                business_dates(right[axis])
+                .where(right[key].notna())
+                .map(
+                    lambda value: yearly_position(value) if pd.notna(value) else np.nan
+                )
+            )
+        left, right = left.dropna(subset=[key]), right.dropna(subset=[key])
+        try:
+            result = left.merge(
+                right,
+                how="outer",
+                on=[key, *[name for name in join_keys if name != axis]],
+                suffixes=("", R_SUFFIX),
+                validate="one_to_one",
+                sort=False,
+            )
+        except pd.errors.MergeError as ex:
+            raise QueryObjectValidationError(
+                "Date-range comparison has duplicate ordinal/series keys"
+            ) from ex
+        reference = left[axis] if not left.empty else right[axis]
+        if not reference.empty:
+            stamp = business_dates(reference).iloc[0]
+            bucket = selected_period_starts(
+                [
+                    (
+                        stamp.to_pydatetime(),
+                        stamp.to_pydatetime() + timedelta(microseconds=1),
                     )
+                ],
+                grain,
+            )[0]
+            clock = stamp - pd.Timestamp(bucket)
+            months = {
+                "P1M": 1,
+                "P3M": 3,
+                "P3M_FISCAL": 3,
+                "P1Y": 12,
+                "P1Y_FISCAL": 12,
+            }.get(grain)
 
-            offset_df = pd.DataFrame([aggregated_values])
+            def aligned_stamp(position: float) -> pd.Timestamp:
+                step = (
+                    pd.DateOffset(months=int(position) * months)
+                    if months
+                    else pd.DateOffset(
+                        days=int(position) * (7 if grain in {"P1W", "P1W_SUN"} else 1)
+                    )
+                )
+                value = pd.Timestamp(current_starts[0]) + step + clock
+                return (
+                    value.tz_localize("Asia/Shanghai").tz_convert(reference.dt.tz)
+                    if reference.dt.tz
+                    else value - pd.Timedelta(hours=8)
+                )
 
-        return offset_df, []
+            result[axis] = result[axis].where(
+                result[axis].notna(), result[key].map(aligned_stamp)
+            )
+        return result.drop(columns=[key])
 
     def _apply_cleanup_logic(
         self,
@@ -1868,6 +2201,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         offset_dfs: dict[str, pd.DataFrame],
         time_grain: str | None,
         join_keys: list[str],
+        query_object: QueryObject | None = None,
     ) -> pd.DataFrame:
         """
         Join offset DataFrames with the main DataFrame.
@@ -1892,6 +2226,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             ) and feature_flag_manager.is_feature_enabled(
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
             )
+
+            if is_date_range_offset:
+                df = self._align_date_range_offset(
+                    df, offset_df, offset, time_grain, join_keys, query_object
+                )
+                df = self._apply_cleanup_logic(df, offset, time_grain, join_keys, True)
+                continue
 
             offset_df, actual_join_keys = self._determine_join_keys(
                 df,
@@ -2669,8 +3010,21 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         timeseries_limit: Optional[int] = None,
         timeseries_limit_metric: Optional[Metric] = None,
         time_shift: Optional[str] = None,
+        personal_sort: Optional[dict[str, Any]] = None,
     ) -> SqlaQuery:
-        """Querying any sqla table from this common interface"""
+        """Querying any sqla table from this common interface.
+
+        功能审计（可重写规格）：图表点选日期并集查询。
+        - 目的与触发：此公共SQL入口接受绑定日期列的 TEMPORAL_RANGE 数组，使所有图表仅查询选中的日期。
+        - 输入：filter.col 为数据集 is_dttm 列；val 为ISO日期半开区间数组，连续字符串沿用既有路径。
+        - 输出：每段>=start且<end，整个并集作为括号OR谓词，与其它过滤及RLS做AND；空数组生成恒假谓词。
+        - 流程：先解析列、验证模板没有移除该过滤，再严格解析所有区间，复用 get_time_filter 按数据源方言生成谓词。
+        - 边界：缺列/非日期列/非法日期/SQL模板移除/相对time_shift均拒绝，不能忽略过滤或替换为包络。
+        - 副作用与依赖：只构造既有查询；后续执行与权限/数据库生命周期不变，不增加查询或缓存对象。
+        - 比较宏可将外层日期限定为选中日期加前期；指标内仍排除空档，其它过滤和RLS不变。
+        - 不变量：任何坏项使整个请求失败；SQL空档记录与RLS范围外记录不能进入聚合。
+        - 验证：helpers_test 点选测试实际执行 SQLite 数据、RLS、空集、非法列及完整比较处理链。
+        """
         if granularity not in self.dttm_cols and granularity is not None:
             granularity = self.main_dttm_col
 
@@ -2716,6 +3070,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         applied_template_filters: list[str] = []
         template_kwargs["removed_filters"] = removed_filters
         template_kwargs["applied_filters"] = applied_template_filters
+        time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] = {}
+        template_kwargs["time_filter_overrides"] = time_filter_overrides
         template_processor = self.get_template_processor(**template_kwargs)
         prequeries: list[str] = []
         orderby = orderby or []
@@ -2961,6 +3317,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             should_skip_time_filter = (
                 dttm_col.column_name in removed_filters
                 or utils.DTTM_ALIAS in removed_filters
+                or dttm_col.column_name in time_filter_overrides
             )
 
             if not should_skip_time_filter:
@@ -2997,9 +3354,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         having_clause_and: list[ColumnElement] = []
 
         for flt in filter or []:
+            is_point_range = str(
+                flt.get("op", "")
+            ).upper() == utils.FilterOperator.TEMPORAL_RANGE and isinstance(
+                flt.get("val"), list
+            )
             if not all(flt.get(s) for s in ["col", "op"]):
+                if is_point_range:
+                    raise QueryObjectValidationError(
+                        "Point ranges require a bound time column"
+                    )
                 continue
             flt_col = flt["col"]
+            if is_point_range and not isinstance(flt_col, str):
+                raise QueryObjectValidationError(
+                    "Point ranges require a named dataset time column"
+                )
             val = flt.get("val")
             flt_grain = flt.get("grain")
             op = utils.FilterOperator(flt["op"].upper())
@@ -3046,6 +3416,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     is_metric_filter = True
             filter_grain = flt.get("grain")
 
+            if is_point_range and (col_obj is None or not col_obj.is_dttm):
+                raise QueryObjectValidationError(
+                    "Point ranges require a dataset time column"
+                )
+
             # Check if this filter should be skipped because it was handled in
             # template. Special handling for __timestamp alias: check both the
             # alias and the actual column name
@@ -3057,6 +3432,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 should_skip_filter = col_obj.column_name in removed_filters
 
             if should_skip_filter:
+                if is_point_range:
+                    raise QueryObjectValidationError(
+                        "Point ranges cannot be removed by a SQL template"
+                    )
                 # Skip generating SQLA filter when the jinja template handles it.
                 continue
 
@@ -3170,6 +3549,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             utils.FilterOperator.NOT_EQUALS,
                         }
                         and eq is None
+                        and not is_point_range
                     ):
                         raise QueryObjectValidationError(
                             _(
@@ -3210,6 +3590,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             target_clause_list.append(sqla_col.not_like(eq))
                         else:
                             target_clause_list.append(sqla_col.not_ilike(eq))
+                    elif op == utils.FilterOperator.TEMPORAL_RANGE and isinstance(
+                        val, list
+                    ):
+                        # 同一个日期字段上的点选项按OR组合；外层仍AND全部父维度与RLS。
+                        if col_obj is None or time_shift:
+                            raise QueryObjectValidationError(
+                                "Point ranges require a time column "
+                                "without a relative shift"
+                            )
+                        try:
+                            selected_ranges = (
+                                time_filter_overrides[col_obj.column_name]
+                                if col_obj.column_name in time_filter_overrides
+                                else parse_selected_time_ranges(val)
+                            )
+                        except ValueError as ex:
+                            raise QueryObjectValidationError(str(ex)) from ex
+                        target_clause_list.append(
+                            sa.or_(
+                                sa.false(),
+                                *[
+                                    self.get_time_filter(
+                                        time_col=col_obj,
+                                        start_dttm=start,
+                                        end_dttm=end,
+                                        time_grain=flt_grain,
+                                        label=sqla_col.key,
+                                        template_processor=template_processor,
+                                    )
+                                    for start, end in selected_ranges
+                                ],
+                            )
+                        )
                     elif (
                         op == utils.FilterOperator.TEMPORAL_RANGE
                         and isinstance(eq, str)
@@ -3274,6 +3687,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if having_clause_and:
             qry = qry.having(and_(*having_clause_and))
 
+        if personal_sort:
+            sort_expressions = {col.name: col for col in select_exprs}
+            sort_expressions.update(groupby_all_columns)
+            qry = apply_sort_predicate(qry, personal_sort, sort_expressions)
+            custom_order = custom_sort_expression(personal_sort, sort_expressions)
+            if custom_order is not None:
+                qry = qry.order_by(custom_order.asc())
+
         self.make_orderby_compatible(select_exprs, orderby_exprs)
 
         for col, (_orig_col, ascending) in zip(orderby_exprs, orderby, strict=False):  # noqa: B007
@@ -3289,7 +3710,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             ):
                 col = literal_column(quote(col.name))
             direction = sa.asc if ascending else sa.desc
-            qry = qry.order_by(direction(col))
+            ordered = direction(col)
+            qry = qry.order_by(ordered.nullslast() if personal_sort else ordered)
 
         if row_limit:
             qry = qry.limit(row_limit)

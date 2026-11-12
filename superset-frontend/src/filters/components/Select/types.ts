@@ -34,6 +34,7 @@ export type SelectValue = (number | string | null)[] | null | undefined;
 
 export interface PluginFilterSelectCustomizeProps {
   defaultValue?: SelectValue;
+  allowFuzzyMatch?: boolean;
   enableEmptyFilter: boolean;
   inverseSelection: boolean;
   creatable: boolean;
@@ -53,6 +54,8 @@ export interface PluginFilterSelectChartProps extends ChartProps {
 }
 
 export type PluginFilterSelectProps = PluginFilterStylesProps & {
+  matchModeContainer?: HTMLElement | null;
+  previewSearch?: string;
   coltypeMap: Record<string, GenericDataType>;
   data: DataRecord[];
   behaviors: Behavior[];
@@ -65,12 +68,13 @@ export type PluginFilterSelectProps = PluginFilterStylesProps & {
   inputRef?: RefObject<any>;
   filterBarOrientation?: FilterBarOrientation;
   isOverflowingFilterBar?: boolean;
-  clearAllTrigger?: Record<string, boolean>;
+  clearAllTrigger?: boolean;
   onClearAllComplete?: (filterId: string) => void;
 } & PluginFilterHooks;
 
 export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {
   defaultValue: null,
+  allowFuzzyMatch: true,
   enableEmptyFilter: false,
   inverseSelection: false,
   defaultToFirstItem: false,

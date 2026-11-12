@@ -26,7 +26,14 @@ import {
   useState,
 } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { getExtensionsRegistry, QueryData } from '@superset-ui/core';
+import {
+  getExtensionsRegistry,
+  QueryData,
+  PersonalChartSort,
+  QueryFormData,
+  DataRecord,
+} from '@superset-ui/core';
+import ChartSortControl from './ChartSortControl';
 import {
   css,
   styled,
@@ -45,11 +52,26 @@ import { RootState } from 'src/dashboard/types';
 import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip';
 import { DashboardPageIdContext } from 'src/dashboard/containers/DashboardPage';
 import RowCountLabel from 'src/components/RowCountLabel';
+import ChartRowLimitControl from './ChartRowLimitControl';
+import PivotTotalsControl from './PivotTotalsControl';
+import type { PivotTotals } from '../../../../plugins/plugin-chart-pivot-table/src/types';
 import { Link } from 'react-router-dom';
 
 const extensionsRegistry = getExtensionsRegistry();
 
 type SliceHeaderProps = SliceHeaderControlsProps & {
+  pivotTotals?: PivotTotals;
+  onPivotTotalsChange?: (totals: PivotTotals) => void;
+  personalSort?: PersonalChartSort | null;
+  sortData?: DataRecord[];
+  onSortChange?: (sort: PersonalChartSort | null) => void;
+  isSortDisabled?: boolean;
+  isSavingSort?: boolean;
+  sortSaveError?: boolean;
+  personalRowLimit?: number;
+  onRowLimitChange?: (value: number | null) => void;
+  isRowLimitDisabled?: boolean;
+  defaultRowLimit?: number;
   updateSliceName?: (arg0: string) => void;
   editMode?: boolean;
   annotationQuery?: object;
@@ -174,6 +196,30 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
       height,
       exportPivotExcel = () => ({}),
       chartHolderRef,
+      personalChartLayout,
+      dashboardPivotLayout,
+      personalChartTemplates,
+      legacyChartTemplates,
+      personalChartTemplateActiveSlot,
+      onApplyPersonalChartLayout,
+      onSavePersonalChartTemplate,
+      onSaveDashboardPivotLayout,
+      onDisableDashboardPivotLayout,
+      onSetPersonalChartTemplateDefault,
+      onDeletePersonalChartTemplate,
+      isSavingPersonalChartLayout,
+      personalSort,
+      sortData,
+      onSortChange,
+      isSortDisabled,
+      isSavingSort,
+      sortSaveError,
+      personalRowLimit,
+      onRowLimitChange,
+      isRowLimitDisabled,
+      defaultRowLimit,
+      pivotTotals,
+      onPivotTotalsChange,
     },
     ref,
   ) => {
@@ -195,11 +241,11 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
     );
 
     const firstQueryResponse = useSelector<RootState, QueryData | undefined>(
-      state => state.charts[slice.slice_id].queriesResponse?.[0],
+      state => state.charts[slice.slice_id]?.queriesResponse?.[0],
     );
 
     const secondQueryResponse = useSelector<RootState, QueryData | undefined>(
-      state => state.charts[slice.slice_id].queriesResponse?.[1],
+      state => state.charts[slice.slice_id]?.queriesResponse?.[1],
     );
 
     const theme = useTheme();
@@ -330,6 +376,34 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
                 <FiltersBadge chartId={slice.slice_id} />
               )}
 
+              {!uiConfig.hideChartControls &&
+                pivotTotals &&
+                onPivotTotalsChange && (
+                  <PivotTotalsControl
+                    value={pivotTotals}
+                    onChange={onPivotTotalsChange}
+                    formData={formData as QueryFormData}
+                  />
+                )}
+              {!uiConfig.hideChartControls && onSortChange && (
+                <ChartSortControl
+                  value={personalSort}
+                  formData={formData as QueryFormData}
+                  data={sortData}
+                  onChange={onSortChange}
+                  disabled={isSortDisabled}
+                  saving={isSavingSort}
+                  error={sortSaveError}
+                />
+              )}
+              {!uiConfig.hideChartControls && onRowLimitChange && (
+                <ChartRowLimitControl
+                  value={personalRowLimit}
+                  defaultValue={defaultRowLimit ?? rowLimit}
+                  disabled={isRowLimitDisabled}
+                  onChange={onRowLimitChange}
+                />
+              )}
               {showRowLimitWarning && (
                 <RowCountLabel
                   rowcount={sqlRowCount}
@@ -378,6 +452,22 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
                   crossFiltersEnabled={isCrossFiltersEnabled}
                   exportPivotExcel={exportPivotExcel}
                   chartHolderRef={chartHolderRef}
+                  personalChartLayout={personalChartLayout}
+                  dashboardPivotLayout={dashboardPivotLayout}
+                  personalChartTemplates={personalChartTemplates}
+                  legacyChartTemplates={legacyChartTemplates}
+                  personalChartTemplateActiveSlot={
+                    personalChartTemplateActiveSlot
+                  }
+                  onApplyPersonalChartLayout={onApplyPersonalChartLayout}
+                  onSavePersonalChartTemplate={onSavePersonalChartTemplate}
+                  onSaveDashboardPivotLayout={onSaveDashboardPivotLayout}
+                  onDisableDashboardPivotLayout={onDisableDashboardPivotLayout}
+                  onSetPersonalChartTemplateDefault={
+                    onSetPersonalChartTemplateDefault
+                  }
+                  onDeletePersonalChartTemplate={onDeletePersonalChartTemplate}
+                  isSavingPersonalChartLayout={isSavingPersonalChartLayout}
                 />
               )}
             </>

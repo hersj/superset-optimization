@@ -22,9 +22,11 @@ import {
   DataRecordFilters,
   DataRecordValue,
   ensureIsArray,
+  getCustomPeriodComparison,
   JsonObject,
   PartialFilters,
   ChartCustomization,
+  VizType,
 } from '@superset-ui/core';
 import {
   ChartConfiguration,
@@ -75,8 +77,9 @@ const cachedFormdataByChart: Record<
   number,
   CachedFormData & {
     dataMask: DataMask;
-    extraControls: Record<string, string | boolean | null>;
+    extraControls: Record<string, string | boolean | null | string[]>;
     nativeFilters: PartialFilters;
+    personalRowLimit?: number;
   }
 > = {};
 
@@ -91,12 +94,14 @@ export interface GetFormDataWithExtraFiltersArguments {
   sliceId: number;
   dataMask: DataMaskStateWithId;
   nativeFilters: PartialFilters;
-  extraControls: Record<string, string | boolean | null>;
+  extraControls: Record<string, string | boolean | null | string[]>;
   labelsColor?: Record<string, string>;
   labelsColorMap?: Record<string, string>;
   sharedLabelsColors?: string[];
   allSliceIds: number[];
   chartCustomization?: JsonObject;
+  personalSort?: import('@superset-ui/core').PersonalChartSort | null;
+  rowLimit?: number;
   activeFilters?: ActiveFilters;
 }
 
@@ -414,6 +419,8 @@ export default function getFormDataWithExtraFilters({
   sharedLabelsColors,
   allSliceIds,
   chartCustomization,
+  rowLimit,
+  personalSort,
   activeFilters: passedActiveFilters,
 }: GetFormDataWithExtraFiltersArguments) {
   const cachedFormData = cachedFormdataByChart[sliceId];
@@ -426,6 +433,13 @@ export default function getFormDataWithExtraFilters({
     { ignoreUndefined: true },
   );
   if (
+    areObjectsEqual(
+      cachedFormData?.temporal_columns_lookup,
+      chart.form_data?.temporal_columns_lookup,
+      { ignoreUndefined: true },
+    ) &&
+    areObjectsEqual(cachedFormData?.personal_sort, personalSort ?? null) &&
+    cachedFormData?.personalRowLimit === rowLimit &&
     cachedFiltersByChart[sliceId] === filters &&
     areObjectsEqual(cachedFormData?.own_color_scheme, ownColorScheme) &&
     areObjectsEqual(cachedFormData?.color_scheme, colorScheme) &&
@@ -576,9 +590,120 @@ export default function getFormDataWithExtraFilters({
     ...(layerFilterScope && { layer_filter_scope: layerFilterScope }),
   };
 
+  formData.personal_sort = personalSort ?? null;
+
+  if (Number.isInteger(rowLimit) && rowLimit! > 0) {
+    formData.row_limit = rowLimit;
+    if (formData.viz_type === 'mixed_timeseries')
+      formData.row_limit_b = rowLimit;
+  }
+
+  /**
+   * 功能审计（可重写规格）：看板对比开关的最终表单覆盖
+   * - 功能目的与触发方式：看板右上角关闭对比后，在图表查询表单完成全部筛选与自定义项合并时执行。
+   * - 输入契约：extraControls 显式含 time_compare 时代表用户操作；值为偏移字符串、字符串数组或空数组。
+   * - 输出契约：返回表单的顶层 time_compare 与 extra_form_data.time_compare 都等于该显式值。
+   * - 处理流程：先合并图表配置、原生筛选器、图表自定义项和其他控制，再由看板控制做最后覆盖。
+   * - 业务规则：只有显式存在的 time_compare 才覆盖；空数组表示关闭对比，未提供时保留原有配置。
+   * - 状态与副作用：只改变本次查询表单及其内存缓存，不写数据库、图表配置或用户偏好。
+   * - 外部依赖：时序查询构造读取 extra_form_data.time_compare，必须与顶层值保持一致。
+   * - 异常与边界：没有原生筛选器或自定义项时仍可写入空数组；其他控制字段不受影响。
+   * - 不变量与约束：最终覆盖优先级高于所有筛选器和自定义项，数字显示和图例状态不在此处处理。
+   * - 验证方式：测试覆盖原生偏移及图表自定义项再次写入偏移时仍保持空数组。
+   * - 点选边界：TEMPORAL_RANGE 数组保留并集；先应用显式关闭，再将启用的比较规范为“上一选中区间”。
+   *   只有绑定日期确实为时间轴/行维度时保留比较，无时间轴的合计图清空比较；混合图两查询同步关闭。
+   *   不以默认 granularity_sqla 单独证明存在时间轴，不修改保存的图表参数；定向测试覆盖卡片、饼图、时序和关闭状态。
+   */
+  if (Object.prototype.hasOwnProperty.call(extraControls, 'time_compare')) {
+    formData.time_compare = extraControls.time_compare;
+    formData.extra_form_data = {
+      ...(formData.extra_form_data as JsonObject | undefined),
+      time_compare: extraControls.time_compare,
+    };
+    if (
+      !ensureIsArray(extraControls.time_compare).length &&
+      [VizType.BigNumber, VizType.BigNumberTotal].includes(formData.viz_type)
+    ) {
+      formData.comparison_enabled = false;
+      formData.compare_lag = 0;
+    }
+    if (
+      !ensureIsArray(extraControls.time_compare).length &&
+      formData.extra_form_data.custom_form_data?.custom_period_comparison
+    ) {
+      formData.extra_form_data.custom_form_data = {
+        ...formData.extra_form_data.custom_form_data,
+        custom_period_comparison: null,
+      };
+    }
+  }
+  const customPeriod = getCustomPeriodComparison(formData);
+  const timeComparisonCharts: string[] = [
+    VizType.Area,
+    VizType.Timeseries,
+    VizType.Bar,
+    VizType.Line,
+    VizType.SmoothLine,
+    VizType.Scatter,
+    VizType.Step,
+    VizType.MixedTimeseries,
+  ];
+  if (customPeriod && timeComparisonCharts.includes(formData.viz_type)) {
+    // Keep each chart's comparison_type; only replace its comparison period.
+    const comparison = [customPeriod.comparisonTimeRange];
+    formData.time_compare = comparison;
+    formData.extra_form_data = {
+      ...formData.extra_form_data,
+      time_compare: comparison,
+    };
+    if (formData.viz_type === VizType.MixedTimeseries) {
+      formData.time_compare_b = comparison;
+    }
+  }
+  const pointFilters = formData.extra_form_data?.filters?.filter(
+    (filter: { op?: string; val?: unknown }) =>
+      filter.op === 'TEMPORAL_RANGE' && Array.isArray(filter.val),
+  );
+  if (pointFilters?.length) {
+    // 无时间轴的饼图/指标卡只显示并集合计；不能把合计伪装为B/A比较。
+    const axes = [
+      formData.x_axis,
+      ...(formData.is_timeseries || formData.viz_type === 'mixed_timeseries'
+        ? [formData.granularity_sqla]
+        : []),
+      ...ensureIsArray(formData.groupbyRows),
+    ];
+    const hasSelectedTimeAxis = pointFilters.some((filter: { col: string }) =>
+      axes.some(
+        axis =>
+          axis === filter.col ||
+          (axis &&
+            typeof axis === 'object' &&
+            axis.sqlExpression === filter.col),
+      ),
+    );
+    const enabled =
+      ensureIsArray(
+        formData.extra_form_data?.time_compare ?? formData.time_compare,
+      ).length > 0;
+    const comparison = hasSelectedTimeAxis && enabled ? ['上一选中区间'] : [];
+    formData.time_compare = comparison;
+    if (formData.viz_type === 'mixed_timeseries') {
+      formData.time_compare_b =
+        Object.prototype.hasOwnProperty.call(extraControls, 'time_compare_b') &&
+        !ensureIsArray(extraControls.time_compare_b).length
+          ? []
+          : comparison;
+    }
+    formData.extra_form_data = {
+      ...formData.extra_form_data,
+      time_compare: comparison,
+    };
+  }
   cachedFiltersByChart[sliceId] = filters;
   cachedFormdataByChart[sliceId] = {
     ...formData,
+    personalRowLimit: rowLimit,
     dataMask,
     extraControls,
     nativeFilters,

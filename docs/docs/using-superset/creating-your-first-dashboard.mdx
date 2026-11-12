@@ -209,6 +209,24 @@ Congrats! You’ve successfully linked, analyzed, and visualized data in Superse
 of other table configuration and visualization options, so please start exploring and creating
 slices and dashboards of your own.
 
+### Match text in dashboard filters
+
+Use **允许模糊匹配** separately in each text filter's settings to offer
+**精确匹配** (exact match, the default) and
+**模糊匹配** (contains match). Exact match uses the selected complete values.
+The compact button beside the filter title displays **精确** or **模糊**; click
+it to switch directly without a menu. In fuzzy mode, entering a keyword automatically
+selects every matching name and updates the charts without a Select all or Apply
+step. Chinese input composition is committed only after the characters are confirmed.
+The option defaults to enabled to preserve existing
+filters and remembered keywords; turn it off for filters needing only exact selection.
+Disabling it clears any remembered contains keyword so it cannot stay active invisibly.
+Contains match accepts one keyword and filters all matching rows, independently
+of the number of dropdown options loaded. It ignores letter case and treats
+`%`, `_`, and backslashes as literal characters. Switching to fuzzy mode applies
+the current keyword; clearing the keyword removes the condition. The chosen mode and
+keyword use the dashboard's existing filter-state restore behavior.
+
 ### Manage access to Dashboards
 
 Access to dashboards is managed via owners and permissions. Non-owner access can be controlled
@@ -234,6 +252,10 @@ Draft dashboards are only visible to the dashboard owners and admins. Published 
 ### Mark a Dashboard as Favorite
 
 You can mark a dashboard as a favorite by clicking on the star icon next to the title of your dashboard. This makes it easier to find it in the list of dashboards or on the home page.
+
+### Personal pivot table columns
+
+In a pivot table, clicking **Use** on a personal column template remembers its column order, hidden columns, and freeze boundary for the current user, dashboard, and chart. Refreshing the page restores both that layout and the selected template name. If the template is later edited or deleted, the saved layout remains and is shown as a custom layout. Choosing **System default** remembers the default view instead. Saving or deleting a template does not change an already applied layout; cancelling column edits saves nothing. If a layout cannot be saved, the previous view remains and an error is shown.
 
 ### Customizing dashboard
 
@@ -366,3 +388,83 @@ When saving or adding a chart to a dashboard from Explore, you can select which 
 - [Dashboard Customization](https://docs.preset.io/docs/dashboard-customization) - Advanced dashboard styling and layout options
 - [Blog: BI Dashboard Best Practices](https://preset.io/blog/bi-dashboard-best-practices/)
 :::
+
+### Personal chart row limits
+
+In a dashboard, charts with a row-limit query control offer a row-limit selector in their header. A selection re-runs that chart and is remembered for your account, dashboard and chart, including after automatic refresh or reopening the dashboard. It does not change the saved chart or another user's preference. Mixed time-series charts apply the limit to both queries.
+
+Choose the default option to follow the chart's saved row limit again. Limits cannot exceed the configured system maximum. Server-paginated tables use their page-size control instead. The limit applies to source query rows, so a pivot or aggregate may display a different number of rows.
+
+### Reading dense chart data
+
+Two-dimensional bar charts automatically size category rows from visible metric lanes, keeping each metric on its own scale. Scroll vertically to browse additional rows. Value comparisons use a thin marker in the current metric lane. The account, dashboard and chart retain the first visible category across page reloads and automatic refreshes; old range-density settings no longer compress the rows.
+
+Sankey charts keep separate source and target nodes when shared labels would create a cycle, including missing labels. The original labels, flow values and tooltip percentages are retained. Acyclic multi-stage flows keep their original node connections.
+
+### Selecting dashboard filter values
+
+Text filters use the name-selection panel on every dashboard. The **Allow fuzzy
+matching** setting only controls whether the title offers the **精确 / 模糊** toggle;
+with it disabled, the panel still supports exact named selections and bulk actions.
+Search for names and use the checkboxes to choose individual values. In a multi-select
+filter, **Select current results** and **Deselect all** affect the loaded matching
+options and preserve selections outside those results. Selections update the charts
+immediately and use the existing dashboard filter preference storage.
+
+Saved keyword-based conditions keep their original behavior until the user explicitly
+chooses named values. Named selections and their search text are restored together;
+automatic dashboard refresh does not replace them with filter defaults.
+
+Exact matching is the default. If fuzzy matching is enabled for a filter, the title
+button displays its current mode: **精确** or **模糊**. In fuzzy mode, entering or
+changing the keyword automatically selects all matches, including values beyond
+the loaded option preview. Individual deselection changes the selection to explicit
+names; entering another keyword selects all matches again. Clicking the search field
+or selection count opens the options on the first click. Calculated dataset columns use their saved
+expressions when loading options and applying parent selections, with the same
+time boundaries and row-level security as physical columns. Contribution values
+with a zero or missing denominator remain empty, including Decimal query results.
+
+Horizontal category rankings align short names, bars and values in compact rows. A single visible lane uses 22px bars and a 32px minimum row pitch; stacked segments share a lane, and grouped visible metrics receive separate lanes. Unique SKU aliases retain real distinguishing fields; full names remain selection and filtering keys. Clicking a SKU name opens its complete, copyable identity.
+
+The **选择** panel provides immediate SKU and metric selection. Rankings and matrix charts use one native vertical scroll area. Selection and browsing position remain private to the user, dashboard and chart and survive reloads and automatic refreshes. Position follows the same category after a ranking change, or its nearest previous position when it disappears. Previous manual bar-width, name-width and density settings no longer override automatic layout. Vertical and mixed time-series charts allocate category bands automatically, bound bar thickness and avoid overlapping value labels.
+
+Text filters show selected names inside the field and collapse overflow into a count.
+Click a selected option or its remove icon to deselect it; the field's clear action
+removes both the selected values and remembered keyword. Search remains inside the
+expanded options, with exact manual selection and automatic contains matching.
+Bulk actions only change matching results. The existing dashboard filter memory
+continues to restore the selection, mode and keyword after refresh.
+
+Pending filter changes are protected locally until the server save acknowledges them,
+so refreshing immediately after clearing cannot restore the previous keyword. This
+short-lived recovery is scoped to the user, dashboard and native filter URL key;
+explicit permalink and legacy URL filter states keep their priority.
+
+
+Text filters accept search text directly in the selected-name field. The same field opens the checkbox options; it retains focus during option refresh and multi-selection. Exact matching remains manual, while enabled fuzzy matching selects every keyword match after Chinese input composition completes. Selected-name removal, bulk actions, clearing, and remembered filter state remain available.
+
+Pivot tables expose **行小计** and **列总计** buttons beside sorting. They toggle
+row-group subtotals and the bottom column total row independently. For a single
+row level, the row-subtotal button is disabled and explains that at least two
+levels are required. Saved chart switches do not block the runtime buttons. Column
+subtotals and the right-hand row total column stay hidden. Column totals start
+disabled; row subtotals start with the saved chart setting. Changes apply
+immediately without a new data query, and are remembered in the current browser
+for each user, dashboard, and chart. Disabling row subtotals reveals all detail
+groups; enabling them restores previous row folds. These view controls do not
+replace personal column templates or change other users' settings.
+
+Personal pivot templates follow their saved slot: saving a template updates every
+chart currently using that slot, including after a reload. Independent custom
+layouts and system defaults stay separate. Deleting a template keeps its applied
+layout and clears the slot association. Template-library responses do not discard
+an open editor's draft. Default indicators are scoped to the current chart.
+
+LT dashboard pivots share the same metric definitions and IDs within each version.
+Their system order starts with sales, units, traffic, and other quantities, followed
+by profit and expense pairs. The V3 unavailable shipment-order placeholder is removed,
+经营投入率 retains its definition without the version suffix, and 计算天数 and
+毛利核对差额 are hidden in the system default. Existing personal layouts retain their
+order and visibility while historical metric aliases are reconciled. The saved
+`pivot_default_hidden_metric_ids` list supplies those system-default exclusions.

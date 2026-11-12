@@ -18,7 +18,9 @@
  */
 import {
   buildQueryContext,
+  applyPersonalSortToQuery,
   ensureIsArray,
+  getCustomPeriodComparison,
   normalizeOrderBy,
   PostProcessingPivot,
   QueryFormData,
@@ -42,8 +44,14 @@ import {
 } from '../utils/formDataSuffix';
 
 export default function buildQuery(formData: QueryFormData) {
+  const customPeriod = getCustomPeriodComparison(formData);
+  const nativeTimeCompare = (formData.extra_form_data as any)?.time_compare;
   const baseFormData = {
     ...formData,
+    time_compare: ensureIsArray(nativeTimeCompare ?? formData.time_compare),
+    time_compare_b: ensureIsArray(
+      nativeTimeCompare ?? (formData as any).time_compare_b,
+    ),
   };
 
   const formData1 = removeFormDataSuffix(baseFormData, '_b');
@@ -53,6 +61,7 @@ export default function buildQuery(formData: QueryFormData) {
     buildQueryContext(fd, baseQueryObject => {
       const queryObject = {
         ...baseQueryObject,
+        extras: { ...baseQueryObject.extras },
         columns: [
           ...(isXAxisSet(formData)
             ? ensureIsArray(getXAxisColumn(formData))
@@ -62,6 +71,32 @@ export default function buildQuery(formData: QueryFormData) {
         series_columns: fd.groupby,
         ...(isXAxisSet(formData) ? {} : { is_timeseries: true }),
       };
+
+      if (customPeriod) {
+        delete queryObject.extras.time_compare;
+        delete queryObject.extras.instant_time_comparison_range;
+      }
+      // Preserve the legacy relative-offset grain guard. Custom periods and
+      // selected ranges align ordinal buckets at week, quarter and year grains.
+      if (ensureIsArray(fd.time_compare).length > 0) {
+        const activeGrain =
+          (queryObject.extras && (queryObject.extras as any).time_grain_sqla) ||
+          (fd.extra_form_data && fd.extra_form_data.time_grain_sqla) ||
+          fd.time_grain_sqla;
+        const comparisonAllowed =
+          // 点选比较按选中周期关联，不使用旧的固定日期偏移对齐。
+          ensureIsArray(fd.time_compare).every(
+            offset =>
+              offset === '上一选中区间' ||
+              offset === customPeriod?.comparisonTimeRange,
+          ) ||
+          activeGrain === 'P1D' ||
+          activeGrain === 'P1W' ||
+          activeGrain === 'P1M';
+        if (!comparisonAllowed) {
+          fd.time_compare = [];
+        }
+      }
 
       const pivotOperatorInRuntime: PostProcessingPivot = isTimeComparison(
         fd,
@@ -88,6 +123,9 @@ export default function buildQuery(formData: QueryFormData) {
 
   return {
     ...queryContexts[0],
-    queries: [...queryContexts[0].queries, ...queryContexts[1].queries],
+    form_data: formData,
+    queries: [...queryContexts[0].queries, ...queryContexts[1].queries].map(
+      query => applyPersonalSortToQuery(query, formData),
+    ),
   };
 }

@@ -98,6 +98,7 @@ import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 import AutoRefreshIndicator from '../AutoRefreshIndicator';
 import { RefreshButton } from '../RefreshButton';
+import DashboardChartControls from './DashboardChartControls';
 
 type DashboardPropertiesUpdate = {
   slug?: string;
@@ -668,6 +669,8 @@ const Header = (): JSX.Element => {
   const rightPanelAdditionalItems = useMemo(
     () => (
       <div className="button-container">
+        {/* 看板查看模式下把图表显示开关放在右侧操作区，保证标题较长时仍可见。 */}
+        {!editMode && <DashboardChartControls key="dashboard-chart-controls" />}
         {userCanSaveAs && (
           <div className="button-container" data-test="dashboard-edit-actions">
             {editMode && (

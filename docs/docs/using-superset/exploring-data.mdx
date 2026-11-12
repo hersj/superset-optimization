@@ -350,6 +350,18 @@ The **Custom** time range picker accepts natural language expressions alongside 
 
 These expressions are evaluated at query time, so saved charts always display data relative to the current date.
 
+### Bar charts with two categorical axes
+
+In **Bar Chart**, select **X-axis**, **Y 轴（分类维度）**, and one or more metrics.
+Selecting the Y dimension draws a small bar at each X/Y intersection. For
+example, month on X and shop on Y compares each shop's monthly sales. Clearing
+the Y dimension restores the ordinary bar chart.
+
+Bars share a zero-based scale per metric. Negative values extend below zero
+(or left for horizontal bars), and missing combinations stay empty. Hover to
+see the two dimensions and value. Click a bar to cross-filter both dimensions,
+or use its context menu to view the corresponding records.
+
 :::resources
 - [Chart Walkthroughs](https://docs.preset.io/docs/chart-walkthroughs) - Detailed guides for most chart types
 - [Blog: Why Apache ECharts is the Future of Apache Superset](https://preset.io/blog/2021-4-1-why-echarts/)
@@ -358,3 +370,16 @@ These expressions are evaluated at query time, so saved charts always display da
 - [Blog: From Drill Down to Drill By](https://preset.io/blog/drill-down-and-drill-by/)
 - [Blog: Cross-Filtering in Apache Superset](https://preset.io/blog/cross-filtering-in-Superset-and-Preset/)
 :::
+
+### SKU chart labels and selection
+
+Bar charts with a SKU category axis show compact product names and ending codes.
+Colliding display names receive a distinguishing code; selections, tooltips,
+colors, and queries continue to use the complete category value. Click an axis
+label to inspect and copy the full name.
+
+Use **SKU选择** to search complete names, select individual items, show only one,
+or select, clear, and invert the current search results. Changes take effect
+immediately. Dashboard selections are remembered per user, dashboard, and chart
+through the existing chart preference storage, including page and automatic
+refreshes. Browser storage restrictions can prevent durable preferences.

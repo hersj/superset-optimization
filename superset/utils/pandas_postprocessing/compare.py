@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
 from typing import Optional
 
 import pandas as pd
@@ -24,6 +25,7 @@ from superset.constants import PandasPostprocessingCompare
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import TIME_COMPARISON
 from superset.utils.pandas_postprocessing.utils import validate_column_args
+from superset.utils.selected_time_ranges import PREVIOUS_SELECTED_PERIOD
 
 
 @validate_column_args("source_columns", "compare_columns")
@@ -47,6 +49,9 @@ def compare(  # pylint: disable=too-many-arguments
     :param precision: Round a change rate to a variable number of decimal places.
     :return: DataFrame with compared columns.
     :raises InvalidPostProcessingError: If the request in incorrect.
+
+    Explicit date-range comparisons preserve missing values, use an absolute
+    baseline for percentage change, and leave relative-offset behavior unchanged.
     """
     if len(source_columns) != len(compare_columns):
         raise InvalidPostProcessingError(
@@ -64,10 +69,18 @@ def compare(  # pylint: disable=too-many-arguments
         s_df.rename(columns={s_col: "__intermediate"}, inplace=True)
         c_df = df.loc[:, [c_col]]
         c_df.rename(columns={c_col: "__intermediate"}, inplace=True)
+        is_date_range = bool(
+            re.search(r"__\d{4}-\d{2}-\d{2}\s*:\s*\d{4}-\d{2}-\d{2}$", str(c_col))
+        )
+        if (
+            PREVIOUS_SELECTED_PERIOD in str(c_col) or is_date_range
+        ) and compare_type != PandasPostprocessingCompare.DIFF:
+            c_df = c_df.mask(c_df == 0)
         if compare_type == PandasPostprocessingCompare.DIFF:
             diff_df = s_df - c_df
         elif compare_type == PandasPostprocessingCompare.PCT:
-            diff_df = ((s_df - c_df) / c_df).astype(float).round(precision)
+            denominator = c_df.abs() if is_date_range else c_df
+            diff_df = ((s_df - c_df) / denominator).astype(float).round(precision)
         else:
             # compare_type == "ratio"
             diff_df = (s_df / c_df).astype(float).round(precision)

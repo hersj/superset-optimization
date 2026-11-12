@@ -41,10 +41,11 @@ import {
   FilterType,
   IdType,
   Row,
+  ColumnInstance,
 } from 'react-table';
 import { matchSorter, rankings } from 'match-sorter';
 import { isEqual } from 'lodash';
-import { Flex, Space } from '@superset-ui/core/components';
+import { Dropdown, Flex, Space } from '@superset-ui/core/components';
 import GlobalFilter, { GlobalFilterProps } from './components/GlobalFilter';
 import SelectPageSize, {
   SelectPageSizeProps,
@@ -67,6 +68,8 @@ export interface DataTableProps<D extends object> extends TableOptions<D> {
   width?: string | number;
   height?: string | number;
   serverPagination?: boolean;
+  personalSortEnabled?: boolean;
+  personalSortableColumns?: string[];
   onServerPaginationChange: (pageNumber: number, pageSize: number) => void;
   serverPaginationData: {
     pageSize?: number;
@@ -77,6 +80,8 @@ export interface DataTableProps<D extends object> extends TableOptions<D> {
   pageSize?: number;
   noResults?: string | ((filterString: string) => ReactNode);
   sticky?: boolean;
+  frozenColumnCount?: number;
+  onFrozenColumnsChange?: (count: number) => void;
   rowCount: number;
   wrapperRef?: MutableRefObject<HTMLDivElement>;
   onColumnOrderChange?: () => void;
@@ -115,6 +120,8 @@ export default typedMemo(function DataTable<D extends object>({
   pageSizeOptions = PAGE_SIZE_OPTIONS,
   maxPageItemCount = 9,
   sticky: doSticky,
+  frozenColumnCount = 0,
+  onFrozenColumnsChange,
   searchInput = true,
   onServerPaginationChange,
   rowCount,
@@ -122,6 +129,8 @@ export default typedMemo(function DataTable<D extends object>({
   noResults: noResultsText = 'No data found',
   hooks,
   serverPagination,
+  personalSortEnabled = false,
+  personalSortableColumns = [],
   wrapperRef: userWrapperRef,
   onColumnOrderChange,
   renderGroupingHeaders,
@@ -178,7 +187,10 @@ export default typedMemo(function DataTable<D extends object>({
     // zero length means all pages, the `usePagination` plugin does not
     // understand pageSize = 0
     // sortBy: sortByRef.current,
-    sortBy: serverPagination ? sortByFromParent : sortByRef.current,
+    sortBy:
+      serverPagination || personalSortEnabled
+        ? sortByFromParent
+        : sortByRef.current,
     pageSize: initialPageSize > 0 ? initialPageSize : resultsSize || 10,
   };
   const defaultWrapperRef = useRef<HTMLDivElement>(null);
@@ -253,12 +265,42 @@ export default typedMemo(function DataTable<D extends object>({
       data,
       initialState,
       getTableSize: defaultGetTableSize,
+      frozenColumnCount: Math.max(
+        0,
+        Math.min(columns.length, Math.floor(Number(frozenColumnCount) || 0)),
+      ),
       globalFilter: defaultGlobalFilter,
       sortTypes,
       autoResetGlobalFilter: !isEqual(columnNames, previousColumnNames),
       autoResetSortBy: !isEqual(columnNames, previousColumnNames),
-      manualSortBy: !!serverPagination,
+      manualSortBy: !!serverPagination || personalSortEnabled,
+      ...(personalSortEnabled ? { autoResetPage: false } : {}),
       ...moreUseTableOptions,
+      useControlledState: personalSortEnabled
+        ? state => {
+            const restoredPageSize =
+              serverPaginationData?.pageSize === 0
+                ? resultsSize || 10
+                : (serverPaginationData?.pageSize ?? state.pageSize);
+            const restoredPage = Math.max(
+              0,
+              Math.min(
+                serverPaginationData?.currentPage ?? state.pageIndex,
+                Math.ceil(resultsSize / restoredPageSize) - 1,
+              ),
+            );
+            return {
+              ...state,
+              sortBy: sortByFromParent,
+              ...(serverPagination
+                ? {}
+                : {
+                    pageIndex: restoredPage,
+                    pageSize: restoredPageSize,
+                  }),
+            };
+          }
+        : moreUseTableOptions.useControlledState,
     },
     ...tableHooks,
   );
@@ -302,7 +344,11 @@ export default typedMemo(function DataTable<D extends object>({
   useEffect(() => {
     const serverSortBy = serverPaginationData?.sortBy || [];
 
-    if (serverPagination && !isEqual(sortBy, serverSortBy)) {
+    if (
+      !personalSortEnabled &&
+      serverPagination &&
+      !isEqual(sortBy, serverSortBy)
+    ) {
       if (Array.isArray(sortBy) && sortBy.length > 0) {
         const [sortByItem] = sortBy;
         const matchingColumn = columns.find(col => col?.id === sortByItem?.id);
@@ -321,9 +367,30 @@ export default typedMemo(function DataTable<D extends object>({
     }
   }, [sortBy]);
 
+  const getHeaderSortProps = (column: ColumnInstance<D>) => {
+    const toggle = column.getSortByToggleProps();
+    if (!personalSortEnabled) return toggle;
+    const key = (column as ColumnInstance<D> & { columnKey?: string })
+      .columnKey;
+    return {
+      ...toggle,
+      onClick:
+        key && personalSortableColumns.includes(key)
+          ? () =>
+              handleSortByChange([
+                {
+                  id: column.id,
+                  key,
+                  desc: column.isSorted ? !column.isSortedDesc : true,
+                },
+              ])
+          : undefined,
+    };
+  };
+
   // make setPageSize accept 0
   const setPageSize = (size: number) => {
-    if (serverPagination) {
+    if (serverPagination || personalSortEnabled) {
       onServerPaginationChange(0, size);
     }
     // keep the original size if data is empty
@@ -382,13 +449,40 @@ export default typedMemo(function DataTable<D extends object>({
             headerGroup.getHeaderGroupProps();
           return (
             <tr key={headerGroupKey || headerGroup.id} {...headerGroupProps}>
-              {headerGroup.headers.map(column =>
-                column.render('Header', {
-                  key: column.id,
-                  ...column.getSortByToggleProps(),
-                  onDragStart,
-                  onDrop,
-                }),
+              {headerGroup.headers.map((column, index) =>
+                onFrozenColumnsChange ? (
+                  <Dropdown
+                    key={column.id}
+                    trigger={['contextMenu']}
+                    menu={{
+                      items: [
+                        {
+                          key: 'freeze',
+                          label: '冻结至此列',
+                          onClick: () => onFrozenColumnsChange(index + 1),
+                        },
+                        {
+                          key: 'unfreeze',
+                          label: '取消冻结',
+                          onClick: () => onFrozenColumnsChange(0),
+                        },
+                      ],
+                    }}
+                  >
+                    {column.render('Header', {
+                      ...getHeaderSortProps(column),
+                      onDragStart,
+                      onDrop,
+                    })}
+                  </Dropdown>
+                ) : (
+                  column.render('Header', {
+                    key: column.id,
+                    ...getHeaderSortProps(column),
+                    onDragStart,
+                    onDrop,
+                  })
+                ),
               )}
             </tr>
           );
@@ -455,7 +549,12 @@ export default typedMemo(function DataTable<D extends object>({
   let resultPageCount = pageCount;
   let resultCurrentPageSize = pageSize;
   let resultCurrentPage = pageIndex;
-  let resultOnPageChange: (page: number) => void = gotoPage;
+  let resultOnPageChange: (page: number) => void = personalSortEnabled
+    ? nextPage => {
+        gotoPage(nextPage);
+        onServerPaginationChange(nextPage, pageSize);
+      }
+    : gotoPage;
   if (serverPagination) {
     const serverPageSize = serverPaginationData?.pageSize ?? initialPageSize;
     resultPageCount = Math.ceil(rowCount / serverPageSize);

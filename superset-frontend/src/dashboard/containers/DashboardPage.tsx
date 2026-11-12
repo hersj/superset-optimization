@@ -25,11 +25,23 @@ import { useDispatch, useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { Loading } from '@superset-ui/core/components';
+import { logging } from '@apache-superset/core/utils';
 import {
   useDashboard,
   useDashboardCharts,
   useDashboardDatasets,
 } from 'src/hooks/apiResources';
+import {
+  getChartRowLimits,
+  setChartRowLimits,
+} from 'src/dashboard/actions/chartRowLimits';
+import {
+  getChartSorts,
+  setChartSorts,
+  readPendingChartSorts,
+  saveQueuedChartSort,
+} from 'src/dashboard/actions/chartSorts';
+import { readPersonalChartViewport } from 'src/dashboard/util/personalChartViewport';
 import { hydrateDashboard } from 'src/dashboard/actions/hydrate';
 import { setDatasources } from 'src/dashboard/actions/datasources';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
@@ -43,12 +55,26 @@ import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { setDatasetsStatus } from 'src/dashboard/actions/dashboardState';
 import {
+  getDashboardChartTemplates,
+  getPivotTemplateLibrary,
+  setPivotTemplateLibrary,
+  setDashboardPivotLayout,
+  setPersonalChartTemplates,
+} from 'src/dashboard/actions/personalChartLayout';
+import {
   getFilterValue,
+  getLastFilterValue,
   getPermalinkValue,
+  saveLastFilterValue,
 } from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
 import DashboardContainer from 'src/dashboard/containers/Dashboard';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
+import {
+  readPendingFilterState,
+  clearPendingFilterState,
+  createFilterStateSaveQueue,
+} from 'src/dashboard/util/pendingFilterState';
 
 import { nanoid } from 'nanoid';
 import type { ActiveFilters } from '../types';
@@ -79,6 +105,56 @@ const DashboardBuilder = lazy(
 type PageProps = {
   idOrSlug: string;
 };
+
+export const loadDashboardDataMask = async (id: number, userId?: number) => {
+  const permalinkKey = getUrlParam(URL_PARAMS.permalinkKey);
+  const nativeFilterKeyValue = getUrlParam(URL_PARAMS.nativeFiltersKey);
+  const isOldRison = getUrlParam(URL_PARAMS.nativeFilters);
+
+  const pending =
+    userId && !permalinkKey && !isOldRison
+      ? readPendingFilterState(userId, id, nativeFilterKeyValue)
+      : undefined;
+  let dataMask = nativeFilterKeyValue || {};
+  let activeTabs: string[] | null | undefined;
+  let chartStates: DashboardChartStates | null | undefined;
+  let anchor: string | undefined;
+
+  if (pending !== undefined) {
+    dataMask = pending;
+  } else if (permalinkKey) {
+    const permalinkValue = await getPermalinkValue(permalinkKey);
+    if (permalinkValue?.state) {
+      ({ dataMask, activeTabs, anchor } = permalinkValue.state);
+      chartStates = permalinkValue.state.chartStates as
+        | DashboardChartStates
+        | undefined;
+    }
+  } else if (nativeFilterKeyValue) {
+    dataMask = await getFilterValue(id, nativeFilterKeyValue);
+  } else if (!isOldRison) {
+    dataMask = (await getLastFilterValue(id)) || {};
+  }
+  if (isOldRison) {
+    dataMask = isOldRison;
+  }
+
+  return {
+    dataMask,
+    ...(pending !== undefined ? { hasPendingFilterState: true } : {}),
+    activeTabs: activeTabs ?? null,
+    chartStates: chartStates ?? null,
+    anchor,
+  };
+};
+
+export const serializeLastFilterState = (dataMask: unknown) =>
+  JSON.stringify(dataMask ?? {});
+
+export const shouldSaveLastFilterState = (
+  dataMask: unknown,
+  lastSavedDataMaskText: string | null | undefined,
+) => serializeLastFilterState(dataMask) !== lastSavedDataMaskText;
 
 // TODO: move to Dashboard.jsx when it's refactored to functional component
 const selectRelevantDatamask = createSelector(
@@ -134,10 +210,32 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     status,
   } = useDashboardDatasets(idOrSlug);
   const isDashboardHydrated = useRef(false);
+  const hydratedFilterScope = useRef<string>();
+  const lastSavedDataMaskTextRef = useRef<string | null>(null);
+
+  const currentDataMask = useSelector((state: RootState) => state.dataMask);
+  const { userId } = useSelector((state: RootState) => state.user || {});
 
   const error = dashboardApiError || chartsApiError;
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
+  const saveQueuedFilterState = useMemo(() => {
+    const scope = JSON.stringify([userId, id]);
+    return createFilterStateSaveQueue(async value => {
+      if (
+        !id ||
+        !userId ||
+        hydratedFilterScope.current !== scope ||
+        value === lastSavedDataMaskTextRef.current
+      )
+        return;
+      const result = await saveLastFilterValue(id, value);
+      if (result !== null && hydratedFilterScope.current === scope) {
+        lastSavedDataMaskTextRef.current = value;
+        clearPendingFilterState(userId, id, value);
+      }
+    });
+  }, [id, userId]);
 
   // Get CSS from dashboardInfo (unified properties location)
   const css =
@@ -168,36 +266,129 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   }, [dispatch, status]);
 
   useEffect(() => {
-    // eslint-disable-next-line consistent-return
-    async function getDataMaskApplied() {
-      const permalinkKey = getUrlParam(URL_PARAMS.permalinkKey);
-      const nativeFilterKeyValue = getUrlParam(URL_PARAMS.nativeFiltersKey);
-      const isOldRison = getUrlParam(URL_PARAMS.nativeFilters);
+    let isMounted = true;
 
-      let dataMask = nativeFilterKeyValue || {};
+    if (!id || !userId) {
+      dispatch(setPersonalChartTemplates({}));
+      dispatch(setDashboardPivotLayout(null));
+      dispatch(setPivotTemplateLibrary(null));
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    dispatch(setPersonalChartTemplates({}));
+    dispatch(setDashboardPivotLayout(null));
+    dispatch(setPivotTemplateLibrary(null));
+    Promise.all([getDashboardChartTemplates(id), getPivotTemplateLibrary(id)])
+      .then(([templates, library]) => {
+        if (isMounted) {
+          dispatch(setPersonalChartTemplates(templates));
+          dispatch(setPivotTemplateLibrary(library, true));
+        }
+      })
+      .catch(() => {
+        // Keep writes disabled when the library could not be loaded.
+        if (isMounted) dispatch(setPivotTemplateLibrary(null));
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [dispatch, id, userId]);
+
+  useEffect(() => {
+    let active = true;
+    async function getDataMaskApplied() {
       // activeTabs is initialized with undefined so that it doesn't override
       // the currently stored value when hydrating
-      let activeTabs: string[] | null | undefined;
-      let chartStates: DashboardChartStates | null | undefined;
-      let anchor: string | undefined;
-      if (permalinkKey) {
-        const permalinkValue = await getPermalinkValue(permalinkKey);
-        if (permalinkValue?.state) {
-          ({ dataMask, activeTabs, anchor } = permalinkValue.state);
-          chartStates = permalinkValue.state.chartStates as
-            | DashboardChartStates
-            | undefined;
-        }
-      } else if (nativeFilterKeyValue) {
-        dataMask = await getFilterValue(id, nativeFilterKeyValue);
-      }
-      if (isOldRison) {
-        dataMask = isOldRison;
-      }
+      const [
+        { dataMask, hasPendingFilterState, activeTabs, chartStates, anchor },
+        rowLimits,
+        chartSorts,
+      ] = await Promise.all([
+        loadDashboardDataMask(id, userId),
+        userId
+          ? getChartRowLimits(id).catch(() => {
+              addDangerToast(
+                t(
+                  'Unable to load row limits. Reload the dashboard to try again.',
+                ),
+              );
+              return null;
+            })
+          : Promise.resolve(null),
+        userId
+          ? getChartSorts(id).catch(() => {
+              addDangerToast(
+                t(
+                  'Unable to load personal sorting. Reload the dashboard to try again.',
+                ),
+              );
+              return null;
+            })
+          : Promise.resolve(null),
+      ]);
 
-      if (readyToRender) {
+      if (readyToRender && active) {
         if (!isDashboardHydrated.current) {
           isDashboardHydrated.current = true;
+        }
+        hydratedFilterScope.current = JSON.stringify([userId, id]);
+        lastSavedDataMaskTextRef.current = hasPendingFilterState
+          ? null
+          : serializeLastFilterState(dataMask);
+        dispatch(setChartRowLimits(rowLimits));
+        const recoveredSorts = chartSorts === null ? null : { ...chartSorts };
+        if (recoveredSorts && userId) {
+          const pendingSorts = readPendingChartSorts(userId, id);
+          Object.entries(pendingSorts).forEach(([chartId, sort]) => {
+            if (sort === null) delete recoveredSorts[chartId];
+            else recoveredSorts[chartId] = sort;
+            saveQueuedChartSort(userId, id, Number(chartId), sort).catch(() =>
+              addDangerToast(
+                t(
+                  'Unable to save personal sorting. Your pending choice is kept on this browser.',
+                ),
+              ),
+            );
+          });
+        }
+        dispatch(setChartSorts(recoveredSorts));
+        if (userId && recoveredSorts) {
+          charts?.forEach(chart => {
+            const mask = dataMask[chart.id];
+            if (mask?.ownState) {
+              const { personalSort: _event, ...ownState } = mask.ownState;
+              dataMask[chart.id] = { ...mask, ownState };
+            }
+            if (chart.form_data?.viz_type !== 'table') return;
+            const page = readPersonalChartViewport(
+              userId,
+              id,
+              chart.id,
+              JSON.stringify(recoveredSorts[chart.id] ?? null),
+            );
+            if (page?.currentPage === undefined) return;
+            // Explicit URL or permalink browsing state takes precedence.
+            dataMask[chart.id] = {
+              ...dataMask[chart.id],
+              ownState:
+                getUrlParam(URL_PARAMS.permalinkKey) ||
+                getUrlParam(URL_PARAMS.nativeFiltersKey) ||
+                getUrlParam(URL_PARAMS.nativeFilters)
+                  ? {
+                      currentPage: page.currentPage,
+                      ...(page.pageSize ? { pageSize: page.pageSize } : {}),
+                      ...dataMask[chart.id]?.ownState,
+                    }
+                  : {
+                      ...dataMask[chart.id]?.ownState,
+                      currentPage: page.currentPage,
+                      ...(page.pageSize ? { pageSize: page.pageSize } : {}),
+                    },
+            };
+          });
         }
         dispatch(
           hydrateDashboard({
@@ -223,9 +414,43 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       }
       return null;
     }
-    if (id) getDataMaskApplied();
+    if (id && readyToRender) getDataMaskApplied();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readyToRender]);
+  }, [readyToRender, id, userId]);
+
+  // Save dataMask (including chart-level filters) for last-filter-state restoration
+  const dataMaskRef = useRef(currentDataMask);
+  dataMaskRef.current = currentDataMask;
+  useEffect(() => {
+    if (
+      !id ||
+      !userId ||
+      !isDashboardHydrated.current ||
+      hydratedFilterScope.current !== JSON.stringify([userId, id])
+    )
+      return;
+    const timer = setTimeout(() => {
+      const dataMaskText = serializeLastFilterState(dataMaskRef.current);
+      if (
+        shouldSaveLastFilterState(
+          dataMaskRef.current,
+          lastSavedDataMaskTextRef.current,
+        )
+      ) {
+        saveQueuedFilterState(dataMaskText).catch(logging.error);
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [
+    id,
+    currentDataMask,
+    userId,
+    history.location.search,
+    saveQueuedFilterState,
+  ]);
 
   // Capture original title before any effects run
   const originalTitle = useMemo(() => document.title, []);

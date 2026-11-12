@@ -36,10 +36,16 @@ import {
   REMOVE_CHART_STATE,
   RESTORE_CHART_STATES,
   CLEAR_ALL_CHART_STATES,
+  SET_DASHBOARD_CHART_CONTROLS,
   setActiveTab,
   setActiveTabs,
 } from '../actions/dashboardState';
 import { DashboardState, RootState } from '../types';
+import {
+  setPivotTemplateLibrary,
+  PivotTemplateLibrary,
+} from '../actions/personalChartLayout';
+import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 
 // Type the reducer function properly since it's imported from JS
 type DashboardStateReducer = (
@@ -480,4 +486,170 @@ describe('DashboardState reducer', () => {
     expect(result.chartStates).toEqual({});
     expect((result as Record<string, unknown>).otherState).toEqual('preserved');
   });
+
+  test('should store dashboard chart controls without marking the dashboard dirty', () => {
+    const result = typedDashboardStateReducer(createMockDashboardState(), {
+      type: SET_DASHBOARD_CHART_CONTROLS,
+      dashboardChartControls: {
+        timeCompareEnabled: false,
+        showValueEnabled: true,
+      },
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        dashboardChartControls: {
+          timeCompareEnabled: false,
+          showValueEnabled: true,
+        },
+        hasUnsavedChanges: false,
+      }),
+    );
+  });
+
+  test('restores persisted dashboard chart controls during hydrate', () => {
+    const result = typedDashboardStateReducer(createMockDashboardState(), {
+      type: HYDRATE_DASHBOARD,
+      data: {
+        dashboardState: {
+          dashboardChartControls: {
+            timeCompareEnabled: false,
+            showValueEnabled: true,
+          },
+        },
+      },
+    });
+
+    expect(result.dashboardChartControls).toEqual({
+      timeCompareEnabled: false,
+      showValueEnabled: true,
+    });
+  });
+
+  test('leaves chart controls unset so selectors apply the enabled default', () => {
+    const result = typedDashboardStateReducer(createMockDashboardState(), {
+      type: HYDRATE_DASHBOARD,
+      data: { dashboardState: {} },
+    });
+
+    expect(result.dashboardChartControls).toBeUndefined();
+  });
+
+  test('does not treat the hydrate default as a user choice on a later hydrate', () => {
+    const firstHydrate = typedDashboardStateReducer(
+      createMockDashboardState(),
+      {
+        type: HYDRATE_DASHBOARD,
+        data: { dashboardState: {} },
+      },
+    );
+
+    const secondHydrate = typedDashboardStateReducer(firstHydrate, {
+      type: HYDRATE_DASHBOARD,
+      data: {
+        dashboardState: {
+          dashboardChartControls: {
+            timeCompareEnabled: false,
+            showValueEnabled: false,
+          },
+        },
+      },
+    });
+
+    expect(secondHydrate.dashboardChartControls).toEqual({
+      timeCompareEnabled: false,
+      showValueEnabled: false,
+    });
+  });
+
+  test('keeps an explicit session choice over later persisted controls', () => {
+    const result = typedDashboardStateReducer(
+      createMockDashboardState({
+        dashboardChartControls: {
+          timeCompareEnabled: false,
+          showValueEnabled: false,
+        },
+      }),
+      {
+        type: HYDRATE_DASHBOARD,
+        data: {
+          dashboardState: {
+            dashboardChartControls: {
+              timeCompareEnabled: true,
+              showValueEnabled: true,
+            },
+          },
+        },
+      },
+    );
+
+    expect(result.dashboardChartControls).toEqual({
+      timeCompareEnabled: false,
+      showValueEnabled: false,
+    });
+  });
+});
+
+test('reload restores the remembered chart snapshot and preserves other chart layouts', () => {
+  const saved = {
+    version: 1,
+    ordered_metric_ids: ['profit', 'sales'],
+    hidden_metric_ids: ['sales'],
+    frozen_column_key: 'profit',
+  };
+  const other = {
+    version: 1,
+    ordered_metric_ids: ['cost'],
+    hidden_metric_ids: [],
+  };
+  const library: PivotTemplateLibrary = {
+    version: 2,
+    templates: [],
+    defaults: { '1': saved },
+    legacy_layout: null,
+  };
+  const state = createMockDashboardState({
+    sliceIds: [1, 2],
+    personalChartLayouts: { '2': other },
+  });
+  const restored = typedDashboardStateReducer(
+    state,
+    setPivotTemplateLibrary(library, true),
+  );
+  expect(restored.personalChartLayouts).toEqual({ '1': saved, '2': other });
+  expect(
+    typedDashboardStateReducer(state, setPivotTemplateLibrary(library))
+      .personalChartLayouts,
+  ).toEqual({ '2': other });
+});
+
+test('initial library restores template choices over legacy defaults only for saved charts', () => {
+  const layout = {
+    version: 1,
+    ordered_metric_ids: ['sales'],
+    hidden_metric_ids: [],
+  };
+  const state = createMockDashboardState({
+    personalChartTemplateActiveSlots: { '1': 1, '2': 2, '3': 3 },
+  });
+  const library: PivotTemplateLibrary = {
+    version: 2,
+    templates: [],
+    defaults: { '1': layout, '2': layout },
+    selections: { '1': 2, '2': 'system-default' },
+    legacy_layout: null,
+  };
+  const restored = typedDashboardStateReducer(
+    state,
+    setPivotTemplateLibrary(library, true),
+  );
+  expect(restored.personalChartTemplateActiveSlots).toEqual({
+    '1': 2,
+    '2': 'system-default',
+    '3': 3,
+  });
+  expect(
+    typedDashboardStateReducer(state, setPivotTemplateLibrary(library))
+      .personalChartTemplateActiveSlots,
+  ).toEqual(state.personalChartTemplateActiveSlots);
 });

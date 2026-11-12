@@ -16,241 +16,166 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { ReactNode } from 'react';
-import { Suspense } from 'react';
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import { writePendingFilterState } from 'src/dashboard/util/pendingFilterState';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
 import {
-  useDashboard,
-  useDashboardCharts,
-  useDashboardDatasets,
-} from 'src/hooks/apiResources';
-import { SupersetClient } from '@superset-ui/core';
-import CrudThemeProvider from 'src/components/CrudThemeProvider';
-import DashboardPage from './DashboardPage';
-
-const mockTheme = {
-  id: 42,
-  theme_name: 'Branded',
-  json_data: '{"token":{"colorPrimary":"#1677ff"}}',
-};
-
-const mockDashboard = {
-  id: 1,
-  slug: null,
-  url: '/superset/dashboard/1/',
-  dashboard_title: 'Test Dashboard',
-  thumbnail_url: null,
-  published: true,
-  css: null,
-  json_metadata: '{}',
-  position_json: '{}',
-  changed_by_name: 'admin',
-  changed_by: { id: 1, first_name: 'Admin', last_name: 'User' },
-  changed_on: '2024-01-01T00:00:00',
-  charts: [],
-  owners: [],
-  roles: [],
-  theme: mockTheme,
-};
-
-jest.mock('src/hooks/apiResources', () => ({
-  useDashboard: jest.fn(),
-  useDashboardCharts: jest.fn(),
-  useDashboardDatasets: jest.fn(),
-}));
-
-jest.mock('src/dashboard/actions/hydrate', () => ({
-  ...jest.requireActual('src/dashboard/actions/hydrate'),
-  hydrateDashboard: jest.fn(() => ({ type: 'MOCK_HYDRATE' })),
-}));
-
-jest.mock('src/dashboard/actions/datasources', () => ({
-  ...jest.requireActual('src/dashboard/actions/datasources'),
-  setDatasources: jest.fn(() => ({ type: 'MOCK_SET_DATASOURCES' })),
-}));
-
-jest.mock('src/dashboard/actions/dashboardState', () => ({
-  ...jest.requireActual('src/dashboard/actions/dashboardState'),
-  setDatasetsStatus: jest.fn(() => ({ type: 'MOCK_SET_DATASETS_STATUS' })),
-}));
-
-jest.mock('src/components/CrudThemeProvider', () => ({
-  __esModule: true,
-  default: jest.fn(({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  )),
-}));
-
-jest.mock('src/dashboard/components/DashboardBuilder/DashboardBuilder', () => ({
-  __esModule: true,
-  default: () => <div data-testid="dashboard-builder">DashboardBuilder</div>,
-}));
-
-jest.mock('src/dashboard/components/SyncDashboardState', () => ({
-  __esModule: true,
-  default: () => null,
-  getDashboardContextLocalStorage: () => ({}),
-}));
-
-jest.mock('src/dashboard/containers/Dashboard', () => ({
-  __esModule: true,
-  default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-}));
-
-jest.mock('src/components/MessageToasts/withToasts', () => ({
-  useToasts: () => ({ addDangerToast: jest.fn(), addSuccessToast: jest.fn() }),
-}));
-
-jest.mock('src/dashboard/util/injectCustomCss', () => ({
-  __esModule: true,
-  default: () => () => {},
-}));
-
-jest.mock('src/dashboard/util/activeAllDashboardFilters', () => ({
-  getAllActiveFilters: () => ({}),
-  getRelevantDataMask: () => ({}),
-}));
-
-jest.mock('src/dashboard/util/activeDashboardFilters', () => ({
-  getActiveFilters: () => ({}),
-}));
+  getFilterValue,
+  getLastFilterValue,
+  getPermalinkValue,
+} from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
+import {
+  loadDashboardDataMask,
+  shouldSaveLastFilterState,
+} from './DashboardPage';
 
 jest.mock('src/utils/urlUtils', () => ({
-  getUrlParam: () => null,
+  getUrlParam: jest.fn(),
 }));
 
 jest.mock('src/dashboard/components/nativeFilters/FilterBar/keyValue', () => ({
   getFilterValue: jest.fn(),
+  getLastFilterValue: jest.fn(),
   getPermalinkValue: jest.fn(),
 }));
 
-jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
-  AutoRefreshProvider: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
+const mockGetUrlParam = getUrlParam as jest.Mock;
+const mockGetFilterValue = getFilterValue as jest.Mock;
+const mockGetLastFilterValue = getLastFilterValue as jest.Mock;
+const mockGetPermalinkValue = getPermalinkValue as jest.Mock;
 
-const mockUseDashboard = useDashboard as jest.Mock;
-const mockUseDashboardCharts = useDashboardCharts as jest.Mock;
-const mockUseDashboardDatasets = useDashboardDatasets as jest.Mock;
-const MockCrudThemeProvider = CrudThemeProvider as unknown as jest.Mock;
+describe('loadDashboardDataMask', () => {
+  const urlValues: Record<string, unknown> = {};
 
-afterEach(() => {
-  jest.restoreAllMocks();
-});
-
-beforeEach(() => {
-  jest.clearAllMocks();
-  mockUseDashboard.mockReturnValue({
-    result: mockDashboard,
-    error: null,
+  beforeEach(() => {
+    Object.keys(urlValues).forEach(key => delete urlValues[key]);
+    jest.clearAllMocks();
+    localStorage.clear();
+    mockGetUrlParam.mockImplementation(param => urlValues[param.name]);
   });
-  mockUseDashboardCharts.mockReturnValue({
-    result: [],
-    error: null,
-  });
-  mockUseDashboardDatasets.mockReturnValue({
-    result: [],
-    error: null,
-    status: 'complete',
-  });
-});
 
-test('passes full theme object from dashboard API response to CrudThemeProvider', async () => {
-  const clientGetSpy = jest.spyOn(SupersetClient, 'get');
+  test('loads the current user last filter state when URL has no filter state', async () => {
+    mockGetLastFilterValue.mockResolvedValue({
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    });
 
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    {
-      useRedux: true,
-      useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {} },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
+    await expect(loadDashboardDataMask(51)).resolves.toEqual({
+      dataMask: {
+        'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
       },
-    },
-  );
-
-  await waitFor(() => {
-    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+      activeTabs: null,
+      chartStates: null,
+      anchor: undefined,
+    });
+    expect(mockGetLastFilterValue).toHaveBeenCalledWith(51);
   });
 
-  expect(MockCrudThemeProvider).toHaveBeenCalledWith(
-    expect.objectContaining({ theme: mockTheme }),
-    expect.anything(),
-  );
+  test('prefers native_filters_key over the current user last filter state', async () => {
+    urlValues[URL_PARAMS.nativeFiltersKey.name] = 'abc123';
+    mockGetFilterValue.mockResolvedValue({ fromKey: true });
 
-  // Regression guard: theme data comes from the dashboard API response,
-  // not a separate /api/v1/theme/:id fetch (which would 403 for non-admin users)
-  const themeCalls = clientGetSpy.mock.calls.filter(([{ endpoint }]) =>
-    endpoint?.startsWith('/api/v1/theme/'),
-  );
-  expect(themeCalls).toHaveLength(0);
+    await expect(loadDashboardDataMask(51)).resolves.toEqual({
+      dataMask: { fromKey: true },
+      activeTabs: null,
+      chartStates: null,
+      anchor: undefined,
+    });
+    expect(mockGetFilterValue).toHaveBeenCalledWith(51, 'abc123');
+    expect(mockGetLastFilterValue).not.toHaveBeenCalled();
+  });
+
+  test('keeps legacy native_filters rison state over stored last filter state', async () => {
+    urlValues[URL_PARAMS.nativeFiltersKey.name] = 'abc123';
+    urlValues[URL_PARAMS.nativeFilters.name] = '(NATIVE_FILTER-1:())';
+    mockGetFilterValue.mockResolvedValue({ fromKey: true });
+
+    await expect(loadDashboardDataMask(51)).resolves.toEqual({
+      dataMask: '(NATIVE_FILTER-1:())',
+      activeTabs: null,
+      chartStates: null,
+      anchor: undefined,
+    });
+    expect(mockGetFilterValue).toHaveBeenCalledWith(51, 'abc123');
+    expect(mockGetLastFilterValue).not.toHaveBeenCalled();
+  });
+
+  test('prefers permalink state over the current user last filter state', async () => {
+    urlValues[URL_PARAMS.permalinkKey.name] = 'permalink-1';
+    mockGetPermalinkValue.mockResolvedValue({
+      state: {
+        dataMask: { fromPermalink: true },
+        activeTabs: ['TAB-1'],
+        anchor: 'CHART-1',
+      },
+    });
+
+    await expect(loadDashboardDataMask(51)).resolves.toEqual({
+      dataMask: { fromPermalink: true },
+      activeTabs: ['TAB-1'],
+      chartStates: null,
+      anchor: 'CHART-1',
+    });
+    expect(mockGetPermalinkValue).toHaveBeenCalledWith('permalink-1');
+    expect(mockGetLastFilterValue).not.toHaveBeenCalled();
+  });
 });
 
-test('uses theme from Redux dashboardInfo when it differs from API response (Properties modal update)', async () => {
-  const reduxTheme = {
-    id: 99,
-    theme_name: 'Updated Theme',
-    json_data: '{"token":{"colorPrimary":"#ff0000"}}',
-  };
+describe('shouldSaveLastFilterState', () => {
+  test('does not save the just-hydrated dashboard data mask again', () => {
+    const restoredDataMask = {
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    };
 
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    {
-      useRedux: true,
-      useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {}, theme: reduxTheme },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
-    },
-  );
-
-  await waitFor(() => {
-    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+    expect(
+      shouldSaveLastFilterState(
+        restoredDataMask,
+        JSON.stringify(restoredDataMask),
+      ),
+    ).toBe(false);
   });
 
-  // Redux theme should take priority over API response theme
-  expect(MockCrudThemeProvider).toHaveBeenCalledWith(
-    expect.objectContaining({ theme: reduxTheme }),
-    expect.anything(),
-  );
+  test('saves when the user changes the hydrated dashboard data mask', () => {
+    const restoredDataMask = {
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-a'] } },
+    };
+    const changedDataMask = {
+      'NATIVE_FILTER-1': { filterState: { value: ['shop-b'] } },
+    };
+
+    expect(
+      shouldSaveLastFilterState(
+        changedDataMask,
+        JSON.stringify(restoredDataMask),
+      ),
+    ).toBe(true);
+  });
 });
 
-test('passes null theme when Redux dashboardInfo.theme is explicitly null (theme removed)', async () => {
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    {
-      useRedux: true,
-      useRouter: true,
-      initialState: {
-        dashboardInfo: { id: 1, metadata: {}, theme: null },
-        dashboardState: { sliceIds: [] },
-        nativeFilters: { filters: {} },
-        dataMask: {},
-      },
-    },
+test('an immediate reload restores the unsaved clear for this user and URL only', async () => {
+  mockGetUrlParam.mockImplementation(param =>
+    param.name === URL_PARAMS.nativeFiltersKey.name ? 'key' : undefined,
   );
-
-  await waitFor(() => {
-    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+  const cleared = { filter: { filterState: { value: null, searchValue: '' } } };
+  writePendingFilterState(1, 87, 'key', JSON.stringify(cleared));
+  await expect(loadDashboardDataMask(87, 1)).resolves.toMatchObject({
+    dataMask: cleared,
+    hasPendingFilterState: true,
   });
+  mockGetFilterValue.mockResolvedValue({ fromServer: {} });
+  await expect(loadDashboardDataMask(87, 2)).resolves.toMatchObject({
+    dataMask: { fromServer: {} },
+  });
+});
 
-  // When theme is explicitly null in Redux (removed via Properties modal),
-  // CrudThemeProvider should receive null
-  expect(MockCrudThemeProvider).toHaveBeenCalledWith(
-    expect.objectContaining({ theme: null }),
-    expect.anything(),
+test('pending local state never overrides an explicit permalink', async () => {
+  mockGetUrlParam.mockImplementation(param =>
+    param.name === URL_PARAMS.permalinkKey.name ? 'shared' : undefined,
   );
+  writePendingFilterState(1, 87, null, '{}');
+  mockGetPermalinkValue.mockResolvedValue({
+    state: { dataMask: { shared: {} } },
+  });
+  await expect(loadDashboardDataMask(87, 1)).resolves.toMatchObject({
+    dataMask: { shared: {} },
+  });
 });

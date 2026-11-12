@@ -17,6 +17,11 @@
  * under the License.
  */
 import { QueryFormData } from '@superset-ui/core';
+import type {
+  PersonalChartLayout,
+  PersonalChartTemplateSelection,
+  PersonalChartTemplate,
+} from 'src/dashboard/actions/personalChartLayout';
 
 export interface SliceHeaderControlsProps {
   slice: {
@@ -60,4 +65,24 @@ export interface SliceHeaderControlsProps {
   supersetCanCSV?: boolean;
 
   crossFiltersEnabled?: boolean;
+  personalChartLayout?: PersonalChartLayout;
+  dashboardPivotLayout?: PersonalChartLayout | null;
+  personalChartTemplates?: PersonalChartTemplate[];
+  personalChartTemplateActiveSlot?: PersonalChartTemplateSelection;
+  onApplyPersonalChartLayout?: (
+    layout: PersonalChartLayout | null,
+    slot: 1 | 2 | 3 | null,
+  ) => Promise<void> | void;
+  onSavePersonalChartTemplate?: (
+    slot: 1 | 2 | 3,
+    name: string,
+    layout: PersonalChartLayout,
+  ) => Promise<void> | void;
+  onSetPersonalChartTemplateDefault?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  onSaveDashboardPivotLayout?: (
+    layout: PersonalChartLayout,
+  ) => Promise<void> | void;
+  onDisableDashboardPivotLayout?: () => Promise<void> | void;
+  onDeletePersonalChartTemplate?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  isSavingPersonalChartLayout?: boolean;
 }

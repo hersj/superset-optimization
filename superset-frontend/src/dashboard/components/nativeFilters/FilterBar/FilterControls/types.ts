@@ -43,7 +43,9 @@ export interface FilterDividerProps extends BaseFilterProps {
 }
 
 export interface FilterControlProps extends BaseFilterProps {
+  matchModeContainer?: HTMLElement | null;
   dataMaskSelected?: DataMaskStateWithId;
+  initializedFilters?: ReadonlySet<string>;
   filter: FilterElementWithDataMask;
   icon?: ReactElement;
   focusedFilterId?: string;
@@ -51,6 +53,7 @@ export interface FilterControlProps extends BaseFilterProps {
   inView?: boolean;
   showOverflow?: boolean;
   parentRef?: RefObject<any>;
+  isFilterActive?: boolean;
   setFilterActive?: (isActive: boolean) => void;
   validateStatus?: string;
   clearAllTrigger?: boolean;

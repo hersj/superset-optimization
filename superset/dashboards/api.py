@@ -41,7 +41,19 @@ from werkzeug.wsgi import FileWrapper
 
 from superset import db
 from superset.charts.schemas import ChartEntityResponseSchema
+from superset.commands.dashboard.chart_layouts import (
+    DashboardPivotLayoutCommand,
+    DeleteDashboardChartLayoutCommand,
+    DeleteDashboardChartTemplateCommand,
+    GetDashboardChartLayoutsCommand,
+    GetDashboardChartTemplatesCommand,
+    PutDashboardChartTemplateCommand,
+    RenameDashboardChartTemplateCommand,
+    SetDefaultDashboardChartTemplateCommand,
+    UpsertDashboardChartLayoutCommand,
+)
 from superset.commands.dashboard.copy import CopyDashboardCommand
+from superset.commands.dashboard.cascade_filter_options import GetCascadeFilterOptionsCommand
 from superset.commands.dashboard.create import CreateDashboardCommand
 from superset.commands.dashboard.delete import (
     DeleteDashboardCommand,
@@ -93,6 +105,9 @@ from superset.dashboards.permalink.types import DashboardPermalinkState
 from superset.dashboards.schemas import (
     CacheScreenshotSchema,
     DashboardCacheScreenshotResponseSchema,
+    DashboardChartLayoutSchema,
+    DashboardChartTemplateNameSchema,
+    DashboardChartTemplateSchema,
     DashboardChartCustomizationsConfigUpdateSchema,
     DashboardColorsConfigUpdateSchema,
     DashboardCopySchema,
@@ -241,9 +256,22 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
         "thumbnail",
         "copy_dash",
         "cache_dashboard_screenshot",
+        "cascade_filter_options",
         "screenshot",
         "put_filters",
         "put_chart_customizations",
+        "get_chart_layouts",
+        "put_chart_layout",
+        "delete_chart_layout",
+        "pivot_layout",
+        "get_chart_templates",
+        "pivot_templates",
+        "chart_row_limits",
+        "chart_sorts",
+        "put_chart_template",
+        "rename_chart_template",
+        "delete_chart_template",
+        "set_chart_template_default",
         "put_colors",
         "export_as_example",
     }
@@ -384,6 +412,9 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
     update_chart_customizations_model_schema = (
         DashboardChartCustomizationsConfigUpdateSchema()
     )
+    chart_layout_model_schema = DashboardChartLayoutSchema()
+    chart_template_model_schema = DashboardChartTemplateSchema()
+    chart_template_name_model_schema = DashboardChartTemplateNameSchema()
     update_colors_model_schema = DashboardColorsConfigUpdateSchema()
     chart_entity_response_schema = ChartEntityResponseSchema()
     dashboard_get_response_schema = DashboardGetResponseSchema()
@@ -517,6 +548,38 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             dashboard_id=dash.id, action=f"{self.__class__.__name__}.get"
         )
         return self.response(200, result=result)
+
+
+    @expose("/<int:pk>/cascade_filter_options", methods=("POST",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    @requires_json
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.cascade_filter_options",
+        log_to_statsd=False,
+    )
+    def cascade_filter_options(self, pk: int) -> Response:
+        payload = request.json or {}
+        try:
+            result = GetCascadeFilterOptionsCommand(
+                dashboard_id=pk,
+                dataset_id=payload.get("dataset_id"),
+                columns=payload.get("columns") or [],
+                applied_filters=payload.get("applied_filters") or {},
+                time_range=payload.get("time_range"),
+                time_ranges=payload.get("time_ranges"),
+                time_column=payload.get("time_column"),
+                comparison_time_ranges=payload.get("comparison_time_ranges"),
+                time_offsets=payload.get("time_offsets"),
+                filter_operators=payload.get("filter_operators") or {},
+                search=payload.get("search"),
+                limit=payload.get("limit", 1000),
+            ).run()
+            return self.response(200, result=result)
+        except ValueError as ex:
+            return self.response_400(message=str(ex))
 
     @expose("/<id_or_slug>/datasets", methods=("GET",))
     @protect()
@@ -990,6 +1053,266 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             )
             response = self.response_422(message=str(ex))
         return response
+
+    @expose("/<pk>/chart_layouts", methods=("GET",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.get_chart_layouts"
+        ),
+        log_to_statsd=False,
+    )
+    def get_chart_layouts(self, pk: int) -> Response:
+        try:
+            result = GetDashboardChartLayoutsCommand(pk).run()
+            response = self.response(200, result=result)
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            response = self.response_404()
+        return response
+
+    @expose("/<pk>/chart_layouts/<int:chart_id>", methods=("PUT",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.put_chart_layout"
+        ),
+        log_to_statsd=False,
+    )
+    @requires_json
+    def put_chart_layout(self, pk: int, chart_id: int) -> Response:
+        try:
+            item = self.chart_layout_model_schema.load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        try:
+            result = UpsertDashboardChartLayoutCommand(pk, chart_id, item).run()
+            response = self.response(200, result=result)
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            response = self.response_404()
+        except ValueError as ex:
+            response = self.response_400(message=str(ex))
+        return response
+
+    @expose("/<pk>/chart_layouts/<int:chart_id>", methods=("DELETE",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.delete_chart_layout"
+        ),
+        log_to_statsd=False,
+    )
+    def delete_chart_layout(self, pk: int, chart_id: int) -> Response:
+        try:
+            deleted = DeleteDashboardChartLayoutCommand(pk, chart_id).run()
+            if not deleted:
+                return self.response_404()
+            response = self.response(200, message="Deleted successfully")
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            response = self.response_404()
+        except ValueError as ex:
+            response = self.response_400(message=str(ex))
+        return response
+
+    @expose("/<pk>/chart_templates", methods=("GET",))
+    @protect()
+    @safe
+    @permission_name("read")
+    def get_chart_templates(self, pk: int) -> Response:
+        try:
+            return self.response(200, result=GetDashboardChartTemplatesCommand(pk).run())
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+
+    @expose("/<pk>/chart_row_limits", methods=("GET", "PUT"))
+    @protect()
+    @safe
+    @permission_name("read")
+    def chart_row_limits(self, pk: int) -> Response:
+        """Read or update only the current viewer's row limits for this dashboard."""
+        from superset.commands.dashboard.chart_row_limits import (
+            DashboardChartRowLimitsCommand,
+        )
+
+        command = DashboardChartRowLimitsCommand(pk)
+        try:
+            if request.method == "GET":
+                return self.response(200, result=command.run())
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object required")
+            return self.response(200, result=command.put(payload))
+        except ValueError as error:
+            return self.response_400(message=str(error))
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+
+    @expose("/<pk>/chart_sorts", methods=("GET", "PUT"))
+    @protect()
+    @safe
+    @permission_name("read")
+    def chart_sorts(self, pk: int) -> Response:
+        """Viewers may persist only their own sorting of charts they can access."""
+        from superset.commands.dashboard.chart_sorts import DashboardChartSortsCommand
+
+        command = DashboardChartSortsCommand(pk)
+        try:
+            if request.method == "GET":
+                return self.response(200, result=command.run())
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object required")
+            return self.response(200, result=command.put(payload))
+        except ValueError as error:
+            return self.response_400(message=str(error))
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+
+    @expose("/<pk>/pivot_templates", methods=("GET", "PUT"))
+    @protect()
+    @safe
+    @permission_name("read")
+    def pivot_templates(self, pk: int) -> Response:
+        command = DashboardPivotLayoutCommand(pk)
+        try:
+            if request.method == "GET":
+                return self.response(200, result=command.get_library())
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict) or payload.get("action") not in (
+                "save", "delete", "default", "apply"
+            ):
+                raise ValueError("JSON object with a valid action required")
+            if payload["action"] != "apply" and (
+                type(payload.get("slot")) is not int or payload["slot"] not in (1, 2, 3)
+            ):
+                raise ValueError("Slot must be 1, 2 or 3")
+            if payload["action"] == "save":
+                payload["template"] = self.chart_template_model_schema.load(payload.get("template", {}))
+            if payload["action"] == "apply":
+                payload["layout"] = self.chart_layout_model_schema.load(
+                    payload.get("layout", {})
+                )
+                # Applied snapshots follow the same stable-ID and size limits as templates.
+                self.chart_template_model_schema.validate_template_layout(
+                    {"layout": payload["layout"]}
+                )
+            if (
+                payload["action"] in ("default", "apply")
+                and type(payload.get("chart_id")) is not int
+            ):
+                raise ValueError("Chart ID required")
+            return self.response(200, result=command.edit_library(payload))
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        except ValueError as error:
+            return self.response_400(message=str(error))
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+
+    @expose("/<pk>/pivot_layout", methods=("GET", "PUT", "DELETE"))
+    @protect()
+    @safe
+    @permission_name("read")
+    def pivot_layout(self, pk: int) -> Response:
+        command = DashboardPivotLayoutCommand(pk)
+        try:
+            current = command.run()
+            if request.method == "GET":
+                return self.response(200, result=current.get("legacy_layout") if current and current.get("version") == 2 else current)
+            if current and current.get("version") == 2:
+                return self.response(409, message="Template library upgraded; reload the page")
+            if request.method == "DELETE":
+                command.delete()
+                return self.response(200, result=None)
+            if not request.is_json:
+                return self.response_400(message="JSON body required")
+            layout = self.chart_layout_model_schema.load(request.json)
+            return self.response(200, result=command.put(layout))
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+
+    @expose("/<pk>/chart_templates/<int:chart_id>/<int:slot>", methods=("PUT",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @requires_json
+    def put_chart_template(self, pk: int, chart_id: int, slot: int) -> Response:
+        if slot not in (1, 2, 3):
+            return self.response_400(message="Template slot must be between 1 and 3")
+        try:
+            payload = self.chart_template_model_schema.load(request.json)
+            result = PutDashboardChartTemplateCommand(pk, chart_id, slot, payload).run()
+            return self.response(200, result=result)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+        except ValueError as ex:
+            return self.response_400(message=str(ex))
+
+    @expose("/<pk>/chart_templates/<int:chart_id>/<int:slot>/default", methods=("POST",))
+    @protect()
+    @safe
+    @permission_name("read")
+    def set_chart_template_default(self, pk: int, chart_id: int, slot: int) -> Response:
+        if slot not in (1, 2, 3):
+            return self.response_400(message="Template slot must be between 1 and 3")
+        try:
+            result = SetDefaultDashboardChartTemplateCommand(pk, chart_id, slot).run()
+            return self.response(200, result=result)
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+        except ValueError as ex:
+            return self.response_400(message=str(ex))
+
+    @expose("/<pk>/chart_templates/<int:chart_id>/<int:slot>", methods=("PATCH",))
+    @protect()
+    @safe
+    @permission_name("read")
+    @requires_json
+    def rename_chart_template(self, pk: int, chart_id: int, slot: int) -> Response:
+        if slot not in (1, 2, 3):
+            return self.response_400(message="Template slot must be between 1 and 3")
+        try:
+            payload = self.chart_template_name_model_schema.load(request.json)
+            result = RenameDashboardChartTemplateCommand(
+                pk, chart_id, slot, payload["name"]
+            ).run()
+            return self.response(200, result=result)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+        except ValueError as ex:
+            return self.response_400(message=str(ex))
+
+    @expose("/<pk>/chart_templates/<int:chart_id>/<int:slot>", methods=("DELETE",))
+    @protect()
+    @safe
+    @permission_name("read")
+    def delete_chart_template(self, pk: int, chart_id: int, slot: int) -> Response:
+        if slot not in (1, 2, 3):
+            return self.response_400(message="Template slot must be between 1 and 3")
+        try:
+            deleted = DeleteDashboardChartTemplateCommand(pk, chart_id, slot).run()
+            if not deleted:
+                return self.response_404()
+            return self.response(200, message="Deleted successfully")
+        except (DashboardAccessDeniedError, DashboardNotFoundError):
+            return self.response_404()
+        except ValueError as ex:
+            return self.response_400(message=str(ex))
 
     @expose("/<pk>/colors", methods=("PUT",))
     @protect()

@@ -45,9 +45,14 @@ import {
   propertyComparator,
 } from '@superset-ui/core/components/Select/utils';
 import { FilterBarOrientation } from 'src/dashboard/types';
-import { getDataRecordFormatter, getSelectExtraFormData } from '../../utils';
+import {
+  getDataRecordFormatter,
+  getSelectExtraFormData,
+  SelectFilterMatchMode,
+} from '../../utils';
 import { FilterPluginStyle, StatusMessage } from '../common';
 import { PluginFilterSelectProps, SelectValue } from './types';
+import InlineMatchSelect from './InlineMatchSelect';
 
 type DataMaskAction =
   | { type: 'ownState'; ownState: JsonObject }
@@ -58,6 +63,9 @@ type DataMaskAction =
         value: SelectValue;
         label?: string;
         excludeFilterValues?: boolean;
+        matchMode?: SelectFilterMatchMode;
+        valueSelection?: boolean;
+        searchValue?: string;
       };
     };
 
@@ -133,9 +141,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     filterBarOrientation,
     clearAllTrigger,
     onClearAllComplete,
+    previewSearch,
+    matchModeContainer,
   } = props;
   const {
     enableEmptyFilter,
+    allowFuzzyMatch,
     creatable,
     multiSelect,
     showSearch,
@@ -151,12 +162,52 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const [col] = groupby;
   const [initialColtypeMap] = useState(coltypeMap);
   const [search, setSearch] = useState('');
-  const prevDataRef = useRef(data);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
     extraFormData: {},
     filterState,
   });
   const datatype: GenericDataType = coltypeMap[col];
+  const matchMode: SelectFilterMatchMode =
+    allowFuzzyMatch !== false && filterState.matchMode === 'contains'
+      ? 'contains'
+      : 'exact';
+  const [keyword, setKeyword] = useState(
+    String(
+      filterState.searchValue ??
+        (filterState.matchMode === 'contains' && !filterState.valueSelection
+          ? filterState.value?.[0]
+          : '') ??
+        '',
+    ),
+  );
+  const isComposing = useRef(false);
+  const isKeywordFocused = useRef(false);
+  useEffect(() => {
+    if (clearAllTrigger) {
+      setKeyword('');
+      isComposing.current = false;
+      isKeywordFocused.current = false;
+    } else if (!isKeywordFocused.current && !isComposing.current) {
+      setKeyword(
+        String(
+          filterState.searchValue ??
+            (matchMode === 'contains' && !filterState.valueSelection
+              ? filterState.value?.[0]
+              : '') ??
+            '',
+        ),
+      );
+    }
+  }, [
+    filterState.searchValue,
+    filterState.value?.[0],
+    filterState.valueSelection,
+    matchMode,
+    clearAllTrigger,
+  ]);
+  const showValueSelection =
+    appSection !== AppSection.FilterConfigModal &&
+    (datatype === GenericDataType.String || matchMode === 'contains');
   const labelFormatter = useMemo(
     () =>
       getDataRecordFormatter({
@@ -195,11 +246,20 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [filterBarOrientation]);
 
   const updateDataMask = useCallback(
-    (values: SelectValue) => {
+    (
+      values: SelectValue,
+      nextMatchMode: SelectFilterMatchMode = matchMode,
+      valueSelection = filterState.valueSelection === true,
+      searchValue = filterState.searchValue as string | undefined,
+    ) => {
       const emptyFilter =
         enableEmptyFilter && !inverseSelection && !values?.length;
 
       const suffix = inverseSelection && values?.length ? t(' (excluded)') : '';
+      const prefix =
+        nextMatchMode === 'contains' && !valueSelection
+          ? `${t('模糊匹配')}：`
+          : '';
       dispatchDataMask({
         type: 'filterState',
         extraFormData: getSelectExtraFormData(
@@ -207,11 +267,15 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           values,
           emptyFilter,
           excludeFilterValues && inverseSelection,
+          valueSelection ? 'exact' : nextMatchMode,
         ),
         filterState: {
           ...filterState,
+          ...(filterState.matchMode || nextMatchMode === 'contains'
+            ? { matchMode: nextMatchMode }
+            : {}),
           label: values?.length
-            ? `${(values || [])
+            ? `${prefix}${(values || [])
                 .map(value => labelFormatter(value, datatype))
                 .join(', ')}${suffix}`
             : undefined,
@@ -220,6 +284,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
               ? undefined
               : values,
           excludeFilterValues,
+          ...(valueSelection || nextMatchMode === 'contains'
+            ? { valueSelection, searchValue }
+            : {}),
         },
       });
     },
@@ -232,6 +299,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       dispatchDataMask,
       enableEmptyFilter,
       inverseSelection,
+      matchMode,
       excludeFilterValues,
       JSON.stringify(filterState),
       labelFormatter,
@@ -244,19 +312,23 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const onSearch = useMemo(
     () =>
       debounce((search: string) => {
-        setSearch(search);
-        if (searchAllOptions) {
+        const value = matchMode === 'contains' && !search.trim() ? '' : search;
+        setSearch(value);
+        if (searchAllOptions || matchMode === 'contains') {
           dispatchDataMask({
             type: 'ownState',
             ownState: {
               coltypeMap: initialColtypeMap,
-              search,
+              search: value,
+              searchMatchMode: matchMode,
             },
           });
         }
       }, Constants.SLOW_DEBOUNCE),
-    [dispatchDataMask, initialColtypeMap, searchAllOptions],
+    [dispatchDataMask, initialColtypeMap, searchAllOptions, matchMode],
   );
+
+  useEffect(() => () => onSearch.cancel(), [onSearch]);
 
   const handleBlur = useCallback(() => {
     unsetFocusedFilter();
@@ -329,6 +401,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     },
     [formData.sortAscending, formData.sortMetric],
   );
+  const sortedOptions = useMemo(
+    () => [...uniqueOptions].sort(sortComparator),
+    [uniqueOptions, sortComparator],
+  );
 
   // Use effect for initialisation for filter plugin
   // this should run only once when filter is configured & saved
@@ -340,13 +416,25 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       return;
     }
 
+    if (allowFuzzyMatch === false && filterState.matchMode === 'contains') {
+      dispatchDataMask({
+        type: 'ownState',
+        ownState: { search: '', searchMatchMode: 'exact' },
+      });
+      updateDataMask(
+        filterState.valueSelection ? filterState.value : null,
+        'exact',
+      );
+      return;
+    }
+
     // Case 1: Handle disabled state first
     if (isDisabled) {
       updateDataMask(null);
       return;
     }
 
-    if (filterState.value !== undefined) {
+    if (matchMode === 'contains' || filterState.value !== undefined) {
       // Set the filter state value if it is defined
       updateDataMask(filterState.value);
       return;
@@ -370,7 +458,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       }
     }
   }, [
+    allowFuzzyMatch,
     isDisabled,
+    matchMode,
     enableEmptyFilter,
     defaultToFirstItem,
     formData?.defaultValue,
@@ -378,60 +468,6 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     groupby,
     col,
     inverseSelection,
-    clearAllTrigger,
-  ]);
-
-  useEffect(() => {
-    const prev = prevDataRef.current;
-    const curr = data;
-
-    const hasDataChanged =
-      prev?.length !== curr?.length ||
-      prev?.some((row, i) => {
-        const prevVal = row[col];
-        const currVal = curr[i][col];
-        return typeof prevVal === 'bigint' || typeof currVal === 'bigint'
-          ? prevVal?.toString() !== currVal?.toString()
-          : prevVal !== currVal;
-      });
-
-    // If data actually changed (e.g., due to parent filter), reset flag
-    if (hasDataChanged) {
-      prevDataRef.current = data;
-    }
-  }, [data, col]);
-
-  useEffect(() => {
-    if (
-      filterState.value?.every((value?: any) =>
-        data.some(row => row[col] === value),
-      )
-    )
-      return;
-
-    const firstItem: SelectValue = data[0]
-      ? (groupby.map(col => data[0][col]) as string[])
-      : null;
-
-    // Skip default value update when clearAllTrigger is active
-    if (
-      !clearAllTrigger &&
-      defaultToFirstItem &&
-      Object.keys(formData?.extraFormData || {}).length &&
-      filterState.value !== undefined &&
-      firstItem !== null &&
-      filterState.value !== firstItem
-    ) {
-      if (firstItem?.[0] !== undefined) {
-        updateDataMask(firstItem);
-      }
-    }
-  }, [
-    defaultToFirstItem,
-    updateDataMask,
-    formData,
-    data,
-    JSON.stringify(filterState.value),
     clearAllTrigger,
   ]);
 
@@ -450,7 +486,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         },
       });
 
-      updateDataMask(null);
+      updateDataMask(null, matchMode, filterState.valueSelection === true, '');
+      setKeyword('');
       setSearch('');
       onClearAllComplete?.(formData.nativeFilterId);
     }
@@ -465,6 +502,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           filterState.value,
           !filterState.value?.length,
           excludeFilterValues && inverseSelection,
+          filterState.valueSelection ? 'exact' : matchMode,
         ),
         filterState: {
           ...(filterState as {
@@ -482,6 +520,19 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const handleExclusionToggle = (value: string) => {
     setExcludeFilterValues(value === 'true');
   };
+
+  const keywordSelection =
+    matchMode === 'contains' && !filterState.valueSelection;
+  const matchedValues =
+    keywordSelection && filterState.value?.length
+      ? uniqueOptions
+          .filter(option =>
+            String(option.label)
+              .toLocaleLowerCase()
+              .includes(keyword.trim().toLocaleLowerCase()),
+          )
+          .map(option => option.value)
+      : filterState.value;
 
   return (
     <FilterPluginStyle height={height} width={width}>
@@ -504,40 +555,119 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
               onChange={handleExclusionToggle}
             />
           )}
-          <Select
-            name={formData.nativeFilterId}
-            allowClear
-            autoClearSearchValue
-            allowNewOptions={!searchAllOptions && creatable !== false}
-            allowSelectAll={!searchAllOptions}
-            value={multiSelect ? filterState.value || [] : filterState.value}
-            disabled={isDisabled}
-            getPopupContainer={
-              showOverflow
-                ? () => (parentRef?.current as HTMLElement) || document.body
-                : (trigger: HTMLElement) =>
-                    (trigger?.parentNode as HTMLElement) || document.body
-            }
-            showSearch={showSearch}
-            mode={multiSelect ? 'multiple' : 'single'}
-            placeholder={placeholderText}
-            onClear={() => onSearch('')}
-            onSearch={onSearch}
-            onBlur={handleBlur}
-            onFocus={setFocusedFilter}
-            onMouseEnter={setHoveredFilter}
-            onMouseLeave={unsetHoveredFilter}
-            // @ts-expect-error
-            onChange={handleChange}
-            ref={inputRef}
-            loading={isRefreshing}
-            oneLine={filterBarOrientation === FilterBarOrientation.Horizontal}
-            invertSelection={inverseSelection && excludeFilterValues}
-            options={options}
-            sortComparator={sortComparator}
-            onOpenChange={setFilterActive}
-            className="select-container"
-          />
+          {showValueSelection ? (
+            <InlineMatchSelect
+              column={col}
+              mode={matchMode}
+              allowFuzzyMatch={allowFuzzyMatch}
+              matchModeContainer={matchModeContainer}
+              keyword={keyword}
+              value={matchedValues}
+              options={sortedOptions}
+              multiple={multiSelect}
+              loading={
+                isRefreshing ||
+                (matchMode === 'contains' &&
+                  Boolean(keyword) &&
+                  previewSearch !== undefined &&
+                  previewSearch !== keyword)
+              }
+              disabled={isDisabled}
+              inputRef={inputRef}
+              onActiveChange={active => {
+                isKeywordFocused.current = active;
+                setFilterActive(active);
+                if (active) {
+                  setFocusedFilter();
+                  onSearch(keyword);
+                } else unsetFocusedFilter();
+              }}
+              onKeywordChange={(value, committed) => {
+                setKeyword(value);
+                isComposing.current = !committed;
+                if (!committed) {
+                  onSearch.cancel();
+                  return;
+                }
+                // Keep the keyword predicate so every match is selected beyond the option preview limit.
+                if (matchMode === 'contains')
+                  updateDataMask(
+                    value.trim() ? [value] : null,
+                    matchMode,
+                    false,
+                    value,
+                  );
+                else updateDataMask(filterState.value, matchMode, true, value);
+                onSearch(value);
+              }}
+              onModeChange={mode => {
+                onSearch.cancel();
+                dispatchDataMask({
+                  type: 'ownState',
+                  ownState: {
+                    search: mode === 'contains' ? keyword : '',
+                    searchMatchMode: mode,
+                  },
+                });
+                if (mode === 'contains' && keyword.trim())
+                  updateDataMask([keyword], mode, false, keyword);
+                else updateDataMask(matchedValues, mode, true, keyword);
+              }}
+              onChange={values =>
+                updateDataMask(values, matchMode, true, keyword)
+              }
+              onClear={() => {
+                onSearch.cancel();
+                setKeyword('');
+                isComposing.current = false;
+                setSearch('');
+                dispatchDataMask({
+                  type: 'ownState',
+                  ownState: {
+                    search: '',
+                    searchMatchMode: matchMode,
+                    coltypeMap: initialColtypeMap,
+                  },
+                });
+                updateDataMask(null, matchMode, true, '');
+              }}
+            />
+          ) : (
+            <Select
+              name={formData.nativeFilterId}
+              allowClear
+              autoClearSearchValue
+              allowNewOptions={!searchAllOptions && creatable !== false}
+              allowSelectAll={!searchAllOptions}
+              value={multiSelect ? filterState.value || [] : filterState.value}
+              disabled={isDisabled}
+              getPopupContainer={
+                showOverflow
+                  ? () => (parentRef?.current as HTMLElement) || document.body
+                  : (trigger: HTMLElement) =>
+                      (trigger?.parentNode as HTMLElement) || document.body
+              }
+              showSearch={showSearch}
+              mode={multiSelect ? 'multiple' : 'single'}
+              placeholder={placeholderText}
+              onClear={() => onSearch('')}
+              onSearch={onSearch}
+              onBlur={handleBlur}
+              onFocus={setFocusedFilter}
+              onMouseEnter={setHoveredFilter}
+              onMouseLeave={unsetHoveredFilter}
+              // @ts-expect-error
+              onChange={handleChange}
+              ref={inputRef}
+              loading={isRefreshing}
+              oneLine={filterBarOrientation === FilterBarOrientation.Horizontal}
+              invertSelection={inverseSelection && excludeFilterValues}
+              options={options}
+              sortComparator={sortComparator}
+              onOpenChange={setFilterActive}
+              className="select-container"
+            />
+          )}
         </StyledSpace>
       </FormItem>
     </FilterPluginStyle>

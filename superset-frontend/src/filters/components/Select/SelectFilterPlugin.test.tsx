@@ -16,11 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { AppSection } from '@superset-ui/core';
+import { AppSection, DataMask } from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
+import { useState } from 'react';
 import {
   render,
   screen,
   userEvent,
+  fireEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
 import { NULL_STRING } from 'src/utils/common';
@@ -29,9 +32,17 @@ import transformProps from './transformProps';
 
 jest.useFakeTimers();
 
+function getMatchInput() {
+  const field = screen.getByRole('combobox', { name: '搜索选项：gender' });
+  if (field.getAttribute('aria-expanded') !== 'true')
+    fireEvent.mouseDown(field);
+  return field;
+}
+
 const selectMultipleProps = {
   formData: {
     sortAscending: true,
+    allowFuzzyMatch: false,
     creatable: false,
     multiSelect: true,
     enableEmptyFilter: true,
@@ -77,13 +88,14 @@ const selectMultipleProps = {
 // eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
 describe('SelectFilterPlugin', () => {
   const setDataMask = jest.fn();
-  const getWrapper = (props = {}) =>
+  const getWrapper = (props = {}, appSection = AppSection.Dashboard) =>
     render(
       // @ts-expect-error
       <SelectFilterPlugin
         // @ts-expect-error
         {...transformProps({
           ...selectMultipleProps,
+          appSection,
           formData: { ...selectMultipleProps.formData, ...props },
         })}
         setDataMask={setDataMask}
@@ -144,12 +156,8 @@ describe('SelectFilterPlugin', () => {
       },
     });
 
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
-    userEvent.click(screen.getByTitle('girl'));
-    expect(
-      await screen.findByRole('option', { name: /girl/i }),
-    ).toBeInTheDocument();
+    fireEvent.focus(getMatchInput());
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'girl' }));
     expect(setDataMask).toHaveBeenCalledWith({
       extraFormData: {
         filters: [
@@ -164,18 +172,16 @@ describe('SelectFilterPlugin', () => {
         label: 'boy, girl',
         value: ['boy', 'girl'],
         excludeFilterValues: true,
+        valueSelection: true,
+        searchValue: '',
       },
     });
   });
 
   test('Remove multiple values when required', () => {
     getWrapper();
-    userEvent.click(
-      screen.getByRole('img', {
-        name: /close-circle/i,
-        hidden: true,
-      }),
-    );
+    fireEvent.focus(getMatchInput());
+    fireEvent.click(screen.getByRole('button', { name: '取消全选' }));
     expect(setDataMask).toHaveBeenCalledWith({
       extraFormData: {
         adhoc_filters: [
@@ -190,24 +196,24 @@ describe('SelectFilterPlugin', () => {
         label: undefined,
         value: null,
         excludeFilterValues: true,
+        valueSelection: true,
+        searchValue: '',
       },
     });
   });
 
   test('Remove multiple values when not required', () => {
     getWrapper({ enableEmptyFilter: false });
-    userEvent.click(
-      screen.getByRole('img', {
-        name: /close-circle/i,
-        hidden: true,
-      }),
-    );
+    fireEvent.focus(getMatchInput());
+    fireEvent.click(screen.getByRole('button', { name: '取消全选' }));
     expect(setDataMask).toHaveBeenCalledWith({
       extraFormData: {},
       filterState: {
         label: undefined,
         value: null,
         excludeFilterValues: true,
+        valueSelection: true,
+        searchValue: '',
       },
     });
   });
@@ -215,12 +221,8 @@ describe('SelectFilterPlugin', () => {
   test('Select single values with inverse', async () => {
     getWrapper({ multiSelect: false, inverseSelection: true });
 
-    // Get the main filter select (second combobox)
-    const filterSelect = screen.getAllByRole('combobox')[1];
-    userEvent.click(filterSelect);
-
-    expect(await screen.findByTitle('girl')).toBeInTheDocument();
-    userEvent.click(screen.getByTitle('girl'));
+    fireEvent.focus(getMatchInput());
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'girl' }));
     expect(setDataMask).toHaveBeenCalledWith({
       extraFormData: {
         filters: [
@@ -235,16 +237,16 @@ describe('SelectFilterPlugin', () => {
         label: 'girl (excluded)',
         value: ['girl'],
         excludeFilterValues: true,
+        valueSelection: true,
+        searchValue: '',
       },
     });
   });
 
   test('Select single null (empty) value', async () => {
     getWrapper();
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
-    expect(await screen.findByRole('combobox')).toBeInTheDocument();
-    userEvent.click(screen.getByTitle(NULL_STRING));
+    fireEvent.focus(getMatchInput());
+    fireEvent.click(await screen.findByRole('checkbox', { name: NULL_STRING }));
     expect(setDataMask).toHaveBeenLastCalledWith({
       extraFormData: {
         filters: [
@@ -259,16 +261,16 @@ describe('SelectFilterPlugin', () => {
         label: `boy, ${NULL_STRING}`,
         value: ['boy', null],
         excludeFilterValues: true,
+        valueSelection: true,
+        searchValue: '',
       },
     });
   });
 
   test('receives the correct filter when search all options', async () => {
     getWrapper({ searchAllOptions: true, multiSelect: false });
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
-    expect(await screen.findByRole('combobox')).toBeInTheDocument();
-    userEvent.click(screen.getByTitle('girl'));
+    fireEvent.focus(getMatchInput());
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'girl' }));
     expect(setDataMask).toHaveBeenLastCalledWith(
       expect.objectContaining({
         extraFormData: {
@@ -284,14 +286,28 @@ describe('SelectFilterPlugin', () => {
     );
   });
 
-  test('number of fired queries when searching', async () => {
+  test('searching options preserves selections and debounces the option query', async () => {
     getWrapper({ searchAllOptions: true });
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
-    expect(await screen.findByRole('combobox')).toBeInTheDocument();
-    await userEvent.type(screen.getByRole('combobox'), 'a');
-    userEvent.tab();
-    expect(setDataMask).toHaveBeenCalledTimes(2);
+    const input = getMatchInput();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(
+      setDataMask.mock.calls.filter(([mask]) => mask.ownState?.search === 'a'),
+    ).toHaveLength(0);
+    await waitFor(() =>
+      expect(setDataMask).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          ownState: expect.objectContaining({ search: 'a' }),
+          filterState: expect.objectContaining({
+            value: ['boy'],
+            searchValue: 'a',
+          }),
+        }),
+      ),
+    );
+    expect(
+      setDataMask.mock.calls.filter(([mask]) => mask.ownState?.search === 'a'),
+    ).toHaveLength(1);
   });
 
   test('Select big int value', async () => {
@@ -304,7 +320,7 @@ describe('SelectFilterPlugin', () => {
           ...selectMultipleProps,
           formData: { ...selectMultipleProps.formData, groupby: 'bval' },
         })}
-        coltypeMap={{ bval: 1 }}
+        coltypeMap={{ bval: GenericDataType.Numeric }}
         data={[{ bval: bigValue }]}
         setDataMask={jest.fn()}
         showOverflow={false}
@@ -334,8 +350,13 @@ describe('SelectFilterPlugin', () => {
     );
     const filterSelect = screen.getAllByRole('combobox')[0];
     userEvent.click(filterSelect);
-    expect(await screen.findByRole('combobox')).toBeInTheDocument();
-    await userEvent.type(screen.getByRole('combobox'), '1');
+    expect(
+      await screen.findByRole('combobox', { name: 'test-filter' }),
+    ).toBeInTheDocument();
+    await userEvent.type(
+      screen.getByRole('combobox', { name: 'test-filter' }),
+      '1',
+    );
     expect(
       await screen.findByRole('option', { name: String(bigValue) }),
     ).toBeInTheDocument();
@@ -374,14 +395,20 @@ describe('SelectFilterPlugin', () => {
   });
 
   test('Should not allow for new values when creatable is false', () => {
-    getWrapper({ creatable: false });
-    userEvent.type(screen.getByRole('combobox'), 'new value');
+    getWrapper({ creatable: false }, AppSection.FilterConfigModal);
+    userEvent.type(
+      screen.getByRole('combobox', { name: 'test-filter' }),
+      'new value',
+    );
     expect(screen.queryByTitle('new value')).not.toBeInTheDocument();
   });
 
   test('Should allow for new values when creatable is true', async () => {
-    getWrapper({ creatable: true });
-    userEvent.type(screen.getByRole('combobox'), 'new value');
+    getWrapper({ creatable: true }, AppSection.FilterConfigModal);
+    userEvent.type(
+      screen.getByRole('combobox', { name: 'test-filter' }),
+      'new value',
+    );
     expect(await screen.findByTitle('new value')).toBeInTheDocument();
   });
 
@@ -448,15 +475,14 @@ describe('SelectFilterPlugin', () => {
       },
     );
 
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
+    fireEvent.focus(getMatchInput());
 
     // When sortMetric is specified, options should appear in the original data order
     // (zebra, alpha, beta) not alphabetically sorted
-    const options = screen.getAllByRole('option');
-    expect(options[0]).toHaveTextContent('zebra');
-    expect(options[1]).toHaveTextContent('alpha');
-    expect(options[2]).toHaveTextContent('beta');
+    const options = screen.getAllByRole('checkbox');
+    expect(options[0]).toHaveAccessibleName('zebra');
+    expect(options[1]).toHaveAccessibleName('alpha');
+    expect(options[2]).toHaveAccessibleName('beta');
   });
 
   test('applies alphabetical sorting when sortMetric is not specified', () => {
@@ -522,15 +548,14 @@ describe('SelectFilterPlugin', () => {
       },
     );
 
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
+    fireEvent.focus(getMatchInput());
 
     // When sortMetric is not specified, options should be sorted alphabetically
     // (alpha, beta, zebra)
-    const options = screen.getAllByRole('option');
-    expect(options[0]).toHaveTextContent('alpha');
-    expect(options[1]).toHaveTextContent('beta');
-    expect(options[2]).toHaveTextContent('zebra');
+    const options = screen.getAllByRole('checkbox');
+    expect(options[0]).toHaveAccessibleName('alpha');
+    expect(options[1]).toHaveAccessibleName('beta');
+    expect(options[2]).toHaveAccessibleName('zebra');
   });
 
   test('applies descending alphabetical sorting when sortAscending is false and no sortMetric', () => {
@@ -596,15 +621,14 @@ describe('SelectFilterPlugin', () => {
       },
     );
 
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
+    fireEvent.focus(getMatchInput());
 
     // When sortAscending is false and no sortMetric, options should be sorted
     // in descending alphabetical order (zebra, beta, alpha)
-    const options = screen.getAllByRole('option');
-    expect(options[0]).toHaveTextContent('zebra');
-    expect(options[1]).toHaveTextContent('beta');
-    expect(options[2]).toHaveTextContent('alpha');
+    const options = screen.getAllByRole('checkbox');
+    expect(options[0]).toHaveAccessibleName('zebra');
+    expect(options[1]).toHaveAccessibleName('beta');
+    expect(options[2]).toHaveAccessibleName('alpha');
   });
 
   test('preserves backend order even when sortAscending is false and sortMetric is specified', () => {
@@ -670,15 +694,14 @@ describe('SelectFilterPlugin', () => {
       },
     );
 
-    const filterSelect = screen.getAllByRole('combobox')[0];
-    userEvent.click(filterSelect);
+    fireEvent.focus(getMatchInput());
 
     // When sortMetric is specified, original order should be preserved regardless
     // of sortAscending value (zebra, alpha, beta)
-    const options = screen.getAllByRole('option');
-    expect(options[0]).toHaveTextContent('zebra');
-    expect(options[1]).toHaveTextContent('alpha');
-    expect(options[2]).toHaveTextContent('beta');
+    const options = screen.getAllByRole('checkbox');
+    expect(options[0]).toHaveAccessibleName('zebra');
+    expect(options[1]).toHaveAccessibleName('alpha');
+    expect(options[2]).toHaveAccessibleName('beta');
   });
 });
 
@@ -696,6 +719,7 @@ test('Select boolean FALSE value in single-select mode', async () => {
       {
         ...selectMultipleProps.queriesData[0],
         colnames: ['is_active'],
+        coltypes: [GenericDataType.Boolean],
         data: [{ is_active: true }, { is_active: false }],
         applied_filters: [{ column: 'is_active' }],
       },
@@ -733,7 +757,7 @@ test('Select boolean FALSE value in single-select mode', async () => {
     },
   );
 
-  const filterSelect = screen.getByRole('combobox');
+  const filterSelect = screen.getByRole('combobox', { name: 'test-filter' });
   userEvent.click(filterSelect);
 
   const falseOption = await screen.findByRole('option', { name: /false/i });
@@ -773,6 +797,7 @@ test('Select boolean TRUE value in single-select mode', async () => {
       {
         ...selectMultipleProps.queriesData[0],
         colnames: ['is_active'],
+        coltypes: [GenericDataType.Boolean],
         data: [{ is_active: true }, { is_active: false }],
         applied_filters: [{ column: 'is_active' }],
       },
@@ -810,7 +835,7 @@ test('Select boolean TRUE value in single-select mode', async () => {
     },
   );
 
-  const filterSelect = screen.getByRole('combobox');
+  const filterSelect = screen.getByRole('combobox', { name: 'test-filter' });
   userEvent.click(filterSelect);
 
   const trueOption = await screen.findByRole('option', { name: /true/i });
@@ -850,6 +875,7 @@ test('Select both boolean values in multi-select mode', async () => {
       {
         ...selectMultipleProps.queriesData[0],
         colnames: ['is_active'],
+        coltypes: [GenericDataType.Boolean],
         data: [{ is_active: true }, { is_active: false }],
         applied_filters: [{ column: 'is_active' }],
       },
@@ -887,7 +913,7 @@ test('Select both boolean values in multi-select mode', async () => {
     },
   );
 
-  const filterSelect = screen.getByRole('combobox');
+  const filterSelect = screen.getByRole('combobox', { name: 'test-filter' });
   userEvent.click(filterSelect);
 
   const falseOption = await screen.findByRole('option', { name: /false/i });
@@ -927,6 +953,7 @@ test('Select boolean filter with null values', async () => {
       {
         ...selectMultipleProps.queriesData[0],
         colnames: ['is_active'],
+        coltypes: [GenericDataType.Boolean],
         data: [{ is_active: true }, { is_active: false }, { is_active: null }],
         applied_filters: [{ column: 'is_active' }],
       },
@@ -964,7 +991,7 @@ test('Select boolean filter with null values', async () => {
     },
   );
 
-  const filterSelect = screen.getByRole('combobox');
+  const filterSelect = screen.getByRole('combobox', { name: 'test-filter' });
   userEvent.click(filterSelect);
 
   const nullOption = await screen.findByRole('option', { name: NULL_STRING });
@@ -1005,6 +1032,7 @@ test('Clear boolean FALSE value', async () => {
       {
         ...selectMultipleProps.queriesData[0],
         colnames: ['is_active'],
+        coltypes: [GenericDataType.Boolean],
         data: [{ is_active: true }, { is_active: false }],
         applied_filters: [{ column: 'is_active' }],
       },
@@ -1076,6 +1104,7 @@ test('Clear boolean TRUE value', async () => {
       {
         ...selectMultipleProps.queriesData[0],
         colnames: ['is_active'],
+        coltypes: [GenericDataType.Boolean],
         data: [{ is_active: true }, { is_active: false }],
         applied_filters: [{ column: 'is_active' }],
       },
@@ -1191,61 +1220,577 @@ test('preserves dependent filter value restored from URL when it exists in data'
   });
 });
 
-test('resets dependent filter to first item when value does not exist in data', async () => {
-  const setDataMaskMock = jest.fn();
-  const testProps = {
+test.each([
+  { label: 'selected historical-only value', value: ['unknown'] },
+  { label: 'explicit clear', value: null },
+  { label: 'empty multi-selection', value: [] },
+])(
+  'keeps $label when refreshed dependent options omit it',
+  async ({ value }) => {
+    const setDataMaskMock = jest.fn();
+    const testProps = {
+      ...selectMultipleProps,
+      formData: {
+        ...selectMultipleProps.formData,
+        defaultToFirstItem: true,
+        multiSelect: false,
+        extraFormData: {
+          filters: [{ col: 'region', op: 'IN', val: ['North America'] }],
+        },
+      },
+      filterState: { value },
+    };
+
+    render(
+      // @ts-expect-error
+      <SelectFilterPlugin
+        // @ts-expect-error
+        {...transformProps(testProps)}
+        setDataMask={setDataMaskMock}
+        showOverflow={false}
+      />,
+      {
+        useRedux: true,
+        initialState: {
+          nativeFilters: {
+            filters: {
+              'test-filter': {
+                name: 'Test Filter',
+              },
+            },
+          },
+          dataMask: {
+            'test-filter': {
+              extraFormData: {},
+              filterState: {
+                value,
+              },
+            },
+          },
+        },
+      },
+    );
+
+    await waitFor(() => {
+      expect(setDataMaskMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          filterState: expect.objectContaining({
+            value,
+          }),
+        }),
+      );
+    });
+  },
+);
+
+function ControlledMatchFilter({
+  saved,
+  names,
+  allowFuzzyMatch = true,
+  setDataMask = jest.fn(),
+}: {
+  saved?: DataMask['filterState'];
+  names?: string[];
+  allowFuzzyMatch?: boolean;
+  setDataMask?: (mask: DataMask) => void;
+}) {
+  const [filterState, setFilterState] = useState(saved ?? { value: null });
+  const props = transformProps({
     ...selectMultipleProps,
+    ...(names
+      ? {
+          queriesData: [
+            {
+              ...selectMultipleProps.queriesData[0],
+              data: names.map(gender => ({ gender })),
+              rowcount: names.length,
+            },
+          ],
+        }
+      : {}),
+    filterState,
     formData: {
       ...selectMultipleProps.formData,
-      defaultToFirstItem: true,
-      multiSelect: false,
-      extraFormData: {
-        filters: [{ col: 'region', op: 'IN', val: ['North America'] }],
-      },
+      allowFuzzyMatch,
+      enableEmptyFilter: false,
+      defaultValue: null,
     },
-    // 'unknown' does NOT exist in data — simulates a stale value after
-    // parent filter changed to a different selection
-    filterState: { value: ['unknown'] },
-  };
-
-  render(
-    // @ts-expect-error
+  });
+  return (
     <SelectFilterPlugin
-      // @ts-expect-error
-      {...transformProps(testProps)}
-      setDataMask={setDataMaskMock}
+      {...props}
       showOverflow={false}
-    />,
-    {
-      useRedux: true,
-      initialState: {
-        nativeFilters: {
-          filters: {
-            'test-filter': {
-              name: 'Test Filter',
-            },
-          },
-        },
-        dataMask: {
-          'test-filter': {
-            extraFormData: {},
-            filterState: {
-              value: ['unknown'],
-            },
-          },
-        },
-      },
-    },
+      setDataMask={mask => {
+        setDataMask(mask);
+        setFilterState(mask.filterState);
+      }}
+    />
   );
+}
 
-  await waitFor(() => {
-    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+test('restores an old contains keyword without converting it into an exact name', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <ControlledMatchFilter
+      saved={{ value: ['深圳'], matchMode: 'contains' }}
+      setDataMask={setDataMask}
+    />,
+  );
+  expect(getMatchInput()).toHaveValue('深圳');
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
       expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'ILIKE', val: '%深圳%' }],
+        },
+      }),
+    ),
+  );
+});
+
+test('keeps Chinese composition local and saves only the committed search value', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <ControlledMatchFilter
+      saved={{
+        value: ['boy'],
+        matchMode: 'contains',
+        valueSelection: true,
+        searchValue: '',
+      }}
+      setDataMask={setDataMask}
+    />,
+  );
+  const input = getMatchInput();
+  fireEvent.focus(input);
+  setDataMask.mockClear();
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: 'shenzhen' } });
+  expect(input).toHaveValue('shenzhen');
+  expect(setDataMask).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: '深圳' } });
+  fireEvent.compositionEnd(input, { data: '深圳' });
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'ILIKE', val: '%深圳%' }],
+        },
         filterState: expect.objectContaining({
-          // Should reset to first item ('boy') since 'unknown' is not in data
-          value: ['boy'],
+          searchValue: '深圳',
+          value: ['深圳'],
+          valueSelection: false,
         }),
       }),
-    );
+    ),
+  );
+  expect(
+    setDataMask.mock.calls.every(
+      ([mask]) => !JSON.stringify(mask.filterState).includes('shenzhen'),
+    ),
+  ).toBe(true);
+});
+
+test('explicit contains selections retain their exact values after remount and disable', async () => {
+  const saved = {
+    value: ['深圳科技'],
+    matchMode: 'contains',
+    valueSelection: true,
+    searchValue: '深圳',
+  };
+  const setDataMask = jest.fn();
+  const view = render(
+    <ControlledMatchFilter saved={saved} setDataMask={setDataMask} />,
+  );
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['深圳科技'] }],
+        },
+        filterState: expect.objectContaining(saved),
+      }),
+    ),
+  );
+  expect(getMatchInput()).toHaveValue('深圳');
+  view.unmount();
+  render(
+    <ControlledMatchFilter
+      saved={saved}
+      allowFuzzyMatch={false}
+      setDataMask={setDataMask}
+    />,
+  );
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['深圳科技'] }],
+        },
+        filterState: expect.objectContaining({
+          value: ['深圳科技'],
+          matchMode: 'exact',
+          searchValue: '深圳',
+          valueSelection: true,
+        }),
+      }),
+    ),
+  );
+  expect(getMatchInput()).toHaveValue('深圳');
+  expect(screen.queryByLabelText('匹配方式：gender')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '匹配方式：gender' }),
+  ).not.toBeInTheDocument();
+});
+
+test('disabled contains mode keeps old exact selections and immediate named multiselect', async () => {
+  const setDataMask = jest.fn();
+  const view = render(
+    <ControlledMatchFilter
+      allowFuzzyMatch={false}
+      saved={{ value: ['boy'] }}
+      setDataMask={setDataMask}
+    />,
+  );
+  const input = getMatchInput();
+  fireEvent.focus(input);
+  expect(await screen.findByRole('checkbox', { name: 'boy' })).toBeChecked();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'girl' }));
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['boy', 'girl'] }],
+        },
+        filterState: expect.objectContaining({
+          value: ['boy', 'girl'],
+          valueSelection: true,
+        }),
+      }),
+    ),
+  );
+  fireEvent.change(input, { target: { value: 'bo' } });
+  const saved =
+    setDataMask.mock.calls[setDataMask.mock.calls.length - 1][0].filterState;
+  view.unmount();
+  render(
+    <ControlledMatchFilter
+      allowFuzzyMatch={false}
+      saved={saved}
+      setDataMask={setDataMask}
+    />,
+  );
+  expect(getMatchInput()).toHaveValue('bo');
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['boy', 'girl'] }],
+        },
+        filterState: expect.objectContaining({
+          searchValue: 'bo',
+          value: ['boy', 'girl'],
+        }),
+      }),
+    ),
+  );
+});
+
+test('empty text option results keep the named panel and the remembered selection', () => {
+  const props = transformProps({
+    ...selectMultipleProps,
+    queriesData: [
+      { ...selectMultipleProps.queriesData[0], data: [], rowcount: 0 },
+    ],
   });
+  const setDataMask = jest.fn();
+  render(
+    <SelectFilterPlugin
+      {...props}
+      showOverflow={false}
+      setDataMask={setDataMask}
+    />,
+  );
+  fireEvent.focus(getMatchInput());
+  expect(screen.getByRole('status')).toHaveTextContent('无匹配项');
+  expect(setDataMask).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['boy'] }),
+    }),
+  );
+});
+
+test('matching mode stays in the filter title and clear all clears remembered search', () => {
+  const props = transformProps({
+    ...selectMultipleProps,
+    formData: { ...selectMultipleProps.formData, allowFuzzyMatch: true },
+    filterState: {
+      value: ['boy'],
+      matchMode: 'contains',
+      valueSelection: true,
+      searchValue: 'bo',
+    },
+  });
+  const heading = document.createElement('span');
+  document.body.appendChild(heading);
+  const view = render(
+    <SelectFilterPlugin
+      {...props}
+      matchModeContainer={heading}
+      showOverflow={false}
+    />,
+  );
+  expect(heading).toHaveTextContent('模糊');
+  expect(
+    screen
+      .getByRole('button', { name: '匹配方式：gender' })
+      .closest('.ant-input-affix-wrapper'),
+  ).not.toBeInTheDocument();
+  expect(getMatchInput()).toHaveValue('bo');
+  view.rerender(
+    <SelectFilterPlugin
+      {...props}
+      clearAllTrigger
+      matchModeContainer={heading}
+      showOverflow={false}
+    />,
+  );
+  expect(getMatchInput()).toHaveValue('');
+  heading.remove();
+});
+
+test('commits checked names as IN values while preserving the contains search mode', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <ControlledMatchFilter
+      saved={{
+        value: ['boy'],
+        matchMode: 'contains',
+        valueSelection: true,
+        searchValue: '',
+      }}
+      setDataMask={setDataMask}
+    />,
+  );
+  fireEvent.focus(getMatchInput());
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'girl' }));
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['boy', 'girl'] }],
+        },
+        filterState: expect.objectContaining({
+          valueSelection: true,
+          matchMode: 'contains',
+          value: ['boy', 'girl'],
+        }),
+      }),
+    ),
+  );
+});
+
+test('fuzzy typing selects every matching name automatically and replaces the previous selection', async () => {
+  const setDataMask = jest.fn();
+  const names = ['华南-US', '华南-CA', '北美-US'];
+  const view = render(
+    <ControlledMatchFilter
+      names={names}
+      saved={{ value: ['北美-US'], matchMode: 'exact' }}
+      setDataMask={setDataMask}
+    />,
+  );
+  const input = getMatchInput();
+  const mode = screen.getByRole('button', { name: '匹配方式：gender' });
+  expect(mode).toHaveTextContent('精确');
+  fireEvent.click(mode);
+  expect(mode).toHaveTextContent('模糊');
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: '华南' } });
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'ILIKE', val: '%华南%' }],
+        },
+        filterState: expect.objectContaining({
+          value: ['华南'],
+          matchMode: 'contains',
+          valueSelection: false,
+          searchValue: '华南',
+        }),
+      }),
+    ),
+  );
+  expect(screen.getByRole('checkbox', { name: '华南-US' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '华南-CA' })).toBeChecked();
+  expect(screen.getByLabelText('匹配选项：gender')).toHaveTextContent('2/2');
+  const saved = setDataMask.mock.calls.at(-1)[0].filterState;
+  view.unmount();
+  const restored = render(
+    <ControlledMatchFilter
+      names={names}
+      saved={saved}
+      setDataMask={setDataMask}
+    />,
+  );
+  fireEvent.focus(getMatchInput());
+  expect(screen.getByRole('checkbox', { name: '华南-US' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '华南-CA' })).toBeChecked();
+  // A refreshed option list inherits the saved predicate, including new matches.
+  restored.rerender(
+    <ControlledMatchFilter
+      names={[...names, '华南-UK']}
+      saved={saved}
+      setDataMask={setDataMask}
+    />,
+  );
+  expect(screen.getByRole('checkbox', { name: '华南-UK' })).toBeChecked();
+  expect(screen.getByLabelText('匹配选项：gender')).toHaveTextContent('3/3');
+});
+
+test('exact searches keep selections and switching to fuzzy applies the current keyword', async () => {
+  const setDataMask = jest.fn();
+  render(<ControlledMatchFilter setDataMask={setDataMask} />);
+  const input = getMatchInput();
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: 'bo' } });
+  expect(screen.getByRole('checkbox', { name: 'boy' })).not.toBeChecked();
+  expect(setDataMask.mock.calls.at(-1)[0].extraFormData.filters ?? []).toEqual(
+    [],
+  );
+  fireEvent.click(screen.getByRole('button', { name: '匹配方式：gender' }));
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0].extraFormData).toEqual({
+      filters: [{ col: 'gender', op: 'ILIKE', val: '%bo%' }],
+    }),
+  );
+  expect(screen.getByRole('checkbox', { name: 'boy' })).toBeChecked();
+  expect(setDataMask.mock.calls.at(-1)[0].ownState).toEqual(
+    expect.objectContaining({ search: 'bo', searchMatchMode: 'contains' }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: '匹配方式：gender' }));
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0].extraFormData).toEqual({
+      filters: [{ col: 'gender', op: 'IN', val: ['boy'] }],
+    }),
+  );
+  expect(
+    screen.getByRole('button', { name: '匹配方式：gender' }),
+  ).toHaveTextContent('精确');
+});
+
+test('no fuzzy matches keep the predicate and clearing the keyword removes it', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <ControlledMatchFilter
+      saved={{ matchMode: 'contains', value: null }}
+      setDataMask={setDataMask}
+    />,
+  );
+  const input = getMatchInput();
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: 'not found' } });
+  expect(screen.getByRole('status')).toHaveTextContent('无匹配项');
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0].extraFormData).toEqual({
+      filters: [{ col: 'gender', op: 'ILIKE', val: '%not found%' }],
+    }),
+  );
+  fireEvent.change(input, { target: { value: '' } });
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0]).toEqual(
+      expect.objectContaining({
+        extraFormData: {},
+        filterState: expect.objectContaining({ value: null, searchValue: '' }),
+      }),
+    ),
+  );
+});
+
+test('manual deselection overrides auto matches until the next fuzzy keyword', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <ControlledMatchFilter
+      names={['华南-US', '华南-CA', '北美-US']}
+      saved={{
+        matchMode: 'contains',
+        value: ['北美-US'],
+        valueSelection: true,
+      }}
+      setDataMask={setDataMask}
+    />,
+  );
+  const input = getMatchInput();
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: '华南' } });
+  fireEvent.click(await screen.findByRole('checkbox', { name: '华南-CA' }));
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0].extraFormData).toEqual({
+      filters: [{ col: 'gender', op: 'IN', val: ['华南-US'] }],
+    }),
+  );
+  fireEvent.change(input, { target: { value: '北美' } });
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0].extraFormData).toEqual({
+      filters: [{ col: 'gender', op: 'ILIKE', val: '%北美%' }],
+    }),
+  );
+  expect(screen.getByRole('checkbox', { name: '北美-US' })).toBeChecked();
+});
+
+test('field clear removes remembered fuzzy keyword and all values in one operation', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <ControlledMatchFilter
+      names={['华南-US', '华南-CA', '北美-US']}
+      saved={{
+        matchMode: 'contains',
+        value: ['华南'],
+        valueSelection: false,
+        searchValue: '华南',
+      }}
+      setDataMask={setDataMask}
+    />,
+  );
+  fireEvent.mouseDown(screen.getByLabelText('清空选择：gender'));
+  await waitFor(() =>
+    expect(setDataMask.mock.calls.at(-1)[0]).toEqual(
+      expect.objectContaining({
+        extraFormData: {},
+        filterState: expect.objectContaining({
+          value: null,
+          searchValue: '',
+          matchMode: 'contains',
+          valueSelection: true,
+        }),
+      }),
+    ),
+  );
+  expect(setDataMask.mock.calls.at(-1)[0].ownState).toMatchObject({
+    search: '',
+  });
+  expect(getMatchInput()).toHaveValue('');
+});
+
+test('default first item is still applied only for an uninitialized selection', async () => {
+  const setDataMask = jest.fn();
+  render(
+    <SelectFilterPlugin
+      {...transformProps({
+        ...selectMultipleProps,
+        formData: { ...selectMultipleProps.formData, defaultToFirstItem: true },
+        filterState: {},
+      })}
+      setDataMask={setDataMask}
+      showOverflow={false}
+    />,
+  );
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['boy'] }),
+      }),
+    ),
+  );
 });

@@ -18,12 +18,12 @@
  */
 import {
   QueryFormData,
+  PersonalChartSort,
+  PersonalSortOrder,
   DataRecord,
   SetDataMaskHook,
   DataRecordValue,
   JsonObject,
-  TimeFormatter,
-  NumberFormatter,
   QueryFormMetric,
   QueryFormColumn,
   TimeGranularity,
@@ -31,6 +31,8 @@ import {
   Currency,
 } from '@superset-ui/core';
 import { ColorFormatters } from '@superset-ui/chart-controls';
+import type { PivotNumberFormatRule } from './utils/numberFormatRules';
+import type { PivotRatioComponentLabels } from './plugin/pivotRatioMetrics';
 
 export interface PivotTableStylesProps {
   height: number;
@@ -41,14 +43,13 @@ export interface PivotTableStylesProps {
 export type FilterType = Record<string, DataRecordValue>;
 export type SelectedFiltersType = Record<string, DataRecordValue[]>;
 
-export type DateFormatter =
-  | TimeFormatter
-  | NumberFormatter
-  | ((value: DataRecordValue) => string);
+export type DateFormatter = (value: unknown) => string;
 export enum MetricsLayoutEnum {
   ROWS = 'ROWS',
   COLUMNS = 'COLUMNS',
 }
+
+export const PIVOT_CHINESE_WEEKDAY_DATE_FORMAT = '%Y-%m-%d（%a）';
 
 interface PivotTableCustomizeProps {
   groupbyRows: QueryFormColumn[];
@@ -76,6 +77,12 @@ interface PivotTableCustomizeProps {
   verboseMap: JsonObject;
   columnFormats: JsonObject;
   currencyFormats: Record<string, Currency>;
+  metricAggregateFunctions: Record<string, string>;
+  metricRatioComponents?: Record<string, PivotRatioComponentLabels>;
+  calendarTimeColumn?: string;
+  customPeriodComparison?: boolean;
+  customPeriodComparisonLabel?: string;
+  customPeriodTemporalDimensions?: string[];
   metricsLayout?: MetricsLayoutEnum;
   metricColorFormatters: ColorFormatters;
   dateFormatters: Record<string, DateFormatter | undefined>;
@@ -90,11 +97,26 @@ interface PivotTableCustomizeProps {
   time_grain_sqla?: TimeGranularity;
   granularity_sqla?: string;
   allowRenderHtml?: boolean;
+  pivotNumberFormatRules?: PivotNumberFormatRule[];
+  pivotNullValue?: string;
+  dimensionLabelOverrides?: Record<string, string>;
+  frozenColumnCount?: number;
+  frozenColumnKey?: string | null;
+  personalSort?: PersonalChartSort | null;
+  personalSortEnabled?: boolean;
+  personalSortOrder?: PersonalSortOrder;
+  ownState?: JsonObject;
+  freezeMetricIds?: Record<string, string>;
 }
 
 export type PivotTableQueryFormData = QueryFormData &
   PivotTableStylesProps &
   PivotTableCustomizeProps;
+
+export type PivotTotals = Pick<
+  PivotTableCustomizeProps,
+  'rowSubTotals' | 'colSubTotals' | 'rowTotals' | 'colTotals'
+>;
 
 export type PivotTableProps = PivotTableStylesProps &
   PivotTableCustomizeProps & {

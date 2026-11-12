@@ -40,6 +40,11 @@ import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import Owner from 'src/types/Owner';
 import Role from 'src/types/Role';
 import { TagType } from 'src/components/Tag/TagType';
+import type {
+  PersonalChartLayout,
+  PersonalChartTemplateSelection,
+  PersonalChartTemplate,
+} from './actions/personalChartLayout';
 import { ChartState } from '../explore/types';
 import { AutoRefreshStatus } from './types/autoRefresh';
 
@@ -112,6 +117,10 @@ export type DashboardLayoutState = {
   present: DashboardLayout;
   future: DashboardLayout[];
 };
+export type DashboardChartControls = {
+  timeCompareEnabled: boolean;
+  showValueEnabled: boolean;
+};
 export type DashboardState = {
   preselectNativeFilters?: JsonObject;
   editMode: boolean;
@@ -166,6 +175,14 @@ export type DashboardState = {
   isStarred?: boolean;
   lastRefreshTime?: number;
   tabActivationTimes?: Record<string, number>;
+  personalChartLayouts?: Record<string, PersonalChartLayout>;
+  personalChartTemplates?: Record<string, PersonalChartTemplate[]>;
+  personalChartTemplateActiveSlots?: Record<
+    string,
+    PersonalChartTemplateSelection
+  >;
+  dashboardPivotLayout?: PersonalChartLayout | null;
+  dashboardChartControls?: DashboardChartControls;
 };
 export type DashboardInfo = {
   id: number;
@@ -393,4 +410,5 @@ export enum MenuKeys {
   ManageEmailReports = 'manage_email_reports',
   ExportPivotXlsx = 'export_pivot_xlsx',
   EmbedCode = 'embed_code',
+  CustomizePivotColumns = 'customize_pivot_columns',
 }

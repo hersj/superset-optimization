@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache, partial
 from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
 
@@ -32,7 +32,7 @@ from jinja2 import DebugUndefined, Environment, TemplateSyntaxError, UndefinedEr
 from jinja2.exceptions import SecurityError
 from jinja2.sandbox import SandboxedEnvironment
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.sql.expression import bindparam
+from sqlalchemy.sql.expression import bindparam, false, or_
 from sqlalchemy.types import String
 
 from superset import security_manager
@@ -41,6 +41,7 @@ from superset.common.utils.time_range_utils import get_since_until_from_time_ran
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    QueryObjectValidationError,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
@@ -57,6 +58,7 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
+from superset.utils.selected_time_ranges import parse_selected_time_ranges
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -141,6 +143,8 @@ class ExtraCache:
         database: Database | None = None,
         dialect: Dialect | None = None,
         table: SqlaTable | None = None,
+        query_filters: list[dict[str, Any]] | None = None,
+        time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ):
         self.extra_cache_keys = extra_cache_keys
         self.applied_filters = applied_filters if applied_filters is not None else []
@@ -148,6 +152,10 @@ class ExtraCache:
         self.database = database
         self.dialect = dialect
         self.table = table
+        self.query_filters = query_filters or []
+        self.time_filter_overrides = (
+            time_filter_overrides if time_filter_overrides is not None else {}
+        )
 
     def current_user_id(self, add_to_cache_keys: bool = True) -> int | None:
         """
@@ -447,14 +455,16 @@ class ExtraCache:
         return filters
 
     # pylint: disable=too-many-arguments
-    def get_time_filter(
+    def get_time_filter(  # noqa: C901
         self,
         column: str | None = None,
         default: str | None = None,
         target_type: str | None = None,
         strftime: str | None = None,
         remove_filter: bool = False,
-    ) -> TimeFilter:
+        as_predicate: bool = False,
+        require_bounded: bool = False,
+    ) -> TimeFilter | str:
         """Get the time filter with appropriate formatting,
         either for a specific column, or whichever time range is being emitted
         from a dashboard.
@@ -474,39 +484,113 @@ class ExtraCache:
             removing it from the outer query. Useful when a filter should
             only apply to the inner query.
         :return: The corresponding time filter.
+
+        点选必须使用 as_predicate=True 返回完整 SQL 条件，在内层聚合前应用；
+        单一 from/to 无法表达区间并集，旧式调用遇到数组明确拒绝，禁止取包络。
+        谓词模式只接受数据集真实时间列，沿用 SQLAlchemy 引用和日期字面量；
+        空数组恒假，非法输入失败。点选即使 remove_filter=True 也保留外层
+        精确约束作为安全兜底，不允许模板误用扩大结果。连续模式保持原有语义。
         """
         # pylint: disable=import-outside-toplevel
         from superset.views.utils import get_form_data
 
-        form_data, _ = get_form_data()
+        form_data, _unused = get_form_data()
         convert_legacy_filters_into_adhoc(form_data)
         merge_extra_filters(form_data)
         time_range = form_data.get("time_range")
+        flt = None
         if column:
             flt: AdhocFilterClause | None = next(
                 (
                     flt
-                    for flt in form_data.get("adhoc_filters", [])
-                    if flt["operator"] == FilterOperator.TEMPORAL_RANGE
+                    for flt in sorted(
+                        form_data.get("adhoc_filters", []),
+                        key=lambda candidate: candidate.get("comparator") == NO_TIME_RANGE,
+                    )
+                    if flt.get("operator") == FilterOperator.TEMPORAL_RANGE
                     and flt["subject"] == column
+                    and (not require_bounded or flt["comparator"] != NO_TIME_RANGE)
                 ),
                 None,
             )
             if flt:
-                if remove_filter:
-                    if column not in self.removed_filters:
-                        self.removed_filters.append(column)
-                if column not in self.applied_filters:
-                    self.applied_filters.append(column)
-
-                time_range = cast(str, flt["comparator"])
+                time_range = flt["comparator"]
                 if not target_type and self.table:
                     target_type = self.table.columns_types.get(column)
 
-        time_range = time_range or NO_TIME_RANGE
+        is_point_range = isinstance(time_range, list)
+        if is_point_range and not as_predicate:
+            raise SupersetTemplateException(
+                "Selected time ranges require get_time_filter(..., as_predicate=True)"
+            )
+        if (
+            not is_point_range
+            and time_range is not None
+            and not isinstance(time_range, str)
+        ):
+            raise SupersetTemplateException(
+                "Time range must be a string or selected ranges"
+            )
+        if not is_point_range:
+            time_range = time_range or NO_TIME_RANGE
         if time_range == NO_TIME_RANGE and default:
             time_range = default
+        if as_predicate:
+            time_col = (
+                next(
+                    (
+                        col
+                        for col in self.table.columns
+                        if col.column_name == column and col.is_dttm
+                    ),
+                    None,
+                )
+                if self.table
+                else None
+            )
+            if (
+                time_col is None
+                or self.database is None
+                or strftime
+                or target_type not in (None, self.table.columns_types.get(column))
+            ):
+                raise SupersetTemplateException(
+                    "Time predicate requires a dataset time column "
+                    "without format/type overrides"
+                )
+            try:
+                ranges = (
+                    parse_selected_time_ranges(time_range)
+                    if is_point_range
+                    else [get_since_until_from_time_range(time_range)]
+                )
+            except ValueError as ex:
+                raise SupersetTemplateException(str(ex)) from ex
+            if require_bounded and any(start is None or end is None for start, end in ranges):
+                raise QueryObjectValidationError(
+                    _("Please select both a start date and an end date.")
+                )
+            if flt:
+                if column not in self.applied_filters:
+                    self.applied_filters.append(column)
+                if (
+                    remove_filter
+                    and not is_point_range
+                    and column not in self.removed_filters
+                ):
+                    self.removed_filters.append(column)
+            return self._compile_time_ranges(time_col, ranges)
+
         from_expr, to_expr = get_since_until_from_time_range(time_range)
+        if require_bounded and (from_expr is None or to_expr is None):
+            raise QueryObjectValidationError(
+                _("Please select both a start date and an end date.")
+            )
+        if flt:
+            if remove_filter and column not in self.removed_filters:
+                self.removed_filters.append(column)
+            if column not in self.applied_filters:
+                self.applied_filters.append(column)
 
         def _format_dttm(dttm: datetime | None) -> str | None:
             if strftime and dttm:
@@ -522,6 +606,71 @@ class ExtraCache:
             to_expr=_format_dttm(to_expr),
             time_range=time_range,
         )
+
+    def _compile_time_ranges(self, time_col: Any, ranges: Any) -> str:
+        predicate = or_(
+            false(),
+            *(
+                self.table.get_time_filter(time_col, start, end)
+                for start, end in ranges
+            ),
+        )
+        dialect = self.dialect or cast("Database", self.database).get_dialect()
+        sql = str(
+            predicate.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+        )
+        if dialect.identifier_preparer._double_percents:
+            sql = sql.replace("%%", "%")
+        return f"({sql})"
+
+    def get_selected_day_comparison(self, column: str) -> dict[str, Any] | None:
+        """Compare selected days with the equally long period before the first day.
+
+        Only this explicit comparison expands the outer time predicate to include
+        history; the current predicate keeps selection gaps out of the numerator.
+        Other filters and RLS remain in the normal query path. Continuous filters
+        return None so existing continuous comparison SQL can remain unchanged.
+        """
+        values = [
+            flt["val"]
+            for flt in self.query_filters
+            if flt.get("col") == column
+            and flt.get("op") == FilterOperator.TEMPORAL_RANGE
+            and isinstance(flt.get("val"), list)
+        ]
+        if not values:
+            return None
+        time_col = (
+            next(
+                (
+                    col
+                    for col in self.table.columns
+                    if col.column_name == column and col.is_dttm
+                ),
+                None,
+            )
+            if self.table
+            else None
+        )
+        if time_col is None or self.database is None:
+            raise SupersetTemplateException("Comparison requires a dataset time column")
+        try:
+            ranges = parse_selected_time_ranges(values[0])
+            if any(parse_selected_time_ranges(value) != ranges for value in values[1:]):
+                raise ValueError("Comparison requires matching selected time ranges")
+        except ValueError as ex:
+            raise SupersetTemplateException(str(ex)) from ex
+        days = sum((end - start).days for start, end in ranges)
+        previous = (
+            [(ranges[0][0] - timedelta(days=days), ranges[0][0])] if ranges else []
+        )
+        result = {
+            "days": days,
+            "current": self._compile_time_ranges(time_col, ranges),
+            "previous": self._compile_time_ranges(time_col, previous),
+        }
+        self.time_filter_overrides[column] = ranges + previous
+        return result
 
 
 def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -666,6 +815,7 @@ class BaseTemplateProcessor:
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
+        time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] | None = None,
         **kwargs: Any,
     ) -> None:
         self._database = database
@@ -679,6 +829,7 @@ class BaseTemplateProcessor:
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters
         self._removed_filters = removed_filters
+        self._time_filter_overrides = time_filter_overrides
         self._context: dict[str, Any] = {}
         self.env: Environment = SandboxedEnvironment(undefined=DebugUndefined)
         self.set_context(**kwargs)
@@ -808,6 +959,8 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
             database=self._database,
             dialect=self._database.get_dialect(),
             table=self._table,
+            query_filters=self._context.get("filter"),
+            time_filter_overrides=self._time_filter_overrides,
         )
 
         from_dttm = (
@@ -846,6 +999,9 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
                 "get_filters": partial(safe_proxy, extra_cache.get_filters),
                 "dataset": partial(safe_proxy, dataset_macro_with_context),
                 "get_time_filter": partial(safe_proxy, extra_cache.get_time_filter),
+                "get_selected_day_comparison": partial(
+                    safe_proxy, extra_cache.get_selected_day_comparison
+                ),
             }
         )
 

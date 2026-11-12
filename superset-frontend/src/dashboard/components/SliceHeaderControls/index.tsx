@@ -26,6 +26,7 @@ import {
   RefObject,
 } from 'react';
 
+import { isEqual } from 'lodash';
 import { RouteComponentProps, useHistory } from 'react-router-dom';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
@@ -41,6 +42,10 @@ import {
 import { css, useTheme, styled } from '@apache-superset/core/theme';
 import { useSelector } from 'react-redux';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
+import type {
+  PersonalChartLayout,
+  PersonalChartTemplateSelection,
+} from 'src/dashboard/actions/personalChartLayout';
 import {
   NoAnimationDropdown,
   Tooltip,
@@ -64,6 +69,7 @@ import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFil
 import { ViewResultsModalTrigger } from './ViewResultsModalTrigger';
 import { Global } from '@emotion/react';
 import { fullscreenStyles } from './Styles';
+import PivotMetricLayoutModal from './PivotMetricLayoutModal';
 
 const RefreshTooltip = styled.div`
   ${({ theme }) => css`
@@ -143,6 +149,27 @@ export interface SliceHeaderControlsProps {
   supersetCanCSV?: boolean;
 
   crossFiltersEnabled?: boolean;
+  personalChartLayout?: PersonalChartLayout;
+  dashboardPivotLayout?: PersonalChartLayout | null;
+  personalChartTemplates?: import('src/dashboard/actions/personalChartLayout').PersonalChartTemplate[];
+  legacyChartTemplates?: import('src/dashboard/actions/personalChartLayout').PersonalChartTemplate[];
+  personalChartTemplateActiveSlot?: PersonalChartTemplateSelection;
+  onApplyPersonalChartLayout?: (
+    layout: PersonalChartLayout | null,
+    slot: 1 | 2 | 3 | null,
+  ) => Promise<void> | void;
+  onSavePersonalChartTemplate?: (
+    slot: 1 | 2 | 3,
+    name: string,
+    layout: PersonalChartLayout,
+  ) => Promise<void> | void;
+  onSetPersonalChartTemplateDefault?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  onSaveDashboardPivotLayout?: (
+    layout: PersonalChartLayout,
+  ) => Promise<void> | void;
+  onDisableDashboardPivotLayout?: () => Promise<void> | void;
+  onDeletePersonalChartTemplate?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  isSavingPersonalChartLayout?: boolean;
 }
 type SliceHeaderControlsPropsWithRouter = SliceHeaderControlsProps &
   RouteComponentProps;
@@ -164,6 +191,8 @@ const SliceHeaderControls = (
   props: SliceHeaderControlsPropsWithRouter | SliceHeaderControlsProps,
 ) => {
   const [drillModalIsOpen, setDrillModalIsOpen] = useState(false);
+  const [showPivotMetricLayoutModal, setShowPivotMetricLayoutModal] =
+    useState(false);
   // setting openKeys undefined falls back to uncontrolled behaviour
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [openScopingModal, scopingModal] = useCrossFiltersScopingModal(
@@ -268,6 +297,31 @@ const SliceHeaderControls = (
           history.push(props.exploreUrl);
         }
         break;
+      case 'duplicate_chart': {
+        /*
+         * 功能审计（可重写规格）：从看板复制图表
+         * - 功能目的与触发方式：有图表编辑权限的用户在图表“更多”菜单点击“复制图表”。
+         * - 输入契约：使用当前图表的 exploreUrl；该 URL 必须保留原图表、看板上下文和筛选参数。
+         * - 输出契约：打开原图表的探索页并显示另存为弹窗，原图表不被修改。
+         * - 处理流程：追加 duplicate_chart=1 标记；普通打开使用当前窗口，Ctrl/Cmd 点击使用新窗口。
+         * - 业务规则：复制始终走既有 Save as 创建流程，不能走覆盖保存；用户确认保存前不创建新图表。
+         * - 状态与副作用：仅改变浏览器导航状态；最终保存复用既有创建图表接口和权限校验。
+         * - 外部依赖：依赖探索页、SaveModal 和现有 chart create API。
+         * - 异常与边界：URL 无查询参数时仍可追加标记；取消弹窗或保存失败不影响原图表。
+         * - 不变量与约束：不新增数据库字段、接口或持久化状态，不绕过现有权限。
+         * - 验证方式：菜单测试断言追加标记；SaveModal 测试断言强制 saveas 和副本名称。
+         */
+        const duplicateUrl = new URL(props.exploreUrl, window.location.origin);
+        duplicateUrl.searchParams.set('duplicate_chart', '1');
+        const targetUrl = `${duplicateUrl.pathname}${duplicateUrl.search}${duplicateUrl.hash}`;
+        if (domEvent.metaKey || domEvent.ctrlKey) {
+          domEvent.preventDefault();
+          window.open(targetUrl, '_blank');
+        } else {
+          history.push(targetUrl);
+        }
+        break;
+      }
       case MenuKeys.ExportCsv:
         // eslint-disable-next-line no-unused-expressions
         props.exportCSV?.(props.slice.slice_id);
@@ -337,6 +391,10 @@ const SliceHeaderControls = (
         openScopingModal();
         break;
       }
+      case MenuKeys.CustomizePivotColumns: {
+        setShowPivotMetricLayoutModal(true);
+        break;
+      }
       case MenuKeys.ViewResults: {
         if (resultsMenuRef.current && !resultsMenuRef.current.showModal) {
           resultsMenuRef.current.open(domEvent);
@@ -374,6 +432,64 @@ const SliceHeaderControls = (
   } = props;
   const isTable = slice.viz_type === VizType.Table;
   const isPivotTable = slice.viz_type === VizType.PivotTable;
+  const canCustomizePivotColumns = isPivotTable;
+  /*
+   * 功能审计（可重写规格）：透视表标题栏个人列模板快捷切换
+   * - 功能目的与触发方式：仅在 pivot_table_v2 图表标题栏提供当前用户模板的可见选择入口。
+   * - 输入契约：模板、激活 slot 和应用回调均来自当前 dashboard/chart 的既有 Redux 状态与回调。
+   * - 输出契约：选择模板或系统默认会保存当前用户的当前图表布局，不写共享看板配置。
+   * - 处理流程：显示当前激活模板；菜单选择精确模板 slot 或系统默认后调用既有 onApply 回调。
+   * - 业务规则：切换只保存当前图表快照，不修改模板内容或其他图表。
+   * - 状态与副作用：应用回调持久化成功后更新显示，失败保留旧布局并提示错误。
+   * - 异常与边界：无模板时仍可选择系统默认；非透视图不渲染入口。
+   * - 验证方式：SliceHeaderControls 组件测试覆盖显示当前模板和切换另一模板。
+   */
+  const personalChartTemplates = props.personalChartTemplates || [];
+  const activePersonalChartTemplate = personalChartTemplates.find(
+    template =>
+      template.slot === props.personalChartTemplateActiveSlot &&
+      isEqual(
+        { frozen_column_count: 0, ...template.layout },
+        { frozen_column_count: 0, ...props.personalChartLayout },
+      ),
+  );
+  const activePersonalChartTemplateName = props.dashboardPivotLayout
+    ? t('本看板共享')
+    : activePersonalChartTemplate?.name ||
+      (props.personalChartTemplateActiveSlot === 'system-default' ||
+      !props.personalChartLayout
+        ? t('系统默认')
+        : t('自定义布局'));
+  const personalTemplateMenuItems: MenuItem[] = props.dashboardPivotLayout
+    ? [{ key: 'dashboard-shared', label: t('本看板共享（在自定义列中停用）') }]
+    : [
+        { key: 'system-default', label: t('系统默认') },
+        ...personalChartTemplates.map(template => ({
+          key: ['personal-template', template.slot].join('-'),
+          label: template.name,
+        })),
+      ];
+  const applyPersonalTemplate = async (key: Key) => {
+    if (props.dashboardPivotLayout) return;
+    try {
+      if (key === 'system-default') {
+        await props.onApplyPersonalChartLayout?.(null, null);
+        return;
+      }
+      const template = personalChartTemplates.find(
+        item => ['personal-template', item.slot].join('-') === key,
+      );
+      if (template) {
+        await props.onApplyPersonalChartLayout?.(
+          template.layout,
+          template.slot,
+        );
+      }
+    } catch {
+      // The owning chart displays the save error and retains the previous layout.
+    }
+  };
+
   const cachedWhen = (cachedDttm || []).map(itemCachedDttm =>
     (extendedDayjs.utc(itemCachedDttm) as any).fromNow(),
   );
@@ -460,6 +576,10 @@ const SliceHeaderControls = (
       ),
       'data-test-edit-chart-name': slice.slice_name,
     } as any);
+    newMenuItems.push({
+      key: 'duplicate_chart',
+      label: t('复制图表'),
+    });
   }
 
   if (canEditCrossFilters) {
@@ -470,6 +590,14 @@ const SliceHeaderControls = (
   }
 
   if (canExplore || canEditCrossFilters) {
+    newMenuItems.push({ type: 'divider' });
+  }
+
+  if (canCustomizePivotColumns) {
+    newMenuItems.push({
+      key: MenuKeys.CustomizePivotColumns,
+      label: t('Customize columns'),
+    });
     newMenuItems.push({ type: 'divider' });
   }
 
@@ -641,6 +769,43 @@ const SliceHeaderControls = (
           }}
         />
       )}
+      {canCustomizePivotColumns && (
+        <NoAnimationDropdown
+          popupRender={() => (
+            <Menu
+              selectable
+              selectedKeys={[
+                props.dashboardPivotLayout
+                  ? 'dashboard-shared'
+                  : activePersonalChartTemplate
+                    ? [
+                        'personal-template',
+                        activePersonalChartTemplate.slot,
+                      ].join('-')
+                    : 'system-default',
+              ]}
+              onClick={({ key }) => applyPersonalTemplate(key)}
+              items={personalTemplateMenuItems}
+            />
+          )}
+          overlayStyle={dropdownOverlayStyle}
+          trigger={['click']}
+          placement="bottomRight"
+        >
+          <Button
+            buttonStyle="link"
+            aria-label={t('列模板：%(template)s', {
+              template: activePersonalChartTemplateName,
+            })}
+            title={activePersonalChartTemplateName}
+            disabled={props.isSavingPersonalChartLayout}
+          >
+            {t('列模板：%(template)s', {
+              template: activePersonalChartTemplateName,
+            })}
+          </Button>
+        </NoAnimationDropdown>
+      )}
       <NoAnimationDropdown
         popupRender={() => (
           <Menu
@@ -680,6 +845,40 @@ const SliceHeaderControls = (
         showModal={drillModalIsOpen}
         dataset={datasetWithVerboseMap}
       />
+
+      {canCustomizePivotColumns && (
+        <PivotMetricLayoutModal
+          show={showPivotMetricLayoutModal}
+          chartId={slice.slice_id}
+          metrics={props.formData.metrics || []}
+          initialLayout={props.personalChartLayout}
+          dashboardSharedLayout={props.dashboardPivotLayout}
+          templates={props.personalChartTemplates || []}
+          legacyTemplates={props.legacyChartTemplates || []}
+          activeSlot={
+            typeof props.personalChartTemplateActiveSlot === 'number'
+              ? props.personalChartTemplateActiveSlot
+              : null
+          }
+          isSaving={props.isSavingPersonalChartLayout}
+          onHide={() => setShowPivotMetricLayoutModal(false)}
+          onApply={(layout, slot) =>
+            props.onApplyPersonalChartLayout?.(layout, slot)
+          }
+          onSaveTemplate={(slot, name, layout) =>
+            props.onSavePersonalChartTemplate?.(slot, name, layout)
+          }
+          onSaveDashboardLayout={layout =>
+            props.onSaveDashboardPivotLayout?.(layout)
+          }
+          onDisableDashboardLayout={() =>
+            props.onDisableDashboardPivotLayout?.()
+          }
+          onSetDefault={slot => props.onSetPersonalChartTemplateDefault?.(slot)}
+          onDeleteTemplate={slot => props.onDeletePersonalChartTemplate?.(slot)}
+        />
+      )}
+
       {canEditCrossFilters && scopingModal}
       {isFullSize && <Global styles={fullscreenStyles(theme)} />}
     </>

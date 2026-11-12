@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { applyComparisonStyles } from '../utils/comparisonStyles';
 import {
   useRef,
   useEffect,
@@ -28,9 +29,16 @@ import {
   useState,
 } from 'react';
 import { useSelector } from 'react-redux';
+import { t } from '@apache-superset/core/translation';
 
 import { styled, useTheme } from '@apache-superset/core/theme';
-import { use, init, EChartsType, registerLocale } from 'echarts/core';
+import {
+  use,
+  init,
+  EChartsType,
+  EChartsCoreOption,
+  registerLocale,
+} from 'echarts/core';
 import {
   SankeyChart,
   PieChart,
@@ -48,7 +56,7 @@ import {
   SunburstChart,
   CustomChart,
 } from 'echarts/charts';
-import { CanvasRenderer } from 'echarts/renderers';
+import { CanvasRenderer, SVGRenderer } from 'echarts/renderers';
 import {
   TooltipComponent,
   TitleComponent,
@@ -66,10 +74,18 @@ import { LabelLayout } from 'echarts/features';
 import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
+import {
+  getScrollableChartHeight,
+  persistSkuScroll,
+  restoreSkuScroll,
+  persistMatrixViewport,
+  restoreMatrixViewport,
+} from '../utils/matrixViewport';
 
 // Define this interface here to avoid creating a dependency back to superset-frontend,
 // TODO: to move the type to @superset-ui/core
 interface ExplorePageState {
+  user?: { userId?: number };
   common?: {
     locale?: string;
   };
@@ -86,6 +102,7 @@ const Styles = styled.div<EchartsStylesProps>`
 // eslint-disable-next-line react-hooks/rules-of-hooks -- This is ECharts' use function, not a React hook
 use([
   CanvasRenderer,
+  SVGRenderer,
   BarChart,
   BoxplotChart,
   CustomChart,
@@ -135,11 +152,22 @@ function Echart(
     selectedValues = {},
     refs,
     vizType,
+    dataZoomStorageKey,
+    minCategoryHeight,
+    comparisonGroups,
   }: EchartsProps,
   ref: Ref<EchartsHandler>,
 ) {
   const theme = useTheme();
   const divRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollOptions = useRef(echartOptions);
+  const scrollReady = useRef(false);
+  const [contentHeight, setContentHeight] = useState(height);
+  const chartHeight = minCategoryHeight
+    ? Math.max(height, contentHeight)
+    : height;
+  const chartWidth = minCategoryHeight ? Math.max(1, width - 16) : width;
   if (refs) {
     // eslint-disable-next-line no-param-reassign
     refs.divRef = divRef;
@@ -159,6 +187,11 @@ function Echart(
   const locale = useSelector(
     (state: ExplorePageState) => state?.common?.locale ?? DEFAULT_LOCALE,
   ).toUpperCase();
+  const userId = useSelector((state: ExplorePageState) => state.user?.userId);
+  const viewportKey =
+    userId && dataZoomStorageKey
+      ? `echarts__matrix_viewport:${JSON.stringify([userId, dataZoomStorageKey])}`
+      : undefined;
   const isDashboardRefreshing = useSelector((state: ExplorePageState) =>
     Boolean(state?.dashboardState?.isRefreshing),
   );
@@ -179,13 +212,16 @@ function Echart(
       }
       if (!divRef.current) return;
       if (!chartRef.current) {
-        chartRef.current = init(divRef.current, null, { locale });
+        chartRef.current = init(divRef.current, null, {
+          locale,
+          // SVG avoids browser canvas dimension limits for long SKU lists.
+          renderer: minCategoryHeight ? 'svg' : 'canvas',
+        });
       }
       // did mount
-      handleSizeChange({ width, height });
       setDidMount(true);
     });
-  }, [locale, width, height, handleSizeChange]);
+  }, [locale, minCategoryHeight]);
 
   useEffect(() => {
     if (didMount) {
@@ -272,17 +308,78 @@ function Echart(
         animationOverride,
       );
 
+      const resizeRows = (options: EChartsCoreOption) => {
+        if (minCategoryHeight) {
+          const nextHeight = getScrollableChartHeight(
+            options,
+            height,
+            minCategoryHeight,
+          );
+          scrollReady.current = false;
+          scrollOptions.current = options;
+          setContentHeight(nextHeight);
+          chartRef.current?.resize({ width: chartWidth, height: nextHeight });
+        }
+      };
+      const persistViewport = () => {
+        if (chartRef.current) {
+          const options = chartRef.current.getOption();
+          if (viewportKey) persistMatrixViewport(options, viewportKey);
+          resizeRows(options);
+        }
+      };
+      if (viewportKey || minCategoryHeight)
+        chartRef.current?.on('datazoom', persistViewport);
+
       const notMerge = !isDashboardRefreshing;
       chartRef.current?.dispatchAction({ type: 'hideTip' });
-      chartRef.current?.setOption(themedEchartOptions, {
+      /*
+       * 功能审计（可重写规格）：看板刷新时 ECharts 选项替换
+       * - 功能目的与触发方式：看板右上角显示开关或筛选器触发查询刷新时，更新图表数据、图例和展示参数，同时保留 ChartRenderer 提供的用户图例状态。
+       * - 输入契约：themedEchartOptions 是当前查询转换后的完整 ECharts 选项；isDashboardRefreshing 表示看板是否处于批量刷新状态。
+       * - 输出契约：非刷新使用完整替换；刷新使用同步合并但替换 series 和 legend 两个组件，使本轮真实系列、图例项和 selected 映射完整生效。
+       * - 处理流程：刷新时先隐藏提示框，再以 replaceMerge 替换数据和图例；非刷新保持原有 notMerge 完整替换路径。
+       * - 业务规则：legend.selected 只来自当前图表的 legendState 转换结果；不能让 ECharts 上一轮的 legend.data 或 selected 合并覆盖当前图例选择。
+       * - 状态与副作用：只改变当前 ECharts 实例；不写 Redux、看板配置或数据库；矩阵柱图仅在真实 datazoom 事件中记录当前用户的私有视窗，设置选项前恢复。
+       * - 外部依赖：依赖 ECharts setOption、ChartRenderer 的 legendState 和看板刷新标记；其他图表继续使用相同刷新策略。
+       * - 异常与边界：空 legend 或无系列时按当前选项替换；非看板刷新、探索页渲染和无图例图表不改变原有行为。
+       * - 不变量与约束：切换数字显示或时间对比不得恢复旧图例；series、legend、tooltip、颜色和注释配置必须来自同一轮选项。
+       * - 验证方式：Echart.test.tsx 断言刷新 setOption 同时 replaceMerge series/legend；标准和混合时序 transform 测试覆盖状态映射。
+       */
+      const restoredOptions = restoreMatrixViewport(
+        applyComparisonStyles(
+          themedEchartOptions,
+          comparisonGroups,
+          echartOptions,
+          theme.colorBgContainer,
+        ),
+        viewportKey,
+      );
+      resizeRows(restoredOptions);
+      chartRef.current?.setOption(restoredOptions, {
         notMerge,
-        replaceMerge: notMerge ? undefined : ['series'],
-        // lazyUpdate defers render, causing tooltip crashes on stale shapes (#39247)
+        replaceMerge: notMerge ? undefined : ['series', 'legend'],
         lazyUpdate: false,
       });
+      return () => {
+        if (viewportKey || minCategoryHeight)
+          chartRef.current?.off('datazoom', persistViewport);
+      };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isDashboardRefreshing intentionally excluded to prevent extra setOption calls
-  }, [didMount, echartOptions, eventHandlers, zrEventHandlers, theme, vizType]);
+  }, [
+    didMount,
+    echartOptions,
+    comparisonGroups,
+    eventHandlers,
+    zrEventHandlers,
+    theme,
+    vizType,
+    viewportKey,
+    minCategoryHeight,
+    height,
+    chartWidth,
+  ]);
 
   // Clear tooltip on refresh start to avoid stale content (#39247)
   useEffect(() => {
@@ -316,10 +413,65 @@ function Echart(
   }, [currentSelection]);
 
   useLayoutEffect(() => {
-    handleSizeChange({ width, height });
-  }, [width, height, handleSizeChange]);
+    handleSizeChange({ width: chartWidth, height: chartHeight });
+  }, [chartWidth, chartHeight, didMount, handleSizeChange]);
 
-  return <Styles ref={divRef} height={height} width={width} />;
+  useEffect(() => {
+    if (!minCategoryHeight || !scrollRef.current || !didMount) return;
+    // Ignore the temporary viewport-sized chart during mount or density changes.
+    const expectedHeight = getScrollableChartHeight(
+      scrollOptions.current,
+      height,
+      minCategoryHeight,
+    );
+    if (chartHeight !== expectedHeight) return;
+    scrollRef.current.scrollTop = restoreSkuScroll(
+      scrollOptions.current,
+      chartHeight,
+      height,
+      viewportKey,
+    );
+    scrollReady.current = true;
+  }, [
+    viewportKey,
+    minCategoryHeight,
+    chartHeight,
+    height,
+    didMount,
+    echartOptions,
+  ]);
+
+  const chart = <Styles ref={divRef} height={chartHeight} width={chartWidth} />;
+  return minCategoryHeight ? (
+    <div
+      ref={scrollRef}
+      role="region"
+      aria-label={t('图表滚动区域')}
+      tabIndex={0}
+      style={{
+        height,
+        width,
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        scrollbarGutter: 'stable',
+        overscrollBehavior: 'contain',
+      }}
+      onScroll={() => {
+        if (viewportKey && scrollRef.current && scrollReady.current) {
+          persistSkuScroll(
+            scrollOptions.current,
+            chartHeight,
+            scrollRef.current.scrollTop,
+            viewportKey,
+          );
+        }
+      }}
+    >
+      {chart}
+    </div>
+  ) : (
+    chart
+  );
 }
 
 export default forwardRef(Echart);

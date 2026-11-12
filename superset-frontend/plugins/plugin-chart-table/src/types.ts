@@ -20,6 +20,7 @@ import {
   TimeGranularity,
   QueryFormMetric,
   ChartProps,
+  CustomPeriodComparison,
   DataRecord,
   DataRecordFilters,
   QueryMode,
@@ -27,6 +28,8 @@ import {
   QueryFormData,
   SetDataMaskHook,
   ContextMenuFilters,
+  PersonalChartSort,
+  JsonObject,
 } from '@superset-ui/core';
 import type {
   BasicColorFormatterType,
@@ -82,6 +85,12 @@ export interface TableChartProps extends ChartProps {
 }
 
 export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
+  personalSort?: PersonalChartSort | null;
+  personalSortEnabled?: boolean;
+  sortFields?: Record<string, Pick<PersonalChartSort, 'mode' | 'field'>>;
+  ownState?: JsonObject;
+  frozenColumns?: number;
+  onFrozenColumnsChange?: (count: number) => void;
   timeGrain?: TimeGranularity;
   height: number;
   width: number;
@@ -116,6 +125,7 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
     filters?: ContextMenuFilters,
   ) => void;
   isUsingTimeComparison?: boolean;
+  customPeriodComparison?: CustomPeriodComparison;
   basicColorFormatters?: { [Key: string]: BasicColorFormatterType }[];
   basicColorColumnFormatters?: { [Key: string]: BasicColorFormatterType }[];
   startDateOffset?: string;

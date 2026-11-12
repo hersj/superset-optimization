@@ -1,0 +1,40 @@
+services:
+  cache:
+    image: redis:7
+    hostname: superset-upgrade-610-cache
+    command: [redis-server, --maxmemory, 48mb, --maxmemory-policy, allkeys-lru, --save, "", --appendonly, "no"]
+    mem_limit: 96m
+    cpus: 0.2
+    networks:
+      superset:
+        aliases: [superset-upgrade-610-cache]
+    restart: unless-stopped
+  web:
+    image: ${UPGRADE_IMAGE:?Set the verified immutable upgrade image}
+    env_file: preview.env
+    environment:
+      DATABASE_DB: superset_upgrade_610_20261112
+      REDIS_HOST: superset-upgrade-610-cache
+      REDIS_CELERY_DB: "0"
+      REDIS_RESULTS_DB: "1"
+      SUPERSET_CONFIG_PATH: /app/docker/upgrade-preview/preview_config.py
+      SELLERFOX_ORIGINAL_CONFIG_PATH: /app/docker/pythonpath_dev/superset_config.py
+      SERVER_WORKER_AMOUNT: "1"
+      SERVER_THREADS_AMOUNT: "4"
+      GUNICORN_TIMEOUT: "120"
+    ports: ["18088:8088"]
+    volumes:
+      - home:/app/superset_home
+      - /superset/releases/operator-erp-line-20260908/deploy/operator_registration_config.py:/app/operator-registration/operator_registration_config.py:ro
+      - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
+    mem_limit: 2g
+    cpus: 1.0
+    networks: [superset]
+    depends_on: [cache]
+    restart: unless-stopped
+volumes:
+  home:
+networks:
+  superset:
+    external: true
+    name: superset_default

@@ -17,24 +17,49 @@
  * under the License.
  */
 import cx from 'classnames';
+import { updateDataMask } from 'src/dataMask/actions';
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useMemo,
-  useState,
-  memo,
-  RefObject,
-} from 'react';
-import type { ChartCustomization, JsonObject } from '@superset-ui/core';
+  updatePersonalChartViewport,
+  usePersonalChartViewport,
+} from 'src/dashboard/util/personalChartViewport';
+import { useCallback, useEffect, useRef, useMemo, useState, memo, RefObject } from 'react';
+import type {
+  ChartCustomization,
+  JsonObject,
+  QueryFormMetric,
+  PersonalChartSort,
+  QueryFormData,
+  QueryFormColumn,
+  DataRecord,
+} from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import {
+  ensureIsArray,
+  getColumnLabel,
+  normalizePersonalSort,
+} from '@superset-ui/core';
+import {
+  setChartSort,
+  writePendingChartSort,
+  saveQueuedChartSort,
+} from '../../../actions/chartSorts';
 import { debounce } from 'lodash';
 import { bindActionCreators } from 'redux';
 import { useDispatch, useSelector } from 'react-redux';
 
 import { exportChart } from 'src/explore/exploreUtils';
 import ChartContainer from 'src/components/Chart/ChartContainer';
+import {
+  legendStorageKey,
+  readLegendState,
+  writeLegendState,
+} from 'src/dashboard/util/legendStateStorage';
+import {
+  pivotTotalsStorageKey,
+  readPivotTotals,
+  writePivotTotals,
+} from 'src/dashboard/util/pivotTotalsStorage';
 import LastQueriedLabel from 'src/components/LastQueriedLabel';
 import {
   StreamingExportModal,
@@ -58,6 +83,10 @@ import {
 import { useIsAutoRefreshing } from 'src/dashboard/contexts/AutoRefreshContext';
 
 import SliceHeader from '../../SliceHeader';
+import {
+  setChartRowLimit,
+  saveChartRowLimit,
+} from '../../../actions/chartRowLimits';
 import MissingChart from '../../MissingChart';
 
 import {
@@ -70,16 +99,38 @@ import {
   unsetFocusedFilterField,
   updateChartState,
 } from '../../../actions/dashboardState';
+import {
+  editPivotTemplateLibrary,
+  setPivotTemplateLibrary,
+  mergeDashboardPivotLayout,
+  setPersonalChartTemplateActiveSlot,
+  type PersonalChartLayout,
+  type PersonalChartTemplate,
+  upsertPersonalChartLayout,
+} from '../../../actions/personalChartLayout';
 import { changeFilter } from '../../../actions/dashboardFilters';
-import { refreshChart } from '../../../../components/Chart/chartAction';
+import {
+  refreshChart,
+  triggerQuery,
+} from '../../../../components/Chart/chartAction';
 import { logEvent } from '../../../../logger/actions';
 import {
   getActiveFilters,
   getAppliedFilterValues,
 } from '../../../util/activeDashboardFilters';
 import getFormDataWithExtraFilters from '../../../util/charts/getFormDataWithExtraFilters';
+import {
+  DEFAULT_DASHBOARD_CHART_CONTROLS,
+  getDashboardChartExtraControls,
+} from '../../../util/charts/getDashboardChartControls';
 import { useChartCustomizationFromRedux } from '../../nativeFilters/state';
 import { PLACEHOLDER_DATASOURCE } from '../../../constants';
+import {
+  buildMetricDescriptors,
+  PIVOT_METRIC_LAYOUT_VERSION,
+  reconcileMetricLayout,
+} from '../../../../../plugins/plugin-chart-pivot-table/src/metricLayout';
+import type { PivotTotals } from '../../../../../plugins/plugin-chart-pivot-table/src/types';
 
 interface ChartProps {
   id: number;
@@ -127,6 +178,59 @@ const SliceContainer = styled.div`
 
 const EMPTY_OBJECT: Record<string, never> = {};
 
+/**
+ * 功能审计（可重写规格）：判断看板开关是否已经反映到最近一次图表查询
+ * - 功能目的与触发方式：比较当前派生 formData 与图表最近查询的显示、粒度及日期列识别字段，补足首次 hydrate 或图表配置晚到时遗漏的重新查询。
+ * - 输入契约：formData 与 latestQueryFormData 可为空；time_compare 可为字符串、字符串数组、空数组或未定义；show_value/show_valueB 可为布尔值或未定义。
+ * - 输出契约：返回稳定字符串；相同的时间对比、粒度、日期维度识别及数字显示设置得到相同结果。
+ * - 处理流程：优先读取 extra_form_data 的对比及粒度；归一化对比数组，与实际使用的日期维度和数字显示字段组合。
+ * - 业务规则：空数组表示关闭对比；show_valueB 缺失时不人为补值；只比较会被看板级开关覆盖的字段，不把普通筛选变化混入本判断。
+ * - 状态与副作用：纯函数，不发请求、不写 Redux、不写存储。
+ * - 外部依赖：依赖图表 formData 的顶层与嵌套时间对比字段约定。
+ * - 异常与边界：null、undefined 和非数组时间偏移均安全归一；未知 formData 字段忽略。
+ * - 不变量与约束：不能把保存的 1 day ago 误判为关闭后的有效值；相同输入在刷新期间不得产生变化。
+ * - 验证方式：Chart 组件测试覆盖开关已关闭但最近查询仍带时间对比的首次加载顺序。
+ */
+const getDashboardChartControlQuerySignature = (
+  formData?: JsonObject,
+): string => {
+  const extraFormData = formData?.extra_form_data as JsonObject | undefined;
+  const timeCompare = extraFormData?.time_compare ?? formData?.time_compare;
+  const normalizedTimeCompare = Array.isArray(timeCompare)
+    ? timeCompare
+    : timeCompare == null
+      ? []
+      : [timeCompare];
+
+  const temporalLookup = formData?.temporal_columns_lookup as
+    | Record<string, boolean>
+    | undefined;
+  const dimensions = new Set(
+    [
+      formData?.x_axis,
+      formData?.granularity_sqla,
+      ...ensureIsArray(formData?.groupby),
+      ...ensureIsArray(formData?.groupbyRows),
+      ...ensureIsArray(formData?.groupbyColumns),
+    ]
+      .filter(Boolean)
+      .map(column => getColumnLabel(column as QueryFormColumn)),
+  );
+  // Date-column discovery changes BASE_AXIS SQL even when NativeDate's grain
+  // and value are already restored. Re-query once when relevant metadata arrives.
+  const temporalDimensions = Object.keys(temporalLookup ?? {})
+    .filter(column => temporalLookup?.[column] && dimensions.has(column))
+    .sort();
+
+  return JSON.stringify({
+    timeCompare: normalizedTimeCompare,
+    timeGrain: extraFormData?.time_grain_sqla || formData?.time_grain_sqla,
+    temporalDimensions,
+    showValue: formData?.show_value,
+    showValueB: formData?.show_valueB,
+  });
+};
+
 // Helper function to get chart state with fallback
 const getChartStateWithFallback = (
   chartState: { state?: JsonObject } | undefined,
@@ -166,6 +270,7 @@ const Chart = (props: ChartProps) => {
   const dispatch = useDispatch();
   const descriptionRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
 
   const boundActionCreators = useMemo(
     () =>
@@ -237,6 +342,20 @@ const Chart = (props: ChartProps) => {
         state.datasources[chart.form_data.datasource]) ||
       PLACEHOLDER_DATASOURCE,
   );
+  const sortFormData = useMemo(
+    () =>
+      chart?.form_data
+        ? {
+            ...chart.form_data,
+            temporal_columns_lookup: Object.fromEntries(
+              (datasource.columns ?? [])
+                .filter(column => column.is_dttm)
+                .map(column => [column.column_name, true]),
+            ),
+          }
+        : chart?.form_data,
+    [chart?.form_data, datasource.columns],
+  );
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
   const showChartTimestamps: boolean = useSelector(
     (state: RootState) =>
@@ -257,6 +376,27 @@ const Chart = (props: ChartProps) => {
   const [descriptionHeight, setDescriptionHeight] = useState(0);
   const [height, setHeight] = useState(props.height);
   const [width, setWidth] = useState(props.width);
+  const [isSavingPersonalChartLayout, setIsSavingPersonalChartLayout] =
+    useState(false);
+
+  const userId = useSelector((state: RootState) => state.user?.userId);
+  const legendKey = legendStorageKey(userId, props.dashboardId, props.id);
+  const [rememberedLegend, setRememberedLegend] = useState(() => ({
+    key: legendKey,
+    state: readLegendState(legendKey),
+  }));
+  // A new owner must restore its own state before ChartRenderer mounts.
+  const legendState =
+    rememberedLegend.key === legendKey
+      ? rememberedLegend.state
+      : readLegendState(legendKey);
+  const rememberLegendState = useCallback(
+    (state: Record<string, boolean>) => {
+      setRememberedLegend({ key: legendKey, state });
+      writeLegendState(legendKey, state);
+    },
+    [legendKey],
+  );
 
   const [isStreamingModalVisible, setIsStreamingModalVisible] = useState(false);
   const { progress, startExport, cancelExport, resetExport, retryExport } =
@@ -416,10 +556,32 @@ const Chart = (props: ChartProps) => {
     (state: RootState) => state.nativeFilters?.filters,
   );
   const dataMask = useSelector((state: RootState) => state.dataMask);
-  const dataMaskOwnState = dataMask[props.id]?.ownState;
   const chartState = useSelector(
     (state: RootState) => state.dashboardState.chartStates?.[props.id],
   );
+  const personalChartLayout = useSelector(
+    (state: RootState) => state.dashboardState.personalChartLayouts?.[props.id],
+  ) as PersonalChartLayout | undefined;
+  const library = useSelector(
+    (state: RootState) => state.dashboardState.pivotTemplateLibrary,
+  );
+  const dashboardPivotLayout = library?.legacy_layout;
+  const legacyChartTemplates = useSelector(
+    (state: RootState) =>
+      state.dashboardState.personalChartTemplates?.[props.id],
+  ) as PersonalChartTemplate[] | undefined;
+  const personalChartTemplates = useMemo(
+    () =>
+      (library?.templates || []).map((template: PersonalChartTemplate) => ({
+        ...template,
+        is_default: library?.selections?.[props.id] === template.slot,
+      })),
+    [library, props.id],
+  );
+  const personalChartTemplateActiveSlot = useSelector(
+    (state: RootState) =>
+      state.dashboardState.personalChartTemplateActiveSlots?.[props.id],
+  ) as 1 | 2 | 3 | null | undefined;
   const labelsColor: JsonObject = useSelector(
     (state: RootState) =>
       state.dashboardInfo?.metadata?.label_colors || EMPTY_OBJECT,
@@ -433,11 +595,193 @@ const Chart = (props: ChartProps) => {
       state.dashboardInfo?.metadata?.shared_label_colors,
     ),
   );
+  const dashboardChartControls = useSelector(
+    (state: RootState) =>
+      state.dashboardState.dashboardChartControls ||
+      DEFAULT_DASHBOARD_CHART_CONTROLS,
+  );
+  const chartRowLimits = useSelector(
+    (state: RootState) => state.dashboardState.chartRowLimits,
+  );
+  const rowLimit = chartRowLimits?.[props.id];
+  const [isSavingRowLimit, setIsSavingRowLimit] = useState(false);
+  const applyRowLimit = useCallback(
+    async (value: number | null) => {
+      setIsSavingRowLimit(true);
+      try {
+        await saveChartRowLimit(props.dashboardId, props.id, value);
+        dispatch(setChartRowLimit(props.id, value));
+      } catch {
+        boundActionCreators.addDangerToast(
+          t('Unable to save row limit. Please try again.'),
+        );
+      } finally {
+        setIsSavingRowLimit(false);
+      }
+    },
+    [props.dashboardId, props.id, dispatch, boundActionCreators.addDangerToast],
+  );
+  const chartSorts = useSelector(
+    (state: RootState) => state.dashboardState.chartSorts,
+  );
+  const sortUserId = useSelector((state: RootState) => state.user?.userId);
+  const personalSort = chartSorts?.[props.id] ?? null;
+  const [isSavingSort, setIsSavingSort] = useState(false);
+  const [sortSaveError, setSortSaveError] = useState(false);
+  const pendingSortCount = useRef(0);
+  const personalSortSignature = JSON.stringify(personalSort);
+  usePersonalChartViewport(
+    viewportRef,
+    sortUserId ?? 'anonymous',
+    props.dashboardId,
+    props.id,
+    personalSortSignature,
+    !!sortUserId &&
+      chartSorts != null &&
+      (chartStatus === 'success' || chartStatus === 'rendered'),
+  );
+  const currentPage = dataMask[props.id]?.ownState?.currentPage;
+  const pageSize = dataMask[props.id]?.ownState?.pageSize;
+  useEffect(() => {
+    if (!sortUserId || chartSorts == null || sliceVizType !== 'table') return;
+    if (
+      typeof currentPage === 'number' &&
+      Number.isInteger(currentPage) &&
+      currentPage >= 0
+    ) {
+      updatePersonalChartViewport(
+        sortUserId,
+        props.dashboardId,
+        props.id,
+        personalSortSignature,
+        {
+          currentPage,
+          ...(typeof pageSize === 'number' &&
+          Number.isInteger(pageSize) &&
+          pageSize > 0
+            ? { pageSize }
+            : {}),
+        },
+      );
+    }
+  }, [
+    sortUserId,
+    chartSorts,
+    sliceVizType,
+    currentPage,
+    pageSize,
+    props.dashboardId,
+    props.id,
+    personalSortSignature,
+  ]);
+  const applySort = useCallback(
+    (value: PersonalChartSort | null) => {
+      if (!sortUserId || chartSorts == null || !sortFormData) return;
+      const normalized =
+        value === null
+          ? null
+          : normalizePersonalSort(value, sortFormData as QueryFormData);
+      if (value !== null && !normalized) {
+        boundActionCreators.addDangerToast(
+          t('This sorting is no longer valid. Choose a field from this chart.'),
+        );
+        return;
+      }
+      const nextSignature = JSON.stringify(normalized ?? null);
+      if (nextSignature === JSON.stringify(chartSorts[props.id] ?? null))
+        return;
+      updatePersonalChartViewport(
+        sortUserId,
+        props.dashboardId,
+        props.id,
+        nextSignature,
+        { currentPage: 0 },
+      );
+      dispatch(
+        updateDataMask(props.id, {
+          ownState: {
+            ...dataMask[props.id]?.ownState,
+            personalSort: undefined,
+            currentPage: 0,
+          },
+        }),
+      );
+      dispatch(setChartSort(props.id, normalized ?? null));
+      writePendingChartSort(
+        sortUserId,
+        props.dashboardId,
+        props.id,
+        normalized ?? null,
+      );
+      setSortSaveError(false);
+      setIsSavingSort(true);
+      pendingSortCount.current += 1;
+      saveQueuedChartSort(
+        sortUserId,
+        props.dashboardId,
+        props.id,
+        normalized ?? null,
+      )
+        .catch(() => {
+          setSortSaveError(true);
+          boundActionCreators.addDangerToast(
+            t(
+              'Unable to save personal sorting. Your pending choice is kept on this browser.',
+            ),
+          );
+        })
+        .finally(() => {
+          pendingSortCount.current -= 1;
+          if (!pendingSortCount.current) setIsSavingSort(false);
+        });
+    },
+    [
+      sortUserId,
+      chartSorts,
+      sortFormData,
+      dataMask,
+      props.id,
+      props.dashboardId,
+      dispatch,
+      boundActionCreators.addDangerToast,
+    ],
+  );
+  const ownSortEvent = dataMask[props.id]?.ownState?.personalSort;
+  const lastOwnSortEvent = useRef<unknown>();
+  useEffect(() => {
+    if (ownSortEvent === undefined) lastOwnSortEvent.current = undefined;
+    if (
+      ownSortEvent !== undefined &&
+      ownSortEvent !== lastOwnSortEvent.current
+    ) {
+      lastOwnSortEvent.current = ownSortEvent;
+      const { personalSort: _event, ...ownState } =
+        dataMask[props.id]?.ownState ?? {};
+      dispatch(updateDataMask(props.id, { ownState }));
+      applySort(ownSortEvent as PersonalChartSort | null);
+    }
+  }, [ownSortEvent, applySort, dataMask, props.id, dispatch]);
+  const previousDashboardChartControls = useRef(dashboardChartControls);
+  const lastRequestedDashboardChartControlSignature = useRef<string | null>(
+    null,
+  );
+
+  // 看板级开关只在图表 formData 入口覆盖显示字段，不修改图表实体或看板保存数据。
+  const chartExtraControls = useMemo(
+    () => ({
+      ...(props.extraControls || {}),
+      ...getDashboardChartExtraControls(
+        dashboardChartControls,
+        chart?.form_data as JsonObject | undefined,
+      ),
+    }),
+    [chart?.form_data, dashboardChartControls, props.extraControls],
+  );
 
   const formData = useMemo(
     () =>
       getFormDataWithExtraFilters({
-        chart: { id: chart?.id ?? props.id, form_data: chart?.form_data }, // avoid passing the whole chart object
+        chart: { id: chart?.id ?? props.id, form_data: sortFormData }, // avoid passing the whole chart object
         chartConfiguration,
         chartCustomizationItems:
           chartCustomizationItems as ChartCustomization[],
@@ -448,7 +792,7 @@ const Chart = (props: ChartProps) => {
         nativeFilters,
         allSliceIds,
         dataMask,
-        extraControls: (props.extraControls || {}) as Record<
+        extraControls: chartExtraControls as Record<
           string,
           string | boolean | null
         >,
@@ -456,14 +800,16 @@ const Chart = (props: ChartProps) => {
         labelsColorMap,
         sharedLabelsColors,
         ownColorScheme,
+        rowLimit,
+        personalSort,
       }),
     [
       chart?.id,
-      chart?.form_data,
+      sortFormData,
       chartConfiguration,
       chartCustomizationItems,
       props.id,
-      props.extraControls,
+      chartExtraControls,
       colorScheme,
       colorNamespace,
       nativeFilters,
@@ -473,10 +819,174 @@ const Chart = (props: ChartProps) => {
       labelsColorMap,
       sharedLabelsColors,
       ownColorScheme,
+      rowLimit,
+      personalSort,
     ],
   );
 
+  const dashboardChartControlQuerySignature = JSON.stringify([
+    getDashboardChartControlQuerySignature(formData as JsonObject),
+    (formData as JsonObject).row_limit,
+    (formData as JsonObject).row_limit_b,
+    (formData as JsonObject).personal_sort ?? null,
+  ]);
+  const latestQueryChartControlSignature = JSON.stringify([
+    getDashboardChartControlQuerySignature(
+      chart?.latestQueryFormData as JsonObject | undefined,
+    ),
+    chart?.latestQueryFormData?.row_limit,
+    chart?.latestQueryFormData?.row_limit_b,
+    chart?.latestQueryFormData?.personal_sort ?? null,
+  ]);
+  const latestQueryFormData = chart?.latestQueryFormData as
+    | JsonObject
+    | undefined;
+  const latestQueryExtraFormData = latestQueryFormData?.extra_form_data as
+    | JsonObject
+    | undefined;
+  const latestQueryHasDashboardChartControls =
+    [
+      'time_compare',
+      'show_value',
+      'show_valueB',
+      'row_limit',
+      'personal_sort',
+      'time_grain_sqla',
+      'temporal_columns_lookup',
+    ].some(field =>
+      Object.prototype.hasOwnProperty.call(latestQueryFormData || {}, field),
+    ) ||
+    Object.prototype.hasOwnProperty.call(
+      latestQueryExtraFormData || {},
+      'time_compare',
+    );
+  const dashboardChartControlQueryMismatch =
+    latestQueryHasDashboardChartControls &&
+    dashboardChartControlQuerySignature !== latestQueryChartControlSignature;
+
+  // Display controls and personal row limits share the existing query trigger.
+  // Compare with the last submitted form so hydration and rapid changes cannot
+  // leave auto-refresh using a stale limit; deduplicate until Redux catches up.
+  useEffect(() => {
+    const controlsChanged =
+      previousDashboardChartControls.current !== dashboardChartControls;
+    previousDashboardChartControls.current = dashboardChartControls;
+
+    if (chart?.triggerQuery) {
+      return;
+    }
+    if (!controlsChanged && !dashboardChartControlQueryMismatch) {
+      lastRequestedDashboardChartControlSignature.current = null;
+      return;
+    }
+    if (
+      !controlsChanged &&
+      lastRequestedDashboardChartControlSignature.current ===
+        dashboardChartControlQuerySignature
+    ) {
+      return;
+    }
+
+    lastRequestedDashboardChartControlSignature.current =
+      dashboardChartControlQuerySignature;
+    dispatch(triggerQuery(true, props.id));
+  }, [
+    chart?.triggerQuery,
+    dashboardChartControlQueryMismatch,
+    dashboardChartControlQuerySignature,
+    dashboardChartControls,
+    dispatch,
+    props.id,
+  ]);
+
   (formData as JsonObject).dashboardId = dashboardInfo.id;
+
+  const totalsKey = pivotTotalsStorageKey(userId, props.dashboardId, props.id);
+  const [rememberedTotals, setRememberedTotals] = useState(() => ({
+    key: totalsKey,
+    state: readPivotTotals(totalsKey),
+  }));
+  const pivotTotalsOverride = useMemo(
+    () =>
+      rememberedTotals.key === totalsKey
+        ? rememberedTotals.state
+        : readPivotTotals(totalsKey),
+    [rememberedTotals, totalsKey],
+  );
+  const pivotFormData = formData as JsonObject;
+  const pivotTotals = useMemo<PivotTotals>(
+    () => ({
+      rowSubTotals:
+        pivotTotalsOverride?.rowSubTotals ??
+        Boolean(pivotFormData.rowSubTotals),
+      colTotals: pivotTotalsOverride?.colTotals ?? false,
+      colSubTotals: false,
+      rowTotals: false,
+    }),
+    [pivotFormData.rowSubTotals, pivotTotalsOverride],
+  );
+  const rememberPivotTotals = useCallback(
+    (state: PivotTotals) => {
+      setRememberedTotals({ key: totalsKey, state });
+      writePivotTotals(totalsKey, state);
+    },
+    [totalsKey],
+  );
+
+  const systemDefaultLayout = useMemo<PersonalChartLayout>(
+    () => ({
+      version: PIVOT_METRIC_LAYOUT_VERSION,
+      ordered_metric_ids: buildMetricDescriptors(
+        (pivotFormData.metrics || []) as QueryFormMetric[],
+      ).map(metric => metric.id),
+      hidden_metric_ids: (pivotFormData.pivot_default_hidden_metric_ids ||
+        []) as string[],
+      frozen_column_count: 0,
+      frozen_column_key: null,
+    }),
+    [pivotFormData.metrics, pivotFormData.pivot_default_hidden_metric_ids],
+  );
+
+  const chartOwnState = useMemo(() => {
+    const baseOwnState =
+      (dataMask[props.id]?.ownState as JsonObject) || EMPTY_OBJECT;
+    const ownStateWithChartState = createOwnStateWithChartState(
+      baseOwnState,
+      {
+        state:
+          getChartStateWithFallback(
+            chartState as { state?: JsonObject } | undefined,
+            formData as JsonObject,
+            slice.viz_type,
+          ) ?? undefined,
+      },
+      slice.viz_type,
+    );
+
+    const ownStateWithTotals =
+      slice.viz_type === 'pivot_table_v2'
+        ? { ...ownStateWithChartState, pivot_table_totals: pivotTotals }
+        : ownStateWithChartState;
+    const activeLayout =
+      personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
+    return activeLayout && slice.viz_type === 'pivot_table_v2'
+      ? {
+          ...ownStateWithTotals,
+          pivot_table_metric_layout: activeLayout,
+          pivot_table_metric_layout_scope: 'dashboard',
+        }
+      : ownStateWithTotals;
+  }, [
+    chartState,
+    dataMask,
+    dashboardPivotLayout,
+    formData,
+    personalChartLayout,
+    systemDefaultLayout,
+    pivotTotals,
+    props.id,
+    slice.viz_type,
+  ]);
 
   const exportTable = useCallback(
     (format: string, isFullCSV: boolean, isPivot = false) => {
@@ -537,28 +1047,13 @@ const Chart = (props: ChartProps) => {
         );
         filename = `${safeChartName}${timestamp}.csv`;
       }
-      const baseOwnState =
-        (dataMask[props.id]?.ownState as Record<string, unknown>) || {};
-      const state = getChartStateWithFallback(
-        chartState as { state?: JsonObject } | undefined,
-        formData,
-        sliceVizType,
-      );
-
-      const exportOwnState = state
-        ? {
-            ...baseOwnState,
-            ...convertChartStateToOwnState(sliceVizType, state),
-          }
-        : baseOwnState;
-
       exportChart({
         formData:
           exportFormData as unknown as import('@superset-ui/core').QueryFormData,
         resultType,
         resultFormat: format,
         force: true,
-        ownState: exportOwnState,
+        ownState: chartOwnState,
         onStartStreamingExport: shouldUseStreaming
           ? (exportParams: JsonObject) => {
               setIsStreamingModalVisible(true);
@@ -573,18 +1068,15 @@ const Chart = (props: ChartProps) => {
     },
     [
       sliceSliceId,
-      sliceVizType,
       isCached,
       formData,
       maxRows,
-      dataMaskOwnState,
-      chartState,
-      props.id,
       boundActionCreators.logEvent,
       queriesResponse,
       startExport,
       resetExport,
       streamingThreshold,
+      chartOwnState,
     ],
   );
 
@@ -627,6 +1119,134 @@ const Chart = (props: ChartProps) => {
     boundActionCreators.logEvent,
   ]);
 
+  const normalizeTemplateLayout = useCallback(
+    (layout: PersonalChartLayout) => {
+      const metricDescriptors = buildMetricDescriptors(
+        ((formData as JsonObject).metrics || []) as QueryFormMetric[],
+      );
+      const reconciled = reconcileMetricLayout(metricDescriptors, layout, {
+        includeMissingMetrics: true,
+      });
+      return {
+        ordered_metric_ids: reconciled.orderedMetricIds,
+        hidden_metric_ids: reconciled.hiddenMetricIds,
+        frozen_column_count: layout.frozen_column_count || 0,
+        ...(layout.frozen_column_key !== undefined
+          ? { frozen_column_key: layout.frozen_column_key }
+          : {}),
+        version: PIVOT_METRIC_LAYOUT_VERSION,
+      };
+    },
+    [formData],
+  );
+
+  const applyPersonalChartLayout = useCallback(
+    async (layout: PersonalChartLayout | null, slot: 1 | 2 | 3 | null) => {
+      const appliedLayout = layout || systemDefaultLayout;
+      const selection = layout ? slot : 'system-default';
+      setIsSavingPersonalChartLayout(true);
+      try {
+        const updated = await editPivotTemplateLibrary(props.dashboardId, {
+          action: 'apply',
+          chart_id: props.id,
+          layout: appliedLayout,
+          selection,
+        });
+        dispatch(setPivotTemplateLibrary(updated));
+        dispatch(upsertPersonalChartLayout(props.id, appliedLayout));
+        dispatch(setPersonalChartTemplateActiveSlot(props.id, selection));
+      } catch {
+        boundActionCreators.addDangerToast(t('个人列布局保存失败，请重试'));
+        throw new Error('个人列布局保存失败');
+      } finally {
+        setIsSavingPersonalChartLayout(false);
+      }
+    },
+    [
+      boundActionCreators,
+      dispatch,
+      systemDefaultLayout,
+      props.dashboardId,
+      props.id,
+    ],
+  );
+
+  const savePersonalChartTemplate = useCallback(
+    async (slot: 1 | 2 | 3, name: string, layout: PersonalChartLayout) => {
+      const normalizedLayout = normalizeTemplateLayout(layout);
+      setIsSavingPersonalChartLayout(true);
+      try {
+        const updated = await editPivotTemplateLibrary(props.dashboardId, {
+          action: 'save',
+          slot,
+          template: {
+            name,
+            layout: mergeDashboardPivotLayout(
+              library?.templates.find(item => item.slot === slot)?.layout,
+              normalizedLayout,
+            ),
+          },
+        });
+        dispatch(setPivotTemplateLibrary(updated, true));
+        boundActionCreators.addSuccessToast(t('个人列模板已保存'));
+      } catch {
+        boundActionCreators.addDangerToast(t('个人列模板保存失败'));
+        throw new Error('个人列模板保存失败');
+      } finally {
+        setIsSavingPersonalChartLayout(false);
+      }
+    },
+    [
+      boundActionCreators,
+      dispatch,
+      normalizeTemplateLayout,
+      library,
+      props.dashboardId,
+      props.id,
+    ],
+  );
+
+  const setPersonalChartTemplateDefault = useCallback(
+    async (slot: 1 | 2 | 3) => {
+      setIsSavingPersonalChartLayout(true);
+      try {
+        const updated = await editPivotTemplateLibrary(props.dashboardId, {
+          action: 'default',
+          slot,
+          chart_id: props.id,
+        });
+        dispatch(setPivotTemplateLibrary(updated));
+        boundActionCreators.addSuccessToast(t('个人默认模板已保存'));
+      } catch {
+        boundActionCreators.addDangerToast(t('设为个人默认模板失败'));
+        throw new Error('设为个人默认模板失败');
+      } finally {
+        setIsSavingPersonalChartLayout(false);
+      }
+    },
+    [boundActionCreators, dispatch, props.dashboardId, props.id],
+  );
+
+  const deletePersonalChartTemplate = useCallback(
+    async (slot: 1 | 2 | 3) => {
+      setIsSavingPersonalChartLayout(true);
+      try {
+        const updated = await editPivotTemplateLibrary(props.dashboardId, {
+          action: 'delete',
+          slot,
+        });
+        dispatch(setPivotTemplateLibrary(updated, true));
+        boundActionCreators.addSuccessToast(t('个人列模板已删除'));
+      } catch {
+        boundActionCreators.addDangerToast(t('个人列模板删除失败'));
+        throw new Error('个人列模板删除失败');
+      } finally {
+        setIsSavingPersonalChartLayout(false);
+      }
+    },
+    [boundActionCreators, dispatch, props.dashboardId, props.id],
+  );
+
   if (!chart || (slice as unknown) === EMPTY_OBJECT) {
     return <MissingChart height={getChartHeight()} />;
   }
@@ -650,6 +1270,7 @@ const Chart = (props: ChartProps) => {
 
   return (
     <SliceContainer
+      ref={viewportRef}
       className="chart-slice"
       data-test="chart-grid-component"
       data-test-chart-id={props.id}
@@ -698,6 +1319,46 @@ const Chart = (props: ChartProps) => {
         height={getHeaderHeight()}
         exportPivotExcel={exportPivotExcel as unknown as (arg0: string) => void}
         chartHolderRef={props.chartHolderRef}
+        defaultRowLimit={Number(chart?.form_data?.row_limit ?? 10000)}
+        personalSort={personalSort}
+        sortData={
+          (queriesResponse?.flatMap(
+            (response: { data?: DataRecord[] }) => response.data ?? [],
+          ) ?? []) as DataRecord[]
+        }
+        onSortChange={applySort}
+        pivotTotals={
+          slice.viz_type === 'pivot_table_v2' ? pivotTotals : undefined
+        }
+        onPivotTotalsChange={rememberPivotTotals}
+        isSortDisabled={chartSorts == null}
+        isSavingSort={isSavingSort}
+        sortSaveError={sortSaveError}
+        personalRowLimit={rowLimit}
+        onRowLimitChange={
+          chart?.form_data &&
+          Object.prototype.hasOwnProperty.call(chart.form_data, 'row_limit') &&
+          !chart.form_data.server_pagination
+            ? applyRowLimit
+            : undefined
+        }
+        isRowLimitDisabled={chartRowLimits == null || isSavingRowLimit}
+        personalChartLayout={
+          personalChartLayout || dashboardPivotLayout || systemDefaultLayout
+        }
+        legacyChartTemplates={legacyChartTemplates}
+        personalChartTemplates={personalChartTemplates}
+        personalChartTemplateActiveSlot={
+          personalChartTemplateActiveSlot ??
+          (!personalChartLayout && !dashboardPivotLayout
+            ? 'system-default'
+            : null)
+        }
+        onApplyPersonalChartLayout={applyPersonalChartLayout}
+        onSavePersonalChartTemplate={savePersonalChartTemplate}
+        onSetPersonalChartTemplateDefault={setPersonalChartTemplateDefault}
+        onDeletePersonalChartTemplate={deletePersonalChartTemplate}
+        isSavingPersonalChartLayout={isSavingPersonalChartLayout || !library}
       />
 
       {/*
@@ -733,6 +1394,7 @@ const Chart = (props: ChartProps) => {
         )}
 
         <ChartContainer
+          key={legendKey}
           width={width}
           height={getChartHeight()}
           addFilter={addFilter}
@@ -748,18 +1410,7 @@ const Chart = (props: ChartProps) => {
           formData={
             formData as unknown as import('@superset-ui/core').QueryFormData
           }
-          ownState={createOwnStateWithChartState(
-            (dataMask[props.id]?.ownState as JsonObject) || EMPTY_OBJECT,
-            {
-              state:
-                getChartStateWithFallback(
-                  chartState as { state?: JsonObject } | undefined,
-                  formData as JsonObject,
-                  slice.viz_type,
-                ) ?? undefined,
-            },
-            slice.viz_type,
-          )}
+          ownState={chartOwnState}
           queriesResponse={chart.queriesResponse ?? undefined}
           timeout={timeout}
           triggerQuery={chart.triggerQuery}
@@ -773,6 +1424,8 @@ const Chart = (props: ChartProps) => {
           onChartStateChange={handleChartStateChange}
           suppressLoadingSpinner={suppressLoadingSpinner}
           filterState={dataMask[props.id]?.filterState}
+          legendState={legendState}
+          onLegendStateChanged={rememberLegendState}
         />
       </ChartWrapper>
 

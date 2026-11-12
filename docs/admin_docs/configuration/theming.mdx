@@ -113,6 +113,10 @@ The existing `APP_NAME` Python config key continues to work for backward compati
 Email and alert/report notification subjects are driven by backend settings such as
 `EMAIL_REPORTS_SUBJECT_PREFIX` and `APP_NAME`, not by this theme token.
 
+The default logo returns users to the dashboard list (`/dashboard/list/`).
+To customize this destination, set the theme token `brandLogoHref`; legacy branding
+without a theme logo uses `LOGO_TARGET_PATH`.
+
 ### Migration from Configuration to UI
 
 When `ENABLE_UI_THEME_ADMINISTRATION = True`:

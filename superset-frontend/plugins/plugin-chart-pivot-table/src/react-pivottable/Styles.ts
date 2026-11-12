@@ -37,6 +37,8 @@ export const Styles = styled.div<{ isDashboardEditMode: boolean }>`
       background-color: ${theme.colorBgBase};
       position: ${isDashboardEditMode ? 'inherit' : 'sticky'};
       top: 0;
+      /* Keep the header above totals (z=3) and frozen body cells (z=2). */
+      z-index: 4;
     }
 
     table tbody tr {
@@ -55,6 +57,8 @@ export const Styles = styled.div<{ isDashboardEditMode: boolean }>`
     table.pvtTable tbody tr.pvtRowTotals {
       position: ${isDashboardEditMode ? 'inherit' : 'sticky'};
       bottom: 0;
+      /* The merged total label must cover frozen cells from ordinary rows. */
+      z-index: 3;
       background-color: ${theme.colorBgBase};
     }
 
@@ -99,6 +103,10 @@ export const Styles = styled.div<{ isDashboardEditMode: boolean }>`
       background-color: ${theme.colorPrimaryBg};
     }
 
+    table.pvtTable .pvtRowSelectedCell {
+      background-color: ${theme.colorPrimaryBg} !important;
+    }
+
     table.pvtTable .pvtTotalLabel {
       text-align: right;
       font-weight: ${theme.fontWeightStrong};
@@ -120,6 +128,18 @@ export const Styles = styled.div<{ isDashboardEditMode: boolean }>`
 
     table.pvtTable tbody tr th.pvtRowLabel {
       vertical-align: baseline;
+    }
+
+    table.pvtTable tr.pvtVirtualSpacer,
+    table.pvtTable tr.pvtVirtualSpacer > td {
+      height: auto !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+    }
+
+    table.pvtTable [data-pivot-frozen] {
+      background-color: ${theme.colorBgBase};
     }
 
     .pvtTotal,

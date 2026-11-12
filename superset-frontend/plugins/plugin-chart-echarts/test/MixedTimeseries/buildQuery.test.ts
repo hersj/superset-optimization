@@ -23,6 +23,7 @@ import {
   TimeGranularity,
 } from '@superset-ui/core';
 import buildQuery from '../../src/MixedTimeseries/buildQuery';
+import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 
 const formDataMixedChart = {
   datasource: 'dummy',
@@ -84,6 +85,31 @@ const formDataMixedChartWithAA = {
   resample_rule_b: '1A',
   resample_method_b: 'asfreq',
 };
+
+test('point weeks reach both mixed queries without fixed offsets or gap resampling', () => {
+  const ranges = ['2025-04-27 : 2025-05-04', '2026-07-05 : 2026-07-12'];
+  const result = buildQuery({
+    ...formDataMixedChartWithAA,
+    x_axis: 'ds',
+    extra_form_data: {
+      time_range: '2025-04-27 : 2026-07-12',
+      time_grain_sqla: 'P1W_SUN',
+      time_compare: ['上一选中区间'],
+      filters: [{ col: 'ds', op: 'TEMPORAL_RANGE', val: ranges }],
+    },
+  });
+  for (const query of result.queries) {
+    expect(query.filters).toContainEqual({
+      col: 'ds',
+      op: 'TEMPORAL_RANGE',
+      val: ranges,
+    });
+    expect(query.time_offsets).toEqual(['上一选中区间']);
+    expect(
+      query.post_processing?.some(step => step?.operation === 'resample'),
+    ).toBe(false);
+  }
+});
 
 test('should compile query object A', () => {
   const query = buildQuery(formDataMixedChart).queries[0];
@@ -240,6 +266,19 @@ test('should compile AA in query A', () => {
   });
 });
 
+test('uses a weekly native time comparison instead of the saved day offset', () => {
+  const query = buildQuery({
+    ...formDataMixedChartWithAA,
+    time_compare: ['30 days ago'],
+    extra_form_data: {
+      time_compare: '1 week ago',
+      time_grain_sqla: TimeGranularity.WEEK,
+    },
+  }).queries[0];
+
+  expect(query.time_offsets).toEqual(['1 week ago']);
+});
+
 test('should compile AA in query B', () => {
   const query = buildQuery(formDataMixedChartWithAA).queries[1];
   // time comparison
@@ -373,4 +412,24 @@ test('ensure correct pivot columns', () => {
       },
     },
   });
+});
+
+test('dashboard personal limit reaches both actual mixed-chart query objects', () => {
+  const formData = getFormDataWithExtraFilters({
+    chart: {
+      id: 9999,
+      form_data: { ...formDataMixedChart, viz_type: 'mixed_timeseries' },
+    },
+    chartConfiguration: {},
+    filters: {},
+    sliceId: 9999,
+    nativeFilters: {},
+    dataMask: {},
+    extraControls: {},
+    allSliceIds: [9999],
+    rowLimit: 50,
+  });
+  const context = buildQuery(formData);
+  expect(context.queries).toHaveLength(2);
+  expect(context.queries.map(query => query.row_limit)).toEqual([50, 50]);
 });

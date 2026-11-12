@@ -22,6 +22,7 @@ import {
   CategoricalColorScale,
   FeatureFlag,
   LabelsColorMapSource,
+  getLabelsColorMap,
 } from '@superset-ui/core';
 
 describe('CategoricalColorScale', () => {
@@ -486,4 +487,121 @@ describe('CategoricalColorScale', () => {
       expect(scale('pig')).toBe('blue');
     });
   });
+});
+
+test.each([
+  { singles: [757, 761], labels: ['配送销售额', '毛利润', '毛利率'] },
+  { singles: [761, 757], labels: ['毛利润', '配送销售额', '毛利率'] },
+])(
+  'avoids inherited dashboard collisions after charts $singles',
+  ({ singles, labels }) => {
+    window.featureFlags = { [FeatureFlag.AvoidColorsCollision]: true };
+    const shared = getLabelsColorMap();
+    shared.reset();
+    shared.source = LabelsColorMapSource.Dashboard;
+    try {
+      singles.forEach(sliceId => {
+        const scale = new CategoricalColorScale(['blue', 'red', 'green']);
+        scale.getColor(sliceId === 757 ? '配送销售额' : '毛利润', sliceId);
+      });
+      const combined = new CategoricalColorScale(['blue', 'red', 'green']);
+      const colors = labels.map(label => combined.getColor(label, 598));
+      expect(new Set(colors).size).toBe(labels.length);
+      expect(labels.map(label => combined.getColor(label, 598))).toEqual(
+        colors,
+      );
+    } finally {
+      shared.reset();
+    }
+  },
+);
+
+test('repairs collisions in an existing shared map and keeps chart colors stable', () => {
+  window.featureFlags = { [FeatureFlag.AvoidColorsCollision]: true };
+  const shared = getLabelsColorMap();
+  shared.reset();
+  shared.source = LabelsColorMapSource.Dashboard;
+  try {
+    shared.colorMap.set('配送销售额', 'blue');
+    shared.colorMap.set('毛利润', 'blue');
+    const scale = new CategoricalColorScale(['blue', 'red', 'green']);
+    expect(scale.getColor('配送销售额', 598)).toBe('blue');
+    expect(scale.getColor('毛利润', 598)).toBe('red');
+    shared.colorMap.set('配送销售额', 'red');
+    expect(scale.getColor('配送销售额', 598)).toBe('blue');
+    expect(scale.getColor('毛利润', 598)).toBe('red');
+  } finally {
+    shared.reset();
+  }
+});
+
+test('preserves explicit same-color overrides with collision avoidance enabled', () => {
+  window.featureFlags = { [FeatureFlag.AvoidColorsCollision]: true };
+  const shared = getLabelsColorMap();
+  shared.reset();
+  shared.source = LabelsColorMapSource.Dashboard;
+  try {
+    const scale = new CategoricalColorScale(['blue', 'red', 'green'], {
+      配送销售额: 'red',
+      毛利润: 'red',
+    });
+    expect(scale.getColor('配送销售额', 598)).toBe('red');
+    expect(scale.getColor('毛利润', 598)).toBe('red');
+  } finally {
+    shared.reset();
+  }
+});
+
+test('automatic shared colors remain repairable and copied scales retain their assignments', () => {
+  window.featureFlags = { [FeatureFlag.AvoidColorsCollision]: true };
+  const shared = getLabelsColorMap();
+  shared.reset();
+  shared.source = LabelsColorMapSource.Explore;
+  try {
+    const scale = new CategoricalColorScale(
+      ['blue', 'red', 'green'],
+      {},
+      undefined,
+      { sales: 'blue', profit: 'blue' },
+    );
+    expect(scale.getColor('sales')).toBe('blue');
+    expect(scale.getColor('profit')).toBe('red');
+    expect(scale.getColorMap()).toEqual({ sales: 'blue', profit: 'red' });
+    const copy = scale.copy();
+    expect(copy.getColor('sales')).toBe('blue');
+    expect(copy.getColor('profit')).toBe('red');
+    copy.setColor('profit', 'green');
+    expect(copy.getColor('profit')).toBe('green');
+    expect(scale.getColor('profit')).toBe('red');
+  } finally {
+    shared.reset();
+    shared.source = LabelsColorMapSource.Dashboard;
+    window.featureFlags = {};
+  }
+});
+
+test('automatic colors avoid explicit colors even before their series renders', () => {
+  window.featureFlags = { [FeatureFlag.AvoidColorsCollision]: true };
+  const shared = getLabelsColorMap();
+  shared.reset();
+  try {
+    const scale = new CategoricalColorScale(['#1FA8C9', '#454E7C'], {
+      profit: '#1fa8c9',
+    });
+    expect(scale.getColor('sales')).toBe('#454E7C');
+    expect(scale.getColor('profit')).toBe('#1fa8c9');
+  } finally {
+    shared.reset();
+    window.featureFlags = {};
+  }
+});
+
+test('automatic color hints preserve numeric palette indexes', () => {
+  const scale = new CategoricalColorScale(
+    ['blue', 'red', 'green'],
+    {},
+    undefined,
+    { profit: 1 },
+  );
+  expect(scale.getColor('profit')).toBe('red');
 });

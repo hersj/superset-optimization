@@ -30,6 +30,7 @@ import {
   getClientErrorObject,
 } from '@superset-ui/core';
 import { Loading } from '@superset-ui/core/components';
+import { setSaveChartModalVisibility } from 'src/explore/actions/saveModalActions';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { URL_PARAMS } from 'src/constants';
@@ -153,6 +154,7 @@ export default function ExplorePage() {
       const exploreUrlParams = getParsedExploreURLParams(loc);
       const dashboardContextFormData = getDashboardContextFormData(loc.search);
 
+      const duplicateChart = new URLSearchParams(loc.search).get('duplicate_chart') === '1';
       const isStale = () => generation !== fetchGeneration.current;
 
       fetchExploreData(exploreUrlParams, controller.signal)
@@ -192,6 +194,9 @@ export default function ExplorePage() {
               chartStates,
             }),
           );
+          if (duplicateChart) {
+            dispatch(setSaveChartModalVisibility(true));
+          }
         })
         .catch(err => {
           // Silently ignore aborted requests - AbortError may be wrapped in SupersetApiError by makeApi

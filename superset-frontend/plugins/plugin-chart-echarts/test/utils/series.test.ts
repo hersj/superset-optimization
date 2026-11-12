@@ -42,6 +42,9 @@ import {
   sortAndFilterSeries,
   sortRows,
   getTimeCompareStackId,
+  buildLegendGroupMetadata,
+  resolveLegendState,
+  getLegendStateChange,
 } from '../../src/utils/series';
 import {
   EchartsTimeseriesSeriesType,
@@ -1581,4 +1584,170 @@ test('extractTooltipKeys with rich tooltip and sorting by metrics', () => {
 test('extractTooltipKeys with non-rich tooltip', () => {
   const result = extractTooltipKeys(forecastValue, 1, false, false);
   expect(result).toEqual(['foo']);
+});
+
+test('preserves logical legend state over stale dimension members', () => {
+  const metadata = buildLegendGroupMetadata([
+    { name: 'orders, LED5', currentLabel: '订购数量' },
+    { name: 'orders, LED5-EU', currentLabel: '订购数量' },
+    {
+      name: 'orders, 1 day ago, LED5',
+      currentLabel: '订购数量',
+      timeOffset: '1 day ago',
+    },
+  ]);
+
+  expect(
+    resolveLegendState(
+      {
+        'orders, LED5': true,
+        'orders, LED5-EU': false,
+        'orders, 1 day ago, LED5': true,
+      },
+      metadata,
+    ),
+  ).toMatchObject({
+    'orders, LED5': true,
+    'orders, LED5-EU': true,
+    'orders, 1 day ago, LED5': true,
+  });
+});
+
+test('focuses one logical legend group without changing the saved selection contract', () => {
+  const metadata = buildLegendGroupMetadata([
+    { name: 'orders, LED5', currentLabel: '订购数量' },
+    { name: 'delivery, LED5', currentLabel: '配送数量' },
+    { name: 'profit, LED5', currentLabel: '毛利润' },
+  ]);
+
+  expect(
+    getLegendStateChange(
+      {
+        'orders, LED5': true,
+        'delivery, LED5': true,
+        'profit, LED5': true,
+      },
+      metadata,
+      'orders, LED5',
+      'focus',
+    ),
+  ).toEqual({
+    'current:订购数量': true,
+    'orders, LED5': true,
+    'current:配送数量': false,
+    'delivery, LED5': false,
+    'current:毛利润': false,
+    'profit, LED5': false,
+  });
+});
+
+test('focuses one raw mixed-chart legend when time comparison is disabled', () => {
+  expect(
+    getLegendStateChange(
+      {
+        毛利润: true,
+        配送销售额: true,
+        毛利率: false,
+      },
+      {
+        groups: {},
+        labels: {},
+        kinds: {},
+        parents: {},
+        stateKeys: {},
+      },
+      '配送销售额',
+      'focus',
+    ),
+  ).toEqual({
+    毛利润: false,
+    配送销售额: true,
+    毛利率: false,
+  });
+});
+
+test('custom comparison metric groups retain legacy state and allow independent selection', () => {
+  const offset = '2026-03-01 : 2026-04-01';
+  const metadata = buildLegendGroupMetadata(
+    [
+      { name: 'sales', currentLabel: 'sales' },
+      { name: 'profit', currentLabel: 'profit' },
+      { name: 'sales history', currentLabel: 'sales', timeOffset: offset },
+      { name: 'profit history', currentLabel: 'profit', timeOffset: offset },
+    ],
+    true,
+  );
+  expect(Object.keys(metadata.groups)).toHaveLength(4);
+  const legacy = resolveLegendState(
+    { [`comparison:${offset}`]: false },
+    metadata,
+    offset,
+  );
+  expect(legacy['sales history']).toBe(false);
+  expect(legacy['profit history']).toBe(false);
+  const change = getLegendStateChange(
+    { ...legacy, 'sales history': true },
+    metadata,
+    'sales history',
+  );
+  const refreshed = resolveLegendState(
+    { ...legacy, ...change },
+    metadata,
+    offset,
+  );
+  expect(refreshed['sales history']).toBe(true);
+  expect(refreshed['profit history']).toBe(false);
+  expect(
+    resolveLegendState(
+      { ...refreshed, 'current:sales': false },
+      metadata,
+      offset,
+    )['sales history'],
+  ).toBe(false);
+  expect(
+    getLegendStateChange(refreshed, metadata, 'sales history', 'focus'),
+  ).toMatchObject({
+    sales: true,
+    profit: false,
+    'sales history': true,
+    'profit history': false,
+  });
+});
+
+test('keeps the matching current group visible when focus targets a comparison', () => {
+  const metadata = buildLegendGroupMetadata([
+    { name: 'orders, LED5', currentLabel: '订购数量' },
+    { name: 'delivery, LED5', currentLabel: '配送数量' },
+    {
+      name: 'orders, 1 day ago, LED5',
+      currentLabel: '订购数量',
+      timeOffset: '1 day ago',
+    },
+  ]);
+
+  expect(
+    getLegendStateChange(
+      {
+        'orders, LED5': true,
+        'delivery, LED5': true,
+        'orders, 1 day ago, LED5': true,
+      },
+      metadata,
+      'orders, 1 day ago, LED5',
+      'focus',
+    ),
+  ).toEqual({
+    'current:订购数量': true,
+    'orders, LED5': true,
+    'current:配送数量': false,
+    'delivery, LED5': false,
+    'comparison:1 day ago': true,
+    'orders, 1 day ago, LED5': true,
+  });
+});
+
+test('standalone offset stack is distinct from its current period', () => {
+  expect(getTimeCompareStackId('obs', ['1 month ago'], '1 month ago')).toBe(
+    '1 month ago',
+  );
 });
