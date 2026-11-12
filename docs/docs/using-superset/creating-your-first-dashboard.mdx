@@ -468,3 +468,18 @@ by profit and expense pairs. The V3 unavailable shipment-order placeholder is re
 毛利核对差额 are hidden in the system default. Existing personal layouts retain their
 order and visibility while historical metric aliases are reconciled. The saved
 `pivot_default_hidden_metric_ids` list supplies those system-default exclusions.
+
+### Personal dashboard shortcuts
+
+On the dashboard directory, use the pin button on a card or list row to add a
+shortcut to **My pinned dashboards**. Choose **Arrange shortcuts** and move a
+shortcut earlier or later, or unpin it. Each change is saved to the signed-in
+account and restored across browsers. Pins are independent of favorites and
+catalog pagination; list searches and filters apply to the catalog below them.
+Only dashboards the viewer can still access are displayed. Up to 100 shortcuts
+can be saved. A failed save keeps the previous order and displays an error.
+
+`GET /api/v1/dashboard/pins` returns the current user's ordered IDs;
+`PUT /api/v1/dashboard/pins` replaces them with `{ "ids": [93, 7] }`.
+Both require dashboard read access and derive the user from the authenticated
+session. Dashboard details continue to use the existing access-filtered list API.

@@ -269,6 +269,7 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
         "pivot_templates",
         "chart_row_limits",
         "chart_sorts",
+        "pins",
         "put_chart_template",
         "rename_chart_template",
         "delete_chart_template",
@@ -1156,6 +1157,24 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             return self.response_400(message=str(error))
         except (DashboardAccessDeniedError, DashboardNotFoundError):
             return self.response_404()
+
+    @expose("/pins", methods=("GET", "PUT"))
+    @protect()
+    @safe
+    @permission_name("read")
+    def pins(self) -> Response:
+        """Read or replace the current viewer's ordered dashboard pins."""
+        from superset.commands.dashboard.pins import DashboardPinsCommand
+
+        command = DashboardPinsCommand()
+        try:
+            if request.method == "GET":
+                return self.response(200, result=command.run())
+            return self.response(200, result=command.put(request.get_json(silent=True)))
+        except ValueError as error:
+            return self.response_400(message=str(error))
+        except DashboardAccessDeniedError:
+            return self.response_403()
 
     @expose("/<pk>/chart_sorts", methods=("GET", "PUT"))
     @protect()

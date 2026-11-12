@@ -16241,3 +16241,58 @@ msgstr "在 Superset 中查看"
 
 msgid "A JavaScript object that adheres to the ECharts options specification, overriding other control options with higher precedence. (i.e. { title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }). Details: https://echarts.apache.org/en/option.html. "
 msgstr "遵循 ECharts 配置规范的 JavaScript 对象，其优先级高于其他控件设置。例如：{ title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }。详情：https://echarts.apache.org/en/option.html。 "
+
+msgid "Your dashboard workspace"
+msgstr "看板工作台"
+
+msgid "Find insights quickly. Keep the dashboards you use most within reach."
+msgstr "快速找到所需分析，把常用看板放在手边。"
+
+msgid "My pinned dashboards"
+msgstr "我的常用"
+
+msgid "Your shortcuts, in your order. Synced to your account."
+msgstr "按你的使用习惯排列，设置随账号保存。"
+
+msgid "Arrange shortcuts"
+msgstr "调整顺序"
+
+msgid "All dashboards"
+msgstr "全部看板"
+
+msgid "Pin dashboards below to keep them here."
+msgstr "点击下方看板的置顶图标，将常用看板放在这里。"
+
+#, python-format
+msgid "Pin %s"
+msgstr "置顶「%s」"
+
+#, python-format
+msgid "Unpin %s"
+msgstr "取消置顶「%s」"
+
+msgid "Move earlier"
+msgstr "前移"
+
+msgid "Move later"
+msgstr "后移"
+
+#, python-format
+msgid "Move %s earlier"
+msgstr "前移「%s」"
+
+#, python-format
+msgid "Move %s later"
+msgstr "后移「%s」"
+
+msgid "Unable to load pinned dashboards."
+msgstr "暂时无法加载常用看板。"
+
+msgid "Unable to save pinned dashboards. Please try again."
+msgstr "常用看板保存失败，请重试。"
+
+msgid "Done"
+msgstr "完成"
+
+msgid "Unpin dashboard"
+msgstr "取消置顶"

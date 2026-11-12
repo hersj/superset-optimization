@@ -36,6 +36,8 @@ import { OWNER_OPTION_FILTER_PROPS } from 'src/features/owners/OwnerSelectLabel'
 import { useListViewResource, useFavoriteStatus } from 'src/views/CRUD/hooks';
 import {
   CertifiedBadge,
+  Button,
+  Flex,
   ConfirmStatusChange,
   DeleteModal,
   FaveStar,
@@ -73,6 +75,8 @@ import { TagTypeEnum } from 'src/components/Tag/TagType';
 import { loadTags } from 'src/components/Tag/utils';
 import DashboardCard from 'src/features/dashboards/DashboardCard';
 import DashboardEntry from 'src/features/dashboards/DashboardEntry';
+import DashboardPins from 'src/features/dashboards/DashboardPins';
+import useDashboardPins from 'src/features/dashboards/useDashboardPins';
 import { DashboardStatus } from 'src/features/dashboards/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { findPermission } from 'src/utils/findPermission';
@@ -122,6 +126,20 @@ const Actions = styled.div`
   color: ${({ theme }) => theme.colorIcon};
 `;
 
+const DirectoryHeader = styled.div`
+  padding: 28px 24px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  h2,
+  h3 {
+    margin: 0;
+  }
+  @media (max-width: 600px) {
+    padding: 20px 16px 8px;
+  }
+`;
+
 const DASHBOARD_COLUMNS_TO_FETCH = [
   'id',
   'dashboard_title',
@@ -153,6 +171,18 @@ function DashboardList(props: DashboardListProps) {
     state => state.user,
   );
   const canReadTag = findPermission('can_read', 'Tag', roles);
+  const personalPins = useDashboardPins(user?.userId, addDangerToast);
+  const {
+    togglePin,
+    loading: pinsLoading,
+    saving: pinsSaving,
+    failed: pinsFailed,
+  } = personalPins;
+  const pinnedIds = useMemo(
+    () => new Set(personalPins.pins.map(pin => pin.id)),
+    [personalPins.pins],
+  );
+  const pinDisabled = pinsLoading || pinsSaving || pinsFailed;
 
   const {
     state: {
@@ -318,22 +348,38 @@ function DashboardList(props: DashboardListProps) {
   const columns = useMemo(
     () => [
       {
-        Cell: ({
-          row: {
-            original: { id },
-          },
-        }: any) =>
+        Cell: ({ row: { original } }: any) =>
           user?.userId && (
-            <FaveStar
-              itemId={id}
-              saveFaveStar={saveFavoriteStatus}
-              isStarred={favoriteStatus[id]}
-            />
+            <Flex align="center" gap={4}>
+              <Button
+                buttonStyle="link"
+                buttonSize="small"
+                aria-label={
+                  pinnedIds.has(original.id)
+                    ? t('Unpin %s', original.dashboard_title)
+                    : t('Pin %s', original.dashboard_title)
+                }
+                aria-pressed={pinnedIds.has(original.id)}
+                disabled={pinDisabled || bulkSelectEnabled}
+                onClick={() => togglePin(original)}
+              >
+                {pinnedIds.has(original.id) ? (
+                  <Icons.PushpinFilled />
+                ) : (
+                  <Icons.PushpinOutlined />
+                )}
+              </Button>
+              <FaveStar
+                itemId={original.id}
+                saveFaveStar={saveFavoriteStatus}
+                isStarred={favoriteStatus[original.id]}
+              />
+            </Flex>
           ),
         Header: '',
         id: 'id',
         disableSortBy: true,
-        size: 'xs',
+        size: 'sm',
         hidden: !user?.userId,
       },
       {
@@ -551,6 +597,10 @@ function DashboardList(props: DashboardListProps) {
       addDangerToast,
       handleBulkDashboardExport,
       openDashboardEditModal,
+      pinnedIds,
+      pinDisabled,
+      togglePin,
+      bulkSelectEnabled,
     ],
   );
 
@@ -704,6 +754,9 @@ function DashboardList(props: DashboardListProps) {
         openDashboardEditModal={openDashboardEditModal}
         saveFavoriteStatus={saveFavoriteStatus}
         favoriteStatus={favoriteStatus[dashboard.id]}
+        pinned={pinnedIds.has(dashboard.id)}
+        onTogglePin={user?.userId ? togglePin : undefined}
+        pinDisabled={pinDisabled}
         handleBulkDashboardExport={handleBulkDashboardExport}
         onDelete={dashboard => setDashboardToDelete(dashboard)}
       />
@@ -718,6 +771,9 @@ function DashboardList(props: DashboardListProps) {
       userKey,
       handleBulkDashboardExport,
       openDashboardEditModal,
+      pinnedIds,
+      pinDisabled,
+      togglePin,
     ],
   );
 
@@ -753,6 +809,7 @@ function DashboardList(props: DashboardListProps) {
       icon: <Icons.PlusOutlined iconSize="m" />,
       name: t('Dashboard'),
       buttonStyle: 'primary',
+      'data-test': 'create-dashboard',
       onClick: () => {
         navigateTo('/dashboard/new', { assign: true });
       },
@@ -761,6 +818,24 @@ function DashboardList(props: DashboardListProps) {
   return (
     <>
       <SubMenu name={t('Dashboards')} buttons={subMenuButtons} />
+      <DirectoryHeader>
+        <div>
+          <Typography.Title level={2}>
+            {t('Your dashboard workspace')}
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            {t(
+              'Find insights quickly. Keep the dashboards you use most within reach.',
+            )}
+          </Typography.Text>
+        </div>
+        {user?.userId && !bulkSelectEnabled && (
+          <DashboardPins {...personalPins} />
+        )}
+        <Typography.Title level={4} style={{ margin: 0 }}>
+          {t('All dashboards')}
+        </Typography.Title>
+      </DirectoryHeader>
       <ConfirmStatusChange
         title={t('Please confirm')}
         description={t(

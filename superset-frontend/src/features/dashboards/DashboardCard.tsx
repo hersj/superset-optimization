@@ -19,6 +19,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -42,6 +43,21 @@ import { assetUrl } from 'src/utils/assetUrl';
 import { FacePile } from 'src/components';
 import DashboardEntry from './DashboardEntry';
 
+const DashboardCardStyles = styled(CardStyles)`
+  .ant-card {
+    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
+  }
+  &.compact .ant-card-cover > div {
+    height: 88px;
+    padding: 20px 24px;
+    background: ${({ theme }) => theme.colorPrimaryBg};
+  }
+  .card-actions > div {
+    width: auto;
+    gap: 4px;
+  }
+`;
+
 interface DashboardCardProps {
   isChart?: boolean;
   dashboard: Dashboard;
@@ -55,6 +71,9 @@ interface DashboardCardProps {
   showThumbnails?: boolean;
   handleBulkDashboardExport: (dashboardsToExport: Dashboard[]) => void;
   onDelete: (dashboard: Dashboard) => void;
+  pinned?: boolean;
+  pinDisabled?: boolean;
+  onTogglePin?: (dashboard: Dashboard) => void;
 }
 
 function DashboardCard({
@@ -68,6 +87,9 @@ function DashboardCard({
   showThumbnails,
   handleBulkDashboardExport,
   onDelete,
+  pinned = false,
+  pinDisabled = false,
+  onTogglePin,
 }: DashboardCardProps) {
   const history = useHistory();
   const titleParts = (dashboard.dashboard_title ?? '')
@@ -159,7 +181,12 @@ function DashboardCard({
   }
 
   return (
-    <CardStyles
+    <DashboardCardStyles
+      className={
+        !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails
+          ? 'compact'
+          : undefined
+      }
       onClick={() => {
         if (!bulkSelectEnabled) {
           history.push(dashboard.url);
@@ -168,40 +195,34 @@ function DashboardCard({
     >
       <ListViewCard
         loading={dashboard.loading || false}
-        title={dashboard.dashboard_title}
+        title={
+          titleParts.length > 2
+            ? titleParts.slice(1, -1).join(' · ')
+            : dashboard.dashboard_title
+        }
         certifiedBy={dashboard.certified_by}
         certificationDetails={dashboard.certification_details}
-        titleRight={<PublishedLabel isPublished={dashboard.published} />}
         cover={
           dashboard.loading ? (
             <></>
           ) : !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails ? (
-            <div
-              css={theme => ({
-                padding: 20,
-                background: theme.colorFillAlter,
-                minHeight: 130,
-              })}
-            >
+            <div>
               <DashboardEntry
                 dashboard={dashboard}
                 disabled={bulkSelectEnabled}
               >
-                <Flex vertical gap="small">
-                  <Icons.BarChartOutlined iconSize="xl" />
-                  <Typography.Title level={5} style={{ margin: 0 }}>
-                    {titleParts.length > 1
-                      ? titleParts.slice(0, -1).join(' · ')
-                      : t('Dashboard overview')}
-                  </Typography.Title>
-                  <Flex gap="small" wrap>
-                    {titleParts.length > 1 && (
-                      <Tag>{titleParts[titleParts.length - 1]}</Tag>
-                    )}
-                    <Typography.Text type="secondary">
-                      {t('Preview charts on hover')}
+                <Flex justify="space-between" align="center" gap="small" wrap>
+                  <Flex gap="small" align="center">
+                    <Icons.BarChartOutlined iconSize="l" />
+                    <Typography.Text>
+                      {titleParts.length > 2
+                        ? titleParts[0]
+                        : t('Dashboard overview')}
                     </Typography.Text>
                   </Flex>
+                  {titleParts.length > 2 && (
+                    <Tag>{titleParts[titleParts.length - 1]}</Tag>
+                  )}
                 </Flex>
               </DashboardEntry>
             </div>
@@ -223,9 +244,12 @@ function DashboardCard({
             </Typography.Paragraph>
             <Flex justify="space-between" align="center">
               <FacePile users={dashboard.owners || []} />
-              <Typography.Text type="secondary">
-                {t('Modified %s', dashboard.changed_on_delta_humanized)}
-              </Typography.Text>
+              <Flex vertical align="end" gap={4}>
+                <PublishedLabel isPublished={dashboard.published} />
+                <Typography.Text type="secondary">
+                  {t('Modified %s', dashboard.changed_on_delta_humanized)}
+                </Typography.Text>
+              </Flex>
             </Flex>
           </Flex>
         }
@@ -237,6 +261,22 @@ function DashboardCard({
               e.preventDefault();
             }}
           >
+            {onTogglePin && (
+              <Button
+                buttonStyle="link"
+                buttonSize="xsmall"
+                aria-label={
+                  pinned
+                    ? t('Unpin %s', dashboard.dashboard_title)
+                    : t('Pin %s', dashboard.dashboard_title)
+                }
+                aria-pressed={pinned}
+                disabled={pinDisabled || bulkSelectEnabled}
+                onClick={() => onTogglePin(dashboard)}
+              >
+                {pinned ? <Icons.PushpinFilled /> : <Icons.PushpinOutlined />}
+              </Button>
+            )}
             {userId && (
               <FaveStar
                 itemId={dashboard.id}
@@ -252,7 +292,7 @@ function DashboardCard({
           </ListViewCard.Actions>
         }
       />
-    </CardStyles>
+    </DashboardCardStyles>
   );
 }
 

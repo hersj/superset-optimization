@@ -283,6 +283,11 @@ export const setupMocks = (
   },
 ) => {
   fetchMock.get(
+    'glob:*/api/v1/dashboard/pins',
+    { result: [] },
+    { name: 'dashboard-pins' },
+  );
+  fetchMock.get(
     API_ENDPOINTS.DASHBOARDS_INFO,
     {
       permissions: payloadMap[API_ENDPOINTS.DASHBOARDS_INFO],
