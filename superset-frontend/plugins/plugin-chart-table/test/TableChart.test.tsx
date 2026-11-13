@@ -155,6 +155,41 @@ test('frozen cell offsets include measured widths and split grouped headers', ()
   );
 });
 
+test('keeps the measured data cells when showing the sticky table', () => {
+  const setStickyState = jest.fn();
+  const table = (
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Same cell</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+  const props = { width: 200, height: 100, setStickyState };
+  const { container, rerender } = render(
+    <StickyWrap {...props}>{table}</StickyWrap>,
+  );
+  const measured = container.querySelector('tbody td');
+  expect(measured).toHaveTextContent('Same cell');
+  rerender(
+    <StickyWrap
+      {...props}
+      sticky={{ ...props, bodyHeight: 76, columnWidths: [200] }}
+    >
+      {table}
+    </StickyWrap>,
+  );
+  expect(container.querySelector('[data-personal-sort-scroll] tbody td')).toBe(
+    measured,
+  );
+});
+
 const expectValidAriaLabels = (container: HTMLElement) => {
   const allCells = container.querySelectorAll('tbody td');
   const cellsWithLabels = container.querySelectorAll(

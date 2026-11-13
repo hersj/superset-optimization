@@ -107,6 +107,25 @@ interface TableSize {
   height: number;
 }
 
+const StyledCell = styled.td<{
+  $align: CSSProperties['textAlign'];
+  $date: boolean;
+  $bold: boolean;
+  $fill?: string;
+  $childColumn?: boolean;
+}>`
+  text-align: ${({ $align }) => $align};
+  white-space: ${({ $date }) => ($date ? 'nowrap' : undefined)};
+  position: relative;
+  font-weight: ${({ $bold, theme }) =>
+    $bold ? theme.fontWeightBold : theme.fontWeightNormal};
+  background: ${({ $fill }) => $fill};
+  --table-cell-background: ${({ $fill, theme }) =>
+    $fill || theme.colorBgContainer};
+  padding-left: ${({ $childColumn, theme }) =>
+    ($childColumn ? 5 : 1) * theme.sizeUnit}px;
+`;
+
 const ACTION_KEYS = {
   enter: 'Enter',
   spacebar: 'Spacebar',
@@ -1083,30 +1102,17 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             { backgroundColor, color },
             rowSurfaceColor,
           );
-          const StyledCell = styled.td`
-            text-align: ${sharedStyle.textAlign};
-            white-space: ${value instanceof Date ? 'nowrap' : undefined};
-            position: relative;
-            font-weight: ${color
-              ? `${theme.fontWeightBold}`
-              : `${theme.fontWeightNormal}`};
-            background: ${backgroundColor || undefined};
-            --table-cell-background: ${backgroundColor ||
-            theme.colorBgContainer};
-            padding-left: ${column.isChildColumn
-              ? `${theme.sizeUnit * 5}px`
-              : `${theme.sizeUnit}px`};
-          `;
-
-          const cellBarStyles = css`
-            position: absolute;
-            height: 100%;
-            display: block;
-            top: 0;
-            ${valueRange &&
-            typeof value === 'number' &&
-            valueRangeFlag &&
-            `
+          const cellBarStyles =
+            valueRange &&
+            css`
+              position: absolute;
+              height: 100%;
+              display: block;
+              top: 0;
+              ${valueRange &&
+              typeof value === 'number' &&
+              valueRangeFlag &&
+              `
                 width: ${`${cellWidth({
                   value: value as number,
                   valueRange,
@@ -1126,31 +1132,26 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                   })
                 };
               `}
-          `;
+            `;
 
-          let arrowStyles = css`
-            color: ${basicColorFormatters &&
-            basicColorFormatters[row.index][originKey]?.arrowColor ===
+          const arrowStyles =
+            arrow &&
+            css`
+              color: ${(basicColorColumnFormatters?.length
+                ? basicColorColumnFormatters[row.index][column.key]?.arrowColor
+                : basicColorFormatters?.[row.index][originKey]?.arrowColor) ===
               ColorSchemeEnum.Green
-              ? theme.colorSuccess
-              : theme.colorError};
-            margin-right: ${theme.sizeUnit}px;
-          `;
-
-          if (
-            basicColorColumnFormatters &&
-            basicColorColumnFormatters?.length > 0
-          ) {
-            arrowStyles = css`
-              color: ${basicColorColumnFormatters[row.index][column.key]
-                ?.arrowColor === ColorSchemeEnum.Green
                 ? theme.colorSuccess
                 : theme.colorError};
               margin-right: ${theme.sizeUnit}px;
             `;
-          }
 
           const cellProps = {
+            $align: sharedStyle.textAlign,
+            $date: value instanceof Date,
+            $bold: Boolean(color),
+            $fill: backgroundColor || undefined,
+            $childColumn: column.isChildColumn,
             'aria-labelledby': `header-${headerId}`,
             role: 'cell',
             // show raw number in title in case of numeric values

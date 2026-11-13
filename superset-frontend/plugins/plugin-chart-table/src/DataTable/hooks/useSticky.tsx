@@ -242,7 +242,6 @@ export function StickyWrap({
     });
   }, [maxWidth, maxHeight, setStickyState, scrollBarSize]);
 
-  let sizerTable: ReactElement | undefined;
   let headerTable: ReactElement | undefined;
   let footerTable: ReactElement | undefined;
   let bodyTable: ReactElement | undefined;
@@ -270,9 +269,11 @@ export function StickyWrap({
   if (needSizer) {
     const theadWithRef = cloneElement(thead, { ref: theadRef });
     const tfootWithRef = tfoot && cloneElement(tfoot, { ref: tfootRef });
-    sizerTable = (
+    // Keep the same body and cells when switching from natural to measured widths.
+    bodyTable = (
       <div
-        key="sizer"
+        key="body"
+        ref={scrollBodyRef}
         style={{
           height: maxHeight,
           overflow: 'auto',
@@ -405,7 +406,7 @@ export function StickyWrap({
         scrollFooterRef.current.scrollLeft = e.currentTarget.scrollLeft;
       }
     };
-    bodyTable = (
+    bodyTable ??= (
       <div
         key="body"
         ref={scrollBodyRef}
@@ -444,7 +445,6 @@ export function StickyWrap({
       {headerTable}
       {bodyTable}
       {footerTable}
-      {sizerTable}
     </StickyContainer>
   );
 }

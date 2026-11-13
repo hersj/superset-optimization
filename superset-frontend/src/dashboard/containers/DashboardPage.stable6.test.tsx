@@ -18,7 +18,9 @@
  */
 import type { ReactNode } from 'react';
 import { Suspense } from 'react';
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import { act, render, screen, waitFor } from 'spec/helpers/testing-library';
+import { getLastFilterValue } from 'src/dashboard/components/nativeFilters/FilterBar/keyValue';
+import { hydrateDashboard } from 'src/dashboard/actions/hydrate';
 import {
   useDashboard,
   useDashboardCharts,
@@ -83,7 +85,7 @@ jest.mock('src/components/CrudThemeProvider', () => ({
 
 jest.mock('src/dashboard/components/DashboardBuilder/DashboardBuilder', () => ({
   __esModule: true,
-  default: () => <div data-testid="dashboard-builder">DashboardBuilder</div>,
+  default: () => <div data-test="dashboard-builder">DashboardBuilder</div>,
 }));
 
 jest.mock('src/dashboard/components/SyncDashboardState', () => ({
@@ -97,9 +99,10 @@ jest.mock('src/dashboard/containers/Dashboard', () => ({
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-jest.mock('src/components/MessageToasts/withToasts', () => ({
-  useToasts: () => ({ addDangerToast: jest.fn(), addSuccessToast: jest.fn() }),
-}));
+jest.mock('src/components/MessageToasts/withToasts', () => {
+  const toasts = { addDangerToast: jest.fn(), addSuccessToast: jest.fn() };
+  return { useToasts: () => toasts };
+});
 
 jest.mock('src/dashboard/util/injectCustomCss', () => ({
   __esModule: true,
@@ -177,7 +180,7 @@ test('passes full theme object from dashboard API response to CrudThemeProvider'
   );
 
   await waitFor(() => {
-    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-builder')).toBeInTheDocument();
   });
 
   expect(MockCrudThemeProvider).toHaveBeenCalledWith(
@@ -217,7 +220,7 @@ test('uses theme from Redux dashboardInfo when it differs from API response (Pro
   );
 
   await waitFor(() => {
-    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-builder')).toBeInTheDocument();
   });
 
   // Redux theme should take priority over API response theme
@@ -245,7 +248,7 @@ test('passes null theme when Redux dashboardInfo.theme is explicitly null (theme
   );
 
   await waitFor(() => {
-    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-builder')).toBeInTheDocument();
   });
 
   // When theme is explicitly null in Redux (removed via Properties modal),
@@ -255,3 +258,61 @@ test('passes null theme when Redux dashboardInfo.theme is explicitly null (theme
     expect.anything(),
   );
 });
+
+test.each(['1', 'test-dashboard'])(
+  'reads viewer settings without waiting for chart definitions on route %s',
+  async route => {
+    mockUseDashboard.mockReturnValue({ result: null });
+    mockUseDashboardCharts.mockReturnValue({ result: null });
+    const get = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+      json: { result: {} },
+      response: new Response(),
+    });
+    let finishFilters!: (value: object) => void;
+    jest.mocked(getLastFilterValue).mockReturnValueOnce(
+      new Promise(resolve => {
+        finishFilters = resolve;
+      }),
+    );
+    const page = () => (
+      <Suspense fallback="loading">
+        <DashboardPage idOrSlug={route} />
+      </Suspense>
+    );
+    const view = render(page(), {
+      useRedux: true,
+      useRouter: true,
+      initialState: {
+        user: { userId: 7 },
+        dashboardInfo: { id: 2, metadata: {} },
+        dashboardState: { sliceIds: [] },
+        nativeFilters: { filters: {} },
+        dataMask: {},
+      },
+    });
+    expect(getLastFilterValue).toHaveBeenCalledTimes(route === '1' ? 1 : 0);
+    mockUseDashboard.mockReturnValue({ result: mockDashboard });
+    view.rerender(page());
+    expect(getLastFilterValue).toHaveBeenCalledWith(1);
+    for (const path of ['chart_row_limits', 'chart_sorts']) {
+      expect(get).toHaveBeenCalledWith({
+        endpoint: `/api/v1/dashboard/1/${path}`,
+      });
+    }
+    expect(hydrateDashboard).not.toHaveBeenCalled();
+
+    mockUseDashboardCharts.mockReturnValue({ result: [] });
+    view.rerender(page());
+    expect(screen.queryByTestId('dashboard-builder')).not.toBeInTheDocument();
+    const filters = { date: { extraFormData: { time_range: 'Last week' } } };
+    await act(async () => {
+      finishFilters(filters);
+    });
+    expect(await screen.findByTestId('dashboard-builder')).toBeInTheDocument();
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: filters }),
+    );
+    expect(getLastFilterValue).toHaveBeenCalledTimes(1);
+    expect(hydrateDashboard).toHaveBeenCalledTimes(1);
+  },
+);
