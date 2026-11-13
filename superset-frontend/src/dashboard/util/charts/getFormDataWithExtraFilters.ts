@@ -176,7 +176,7 @@ function buildExistingColumnsSet(chart: ChartQueryPayload): Set<string> {
     boxPlotColumns.forEach(col => existingColumns.add(col));
   }
 
-  if (chartType === 'pivot_table_v2') {
+  if (chartType === 'pivot_table_v2' || chartType === 'antv_s2_pivot') {
     const pivotColumns = extractColumnNames(
       chart.form_data?.groupbyColumns || [],
     );
@@ -264,6 +264,8 @@ function applyChartSpecificGroupBy(
       groupByFormData.entity = limitedColumns[1];
     }
     groupByFormData.groupby = [];
+  } else if (chartType === 'antv_s2_pivot') {
+    groupByFormData.groupbyRows = groupByColumns;
   } else if (chartType === 'pivot_table_v2') {
     groupByFormData.groupbyColumns = groupByColumns;
   } else if (chartType === 'treemap_v2') {
@@ -292,6 +294,7 @@ function processGroupByCustomizations(
   source?: string;
   target?: string;
   groupbyColumns?: string[];
+  groupbyRows?: string[];
 } {
   if (!chartCustomizationItems || chartCustomizationItems.length === 0) {
     return {};

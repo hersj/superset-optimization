@@ -675,7 +675,7 @@ export default function CustomTimeFilterPlugin(props: any) {
   const calendarLatestDate =
     latestDataDate === null && isValidIsoDate(ownState.profitDataEndDate)
       ? ownState.profitDataEndDate
-      : latestDataDate ?? undefined;
+      : (latestDataDate ?? undefined);
   const getDataEndDate = useCallback(
     () => getProfitDataEndDate(new Date(), dataLagDays, calendarLatestDate),
     [dataLagDays, calendarLatestDate],
@@ -2606,11 +2606,19 @@ export default function CustomTimeFilterPlugin(props: any) {
       <div style={{ display: 'grid', gap: 8 }}>
         {[
           ['last_7d', 'last_30d', 'last_90d'],
-          ['last_month', 'this_month', 'this_quarter', 'this_year'],
+          ['last_year', 'this_year', 'last_month', 'this_month'],
         ].map((keys, index) => (
           <div
             key={keys[0]}
-            style={index === 0 ? styles.monthGrid : styles.quarterGrid}
+            style={
+              index === 0
+                ? styles.monthGrid
+                : {
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: 6,
+                  }
+            }
           >
             {DEFAULT_PRESETS.filter(p => keys.includes(p.key)).map(p => (
               <button
@@ -2619,6 +2627,9 @@ export default function CustomTimeFilterPlugin(props: any) {
                 style={{
                   ...(activePreset === p.key ? styles.btnActive : styles.btn),
                   minHeight: 32,
+                  ...(index === 1
+                    ? { padding: '5px 0', whiteSpace: 'nowrap' as const }
+                    : {}),
                 }}
                 onClick={() => handlePresetClick(p)}
               >

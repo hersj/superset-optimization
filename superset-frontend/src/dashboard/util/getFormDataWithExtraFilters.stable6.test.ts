@@ -466,3 +466,23 @@ test('Scope boundary: display control with chartsInScope:[] does not affect the 
   const result = getFormDataWithExtraFilters(argsOutOfScope);
   expectGroupBy(result, ['original_column']);
 });
+
+test('AntV S2 dynamic grouping changes rows and preserves the column axis', () => {
+  const args = makeGroupByArgs(['country']);
+  args.chart = {
+    ...args.chart,
+    form_data: {
+      ...args.chart.form_data,
+      viz_type: 'antv_s2_pivot',
+      groupbyRows: ['lt'],
+      groupbyColumns: ['biz_day'],
+    },
+  };
+  const result = getFormDataWithExtraFilters(args);
+  expect(result).toEqual(
+    expect.objectContaining({
+      groupbyRows: ['country'],
+      groupbyColumns: ['biz_day'],
+    }),
+  );
+});

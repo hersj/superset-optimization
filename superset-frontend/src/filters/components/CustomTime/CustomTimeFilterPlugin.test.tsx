@@ -49,8 +49,10 @@ describe('CustomTimeFilterPlugin', () => {
   });
 
   test.each([
+    ['去年', 'last_year', '2025-01-01 : 2026-01-01'],
+    ['本年', 'this_year', '2026-01-01 : 2026-11-12'],
     ['上月', 'last_month', '2026-10-01 : 2026-11-01'],
-    ['本季度', 'this_quarter', '2026-10-01 : 2026-11-12'],
+    ['本月', 'this_month', '2026-11-01 : 2026-11-12'],
   ])('%s publishes its preset and query range', (label, preset, range) => {
     jest.useFakeTimers().setSystemTime(new Date('2026-11-13T10:00:00+08:00'));
     try {

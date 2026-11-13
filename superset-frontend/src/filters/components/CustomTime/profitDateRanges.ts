@@ -12,6 +12,7 @@ const PRESET_LABELS: Record<string, string> = {
   last_7d: '近7天',
   last_30d: '近30天',
   last_90d: '近90天',
+  last_year: '去年',
   last_month: '上月',
   this_month: '本月',
   this_quarter: '本季度',
@@ -124,6 +125,9 @@ export function getProfitPresetRange(
     start = addDays(dataEnd, -29);
   } else if (presetKey === 'last_90d') {
     start = addDays(dataEnd, -89);
+  } else if (presetKey === 'last_year') {
+    endExclusive = startOfYear(dataEnd);
+    start = new Date(Date.UTC(dataEnd.getUTCFullYear() - 1, 0, 1));
   } else if (presetKey === 'last_month') {
     endExclusive = startOfMonth(dataEnd);
     start = new Date(
