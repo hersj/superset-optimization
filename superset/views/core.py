@@ -917,6 +917,15 @@ class Superset(BaseSupersetView):
 
         if file_path and os.path.isfile(file_path):
             response = send_file(file_path, mimetype="application/json")
+            revision = app.config.get("VERSION_SHA")
+            if revision and request.args.get("v") == revision:
+                # A new release requests a different URL before rendering the UI.
+                response.cache_control.clear()
+                response.cache_control.private = True
+                response.cache_control.max_age = 31536000
+                response.cache_control.immutable = True
+                response.vary.add("Cookie")
+                return response
             response.headers["Cache-Control"] = (
                 "no-store, no-cache, must-revalidate, max-age=0"
             )

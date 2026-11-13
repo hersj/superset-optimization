@@ -655,8 +655,17 @@ def get_spa_template_context(
     dark_theme_tokens = dark_theme.get("token", {}) if dark_theme else {}
     dark_theme_bg = dark_theme_tokens.get("colorBgBase", "#000") if dark_theme else None
 
+    locale = payload["common"].get("locale")
+    language_pack_url = None
+    if locale and locale != "en":
+        language_pack_url = url_for(
+            "Superset.language_pack", lang=locale, v=app.config.get("VERSION_SHA")
+        )
+        payload["language_pack_url"] = language_pack_url
+
     return {
         "entry": entry,
+        "language_pack_url": language_pack_url,
         "bootstrap_data": json.dumps(
             payload, default=json.pessimistic_json_iso_dttm_ser
         ),

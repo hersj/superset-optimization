@@ -172,6 +172,7 @@ export interface CommonBootstrapData {
 }
 
 export interface BootstrapData {
+  language_pack_url?: string;
   user?: BootstrapUser;
   common: CommonBootstrapData;
   config?: any;

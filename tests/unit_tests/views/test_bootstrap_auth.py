@@ -14,11 +14,14 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import json
+from inspect import unwrap
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from flask import g, session
+from flask import current_app, g, session
 from flask_appbuilder.const import (
     AUTH_DB,
     AUTH_LDAP,
@@ -28,6 +31,7 @@ from flask_appbuilder.const import (
 
 from superset.views.base import (
     cached_common_bootstrap_data,
+    get_spa_template_context,
     get_theme_bootstrap_data,
     menu_data,
 )
@@ -190,3 +194,54 @@ def test_recaptcha_shown_for_non_federated_auth(
     payload = _get_bootstrap()
 
     assert payload["conf"]["RECAPTCHA_PUBLIC_KEY"] == "test-key"
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [("zh", "/superset/language_pack/zh/?v=aabbccdd"), ("en", None)],
+)
+def test_language_pack_preload_matches_bootstrap(
+    app_context: None,
+    monkeypatch: pytest.MonkeyPatch,
+    locale: str,
+    expected: str | None,
+) -> None:
+    monkeypatch.setitem(current_app.config, "VERSION_SHA", "aabbccdd")
+    with (
+        current_app.test_request_context(),
+        patch(
+            "superset.views.base.get_spa_payload",
+            return_value={"common": {"locale": locale}},
+        ),
+    ):
+        context = get_spa_template_context()
+    assert context["language_pack_url"] == expected
+    assert json.loads(context["bootstrap_data"]).get("language_pack_url") == expected
+
+
+@pytest.mark.parametrize("version", ["aabbccdd", "old", ""])
+def test_only_current_language_pack_gets_long_private_cache(
+    app_context: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    from superset.views.core import Superset
+
+    monkeypatch.setitem(current_app.config, "VERSION_SHA", "aabbccdd")
+    pack = tmp_path / "messages.json"
+    pack.write_text('{"locale":"zh"}')
+    with (
+        current_app.test_request_context(query_string={"v": version}),
+        patch("superset.views.core.safe_join", return_value=str(pack)),
+    ):
+        response = unwrap(Superset.language_pack)(None, "zh")
+        try:
+            assert response.status_code == 200
+            if version == "aabbccdd":
+                assert (
+                    response.cache_control.private and response.cache_control.immutable
+                )
+                assert response.cache_control.max_age == 31536000
+                assert "Cookie" in response.vary
+            else:
+                assert response.cache_control.no_store
+        finally:
+            response.close()
