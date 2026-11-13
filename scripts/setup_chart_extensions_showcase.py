@@ -65,7 +65,7 @@ with app.app_context():
     percentage["sqlExpression"] = (
         "ROUND((" + percentage["sqlExpression"] + ") * 100, 2)"
     )
-    template = '{{#each data}}<div class="overview">'
+    cells = []
     for name in names:
         field = "毛利率百分数" if name == "毛利率" else name
         value = (
@@ -77,17 +77,12 @@ with app.app_context():
             + ("%" if name == "毛利率" else "")
             + "{{/if}}"
         )
-        template += "<div><span>" + name + "</span><strong>" + value + "</strong></div>"
-    template += "</div>{{/each}}"
-    css = """
-    .overview{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
-      gap:20px;padding:20px 12px}
-    .overview span{display:block;font-size:13px;opacity:.7}
-    .overview strong{display:block;margin-top:10px;font-size:25px;
-      font-weight:600;font-variant-numeric:tabular-nums}
-    @media(max-width:900px){
-      .overview{grid-template-columns:repeat(3,minmax(0,1fr))}}
-    """
+        cells.append("**" + value + "**")
+    template = (
+        "| " + " | ".join(names) + " |\n"
+        "| " + " | ".join(["---"] * len(names)) + " |\n"
+        "{{#each data}}| " + " | ".join(cells) + " |\n{{/each}}"
+    )
     specs = [
         (
             "指标总览",
@@ -96,7 +91,7 @@ with app.app_context():
                 "groupby": [],
                 "metrics": card_metrics,
                 "handlebarsTemplate": template,
-                "styleTemplate": css,
+                "styleTemplate": "",
             },
         ),
         (
@@ -211,6 +206,17 @@ with app.app_context():
         db.session.flush()
         dashboard.slices = charts
         ids = [s.id for s in charts]
+        selector = f"#chart-id-{ids[0]}"
+        dashboard.css = (
+            selector
+            + " table{width:100%;table-layout:fixed;border-collapse:separate}"
+            + selector
+            + " th{border:0;text-align:left;font-size:13px;"
+            "font-weight:500;padding:12px 12px 4px}"
+            + selector
+            + " td{border:0;text-align:left;font-size:24px;"
+            "padding:4px 12px 16px;font-variant-numeric:tabular-nums}"
+        )
         position = {
             "DASHBOARD_VERSION_KEY": "v2",
             "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["GRID_ID"]},
