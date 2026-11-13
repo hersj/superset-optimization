@@ -59,41 +59,19 @@ with app.app_context():
     def selected(labels):
         return [copy.deepcopy(metrics[label]) for label in labels]
 
-    card_metrics = selected(names)
-    percentage = card_metrics[-1]
-    percentage["label"] = "毛利率百分数"
-    percentage["sqlExpression"] = (
-        "ROUND((" + percentage["sqlExpression"] + ") * 100, 2)"
-    )
-    cells = []
-    for name in names:
-        field = "毛利率百分数" if name == "毛利率" else name
-        value = (
-            "{{#if (eq ["
-            + field
-            + "] null)}}—{{else}}{{formatNumber ["
-            + field
-            + '] "en-US"}}'
-            + ("%" if name == "毛利率" else "")
-            + "{{/if}}"
-        )
-        cells.append("**" + value + "**")
-    template = (
-        "| " + " | ".join(names) + " |\n"
-        "| " + " | ".join(["---"] * len(names)) + " |\n"
-        "{{#each data}}| " + " | ".join(cells) + " |\n{{/each}}"
-    )
     specs = [
         (
-            "指标总览",
-            "handlebars",
+            name,
+            "big_number_total",
             {
-                "groupby": [],
-                "metrics": card_metrics,
-                "handlebarsTemplate": template,
-                "styleTemplate": "",
+                "metric": copy.deepcopy(metrics[name]),
+                "y_axis_format": ".1%" if name == "毛利率" else ",.2f",
+                "subheader": "" if name == "毛利率" else "USD",
+                "is_timeseries": False,
             },
-        ),
+        )
+        for name in ["配送销售额", "毛利润", "毛利率"]
+    ] + [
         (
             "AntV S2｜经营透视",
             "antv_s2_pivot",
@@ -206,16 +184,9 @@ with app.app_context():
         db.session.flush()
         dashboard.slices = charts
         ids = [s.id for s in charts]
-        selector = f"#chart-id-{ids[0]}"
-        dashboard.css = (
-            selector
-            + " table{width:100%;table-layout:fixed;border-collapse:separate}"
-            + selector
-            + " th{border:0;text-align:left;font-size:13px;"
-            "font-weight:500;padding:12px 12px 4px}"
-            + selector
-            + " td{border:0;text-align:left;font-size:24px;"
-            "padding:4px 12px 16px;font-variant-numeric:tabular-nums}"
+        dashboard.css = ""
+        s2_index = next(
+            i for i, (_, kind, _) in enumerate(specs) if kind == "antv_s2_pivot"
         )
         position = {
             "DASHBOARD_VERSION_KEY": "v2",
@@ -223,7 +194,7 @@ with app.app_context():
             "GRID_ID": {"id": "GRID_ID", "type": "GRID", "children": []},
         }
         for row_index, (indexes, height) in enumerate(
-            [([0], 24), ([1], 58), ([2, 3], 48), ([4], 48)]
+            [([0, 1, 2], 26), ([3], 58), ([4, 5], 48), ([6], 48)]
         ):
             row_id = f"ROW-showcase-{row_index}"
             position["GRID_ID"]["children"].append(row_id)
@@ -277,9 +248,9 @@ with app.app_context():
             "targets": [{"datasetId": 184, "column": {"name": "lt"}}],
             "scope": {
                 "rootPath": ["ROOT_ID"],
-                "excluded": [i for i in ids if i != ids[1]],
+                "excluded": [i for i in ids if i != ids[s2_index]],
             },
-            "chartsInScope": [ids[1]],
+            "chartsInScope": [ids[s2_index]],
             "cascadeParentIds": [],
             "defaultDataMask": {
                 "extraFormData": {"custom_form_data": {"groupby": ["lt"]}},
