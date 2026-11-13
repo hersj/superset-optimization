@@ -1116,3 +1116,63 @@ def test_comparison_options_reject_invalid_offsets_before_query(app, offsets):
     command = GetCascadeFilterOptionsCommand(87, 184, ["sku"], time_offsets=offsets)
     with app.app_context(), pytest.raises(ValueError, match="comparison|Comparison"):
         command._option_time_ranges(datetime(2026, 10, 1), datetime(2026, 11, 1))
+
+
+@pytest.mark.parametrize(
+    ("rule", "compact"),
+    [
+        (None, True),
+        (
+            """(("shop_id" IN (
+                SELECT ss.shop_id FROM shop_staff ss JOIN operators o ON o.operator_id = ss.operator_id
+                WHERE o.login_username = 'O''Brien' AND o.is_active
+            )))""",
+            True,
+        ),
+        (
+            """(("shop_id" IN (SELECT DISTINCT shop_id FROM other_permissions)))""",
+            False,
+        ),
+        ("""(("asin" = 'X'))""", False),
+    ],
+)
+def test_profit_option_source_keeps_exact_ranges_and_unsupported_rls_on_facts(
+    rule, compact
+):
+    dataset = MagicMock(schema="public", table_name="profit_dws_daily_v3_usd")
+    dataset.columns = []
+    command = GetCascadeFilterOptionsCommand(
+        85,
+        184,
+        ["country", "lt"],
+        time_column="biz_day",
+        time_ranges=["2026-03-01 : 2026-03-03", "2026-04-07 : 2026-04-08"],
+    )
+    command._filter_metadata = {
+        "time_columns": {"biz_day"},
+        "parent_columns_by_column": {"country": [], "lt": []},
+    }
+    engine = MagicMock()
+    engine.execute.return_value.scalar.return_value = True
+    statement, params = command._build_statement(
+        dataset,
+        None,
+        None,
+        [rule] if rule else [],
+        engine=engine,
+    )
+    sql = str(statement)
+    assert ("profit_v3_cascade_source" in sql) == compact
+    assert sql.count("active_days && daterange") == (2 if compact else 0)
+    if rule:
+        assert rule in sql
+    if compact:
+        assert params["first_month"] == datetime(2026, 3, 1).date()
+        assert params["end_date"] == datetime(2026, 4, 8).date()
+        engine.execute.return_value.scalar.return_value = False
+        fallback, _ = command._build_statement(
+            dataset, None, None, [rule] if rule else [], engine=engine
+        )
+        assert "profit_v3_cascade_source" not in str(fallback)
+    else:
+        engine.execute.assert_not_called()

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections import OrderedDict
 from copy import deepcopy
@@ -29,6 +30,7 @@ from flask_jwt_extended import (
     verify_jwt_in_request,
 )
 from sqlalchemy import bindparam, text
+from sqlalchemy.engine import Engine
 
 from superset import db
 from superset.commands.base import BaseCommand
@@ -38,6 +40,28 @@ from superset.models.dashboard import Dashboard
 from superset.utils.selected_time_ranges import (
     parse_selected_time_ranges,
     PREVIOUS_SELECTED_PERIOD,
+)
+
+# The compact view carries only these physical option columns and shop_id.
+PROFIT_OPTION_COLUMNS = frozenset(
+    {
+        "country",
+        "department_label",
+        "grade",
+        "kk_sku",
+        "lt",
+        "main_pf",
+        "main_spu",
+        "operator_engineer_name",
+        "shop_name",
+    }
+)
+# Only this complete, compiled shop rule can be applied unchanged on that grain.
+# Keep all other predicates on the original facts, including ASIN/SKU permissions.
+SHOP_STAFF_RLS = re.compile(
+    r"""\(\(\s*"shop_id"\s+IN\s+\(\s*SELECT\s+ss\.shop_id\s+FROM\s+shop_staff\s+ss\s+"""
+    r"JOIN\s+operators\s+o\s+ON\s+o\.operator_id\s*=\s*ss\.operator_id\s+"
+    r"WHERE\s+o\.login_username\s*=\s*'(?:''|[^'])*'\s+AND\s+o\.is_active\s*\)\s*\)\s*\)"
 )
 
 GENERIC_STRING_TYPE = 1
@@ -228,10 +252,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         ) as engine:
             rls_clauses = self._compile_rls_clauses(rls_filters, engine.dialect)
             statement, params = self._build_statement(
-                dataset,
-                since,
-                until,
-                rls_clauses,
+                dataset, since, until, rls_clauses, engine=engine,
             )
             rows = engine.execute(statement, params).mappings().all()
 
@@ -403,6 +424,8 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         since: datetime | None,
         until: datetime | None,
         rls_clauses: list[str],
+        *,
+        engine: Engine | None = None,
     ) -> tuple[Any, dict[str, Any]]:
         table_name = get_dataset_table_name(dataset)
         params: dict[str, Any] = {}
@@ -479,6 +502,52 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             )
             # Calculated columns may reference qualified fields in the original relation.
             if scope_columns.isdisjoint(calculated_columns):
+                selected = ranges
+                if selected is None and since is not None and until is not None:
+                    selected = [(since, until)]
+                if (
+                    self._dataset_id == 184
+                    and engine is not None
+                    and selected
+                    and time_expression == '"biz_day"'
+                    and scope_columns <= PROFIT_OPTION_COLUMNS
+                    and all(SHOP_STAFF_RLS.fullmatch(rule) for rule in rls_clauses)
+                    and all(
+                        value.tzinfo is None and value.time() == datetime.min.time()
+                        for interval in selected
+                        for value in interval
+                    )
+                    and all(left < right for left, right in selected)
+                    and engine.execute(
+                        text(
+                            "SELECT has_table_privilege(to_regclass("
+                            "'public.profit_v3_cascade_source'), 'SELECT') "
+                            "AND NOT row_security_active('public.profit_dws_daily_v3_usd')"
+                        )
+                    ).scalar()
+                    is True
+                ):
+                    table_name = '"public"."profit_v3_cascade_source"'
+                    day_ranges = []
+                    for index, _ in enumerate(selected):
+                        start = (
+                            f":range_{index}_since" if ranges is not None else ":since"
+                        )
+                        end = (
+                            f":range_{index}_until" if ranges is not None else ":until"
+                        )
+                        day_ranges.append(
+                            f"active_days && daterange(CAST({start} AS date), CAST({end} AS date), '[)')"
+                        )
+                    params["first_month"] = (
+                        min(a for a, _ in selected).date().replace(day=1)
+                    )
+                    params["end_date"] = max(b for _, b in selected).date()
+                    source_filters = [
+                        *rls_clauses,
+                        "month_start >= :first_month AND month_start < :end_date",
+                        "(" + " OR ".join(day_ranges) + ")",
+                    ]
                 projection = ", ".join(map(quote_identifier, sorted(scope_columns)))
                 where = " AND ".join(source_filters) or "TRUE"
                 source_cte = (
