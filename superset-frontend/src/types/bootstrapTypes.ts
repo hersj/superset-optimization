@@ -172,6 +172,7 @@ export interface CommonBootstrapData {
 }
 
 export interface BootstrapData {
+  dashboard?: { id: number; slug?: string | null };
   language_pack_url?: string;
   user?: BootstrapUser;
   common: CommonBootstrapData;

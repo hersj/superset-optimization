@@ -832,6 +832,12 @@ class Superset(BaseSupersetView):
         )
 
         return self.render_app_template(
+            extra_bootstrap_data={
+                "dashboard": {"id": dashboard.id, "slug": dashboard.slug},
+            },
+            dashboard_charts_url=url_for(
+                "DashboardRestApi.get_charts", id_or_slug=dashboard_id_or_slug
+            ),
             dashboard_datasets_url=url_for(
                 "DashboardRestApi.get_datasets", id_or_slug=dashboard_id_or_slug
             ),

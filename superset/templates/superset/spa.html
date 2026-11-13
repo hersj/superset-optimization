@@ -35,6 +35,9 @@
       {% if language_pack_url %}
         <link rel="preload" as="fetch" crossorigin="anonymous" href="{{ language_pack_url }}">
       {% endif %}
+      {% if dashboard_charts_url %}
+        <link rel="preload" as="fetch" crossorigin="anonymous" href="{{ dashboard_charts_url }}">
+      {% endif %}
       {% if dashboard_datasets_url %}
         <link rel="preload" as="fetch" crossorigin="anonymous" href="{{ dashboard_datasets_url }}">
       {% endif %}

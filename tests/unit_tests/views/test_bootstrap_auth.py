@@ -245,3 +245,27 @@ def test_only_current_language_pack_gets_long_private_cache(
                 assert response.cache_control.no_store
         finally:
             response.close()
+
+
+def test_full_dashboard_bootstrap_starts_authorized_definitions_early(
+    app_context: None,
+) -> None:
+    from superset.views.core import Superset
+
+    dashboard = MagicMock(
+        id=85, slug="sales-trend", dashboard_title="Sales", published=True
+    )
+    view = MagicMock()
+    with (
+        current_app.test_request_context(),
+        patch("superset.views.core.Dashboard.get", return_value=dashboard),
+        patch("superset.views.core.security_manager.is_owner", return_value=False),
+    ):
+        unwrap(Superset.dashboard)(view, "sales-trend")
+    dashboard.raise_for_access.assert_called_once()
+    context = view.render_app_template.call_args.kwargs
+    assert context["extra_bootstrap_data"] == {
+        "dashboard": {"id": 85, "slug": "sales-trend"}
+    }
+    assert context["dashboard_charts_url"] == "/api/v1/dashboard/sales-trend/charts"
+    assert context["dashboard_datasets_url"] == "/api/v1/dashboard/sales-trend/datasets"

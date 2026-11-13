@@ -86,6 +86,7 @@ import {
   createFilterStateSaveQueue,
 } from 'src/dashboard/util/pendingFilterState';
 
+import getBootstrapData from 'src/utils/getBootstrapData';
 import { nanoid } from 'nanoid';
 import type { ActiveFilters } from '../types';
 import { RootState } from '../types';
@@ -232,8 +233,11 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const error = dashboardApiError || chartsApiError;
   const readyToRender = Boolean(dashboard && charts);
   const { dashboard_title, id = 0 } = dashboard || {};
-  // Numeric routes already identify the dashboard. Slugs need its API result.
-  const settingsId = id || (/^\d+$/.test(idOrSlug) ? Number(idOrSlug) : 0);
+  const initialDashboard = getBootstrapData().dashboard;
+  const settingsId =
+    id ||
+    (/^\d+$/.test(idOrSlug) ? Number(idOrSlug) : 0) ||
+    (initialDashboard?.slug === idOrSlug ? initialDashboard.id : 0);
   const scope = JSON.stringify([userId, id]);
   const saveQueuedFilterState = useMemo(
     () =>

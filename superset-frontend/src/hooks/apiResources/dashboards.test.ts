@@ -167,3 +167,16 @@ test('navigation retries a failed optional prefetch', async () => {
   expect(fetchMock.callHistory.calls()).toHaveLength(1);
   fetchMock.clearHistory().removeRoutes();
 });
+
+
+test('chart definitions consume the same authenticated preload mode', async () => {
+  fetchMock.get('glob:*/api/v1/dashboard/5/charts', { result: [] });
+  const { waitForNextUpdate } = renderHook(() => useDashboardCharts(5));
+  await waitForNextUpdate();
+  expect(fetchMock.callHistory.lastCall()?.options).toMatchObject({
+    mode: 'cors',
+    credentials: 'same-origin',
+  });
+  expect(fetchMock.callHistory.calls()).toHaveLength(1);
+  fetchMock.clearHistory().removeRoutes();
+});
