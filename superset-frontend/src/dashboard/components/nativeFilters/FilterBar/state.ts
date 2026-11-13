@@ -127,29 +127,41 @@ export const useInitialization = (loadBeforeCharts: boolean) => {
   const [isInitialized, setIsInitialized] = useState(false);
   const charts = useSelector<RootState, ChartsState>(state => state.charts);
   const ready = loadBeforeCharts || isInitialized;
-  const chartCount = ready
-    ? 0
-    : document.querySelectorAll('[data-ui-anchor="chart"]').length;
-  const loadedChartCount = ready
-    ? 0
-    : Object.values(charts).filter(chart => chart.chartStatus !== 'loading')
-        .length;
+  const visibleCharts = ready
+    ? []
+    : Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.chart-slice[data-test-chart-id]',
+        ),
+      ).filter(holder => {
+        const box = holder.getBoundingClientRect();
+        return (
+          box.width > 0 &&
+          box.height > 0 &&
+          box.top < window.innerHeight &&
+          box.bottom > 0 &&
+          box.left < window.innerWidth &&
+          box.right > 0
+        );
+      });
+  const visibleReady =
+    visibleCharts.length > 0 &&
+    visibleCharts.every(holder => {
+      const chart = charts[Number(holder.dataset.testChartId)];
+      return chart && chart.chartStatus !== 'loading';
+    });
 
   useEffect(() => {
-    if (isInitialized) return undefined;
-    if (
-      loadBeforeCharts ||
-      (chartCount > 0 && loadedChartCount >= chartCount)
-    ) {
+    if (!isInitialized && (loadBeforeCharts || visibleReady))
       setIsInitialized(true);
-      return undefined;
-    }
-    if (chartCount === 0) {
-      const timer = setTimeout(() => setIsInitialized(true), 1000);
-      return () => clearTimeout(timer);
-    }
-    return undefined;
-  }, [chartCount, loadedChartCount, loadBeforeCharts, isInitialized]);
+  }, [isInitialized, loadBeforeCharts, visibleReady]);
+
+  useEffect(() => {
+    if (ready) return undefined;
+    // Offscreen and inactive charts can remain lazy for the entire visit.
+    const timer = setTimeout(() => setIsInitialized(true), 1000);
+    return () => clearTimeout(timer);
+  }, [ready]);
 
   return ready;
 };

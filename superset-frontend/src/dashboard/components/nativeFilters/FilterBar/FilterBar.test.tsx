@@ -20,7 +20,12 @@
 import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
 import { testWithId } from 'src/utils/testUtils';
-import { Preset, makeApi, SupersetClient, type QueryFormData } from '@superset-ui/core';
+import {
+  Preset,
+  makeApi,
+  SupersetClient,
+  type QueryFormData,
+} from '@superset-ui/core';
 import * as chartActions from 'src/components/Chart/chartAction';
 import buildDateQuery from 'src/filters/components/CustomTime/buildQuery';
 import { useInitialization } from './state';
@@ -662,34 +667,107 @@ test('starts the bounded date lookup while the visible chart waits, then shares 
   }
 });
 
-test('cancels the empty-page fallback when a loading chart appears and on unmount', () => {
-  const Probe = ({ tick = 0 }) => (
-    <span data-tick={tick}>{String(useInitialization(false))}</span>
-  );
+const OrdinaryBar = ({ tick = 0 }) => (
+  <span data-tick={tick}>{String(useInitialization(false))}</span>
+);
+
+const chartBox = (top: number, width = 240) => ({
+  x: 0,
+  y: top,
+  left: 0,
+  top,
+  right: width,
+  bottom: top + 100,
+  width,
+  height: 100,
+  toJSON: () => ({}),
+});
+
+test.each([
+  [56, [645, 646, 647, 648, 649, 650, 750], 4],
+  [
+    71,
+    [718, 719, 720, 721, 723, 743, 744, 746, 747, 748, 749, 751, 752, 753],
+    6,
+  ],
+] as const)(
+  'dashboard %i waits only for its visible charts',
+  (_dashboard, ids, visible) => {
+    const grid = document.createElement('div');
+    const charts = Object.fromEntries(
+      ids.map((id, i) => {
+        const holder = grid.appendChild(document.createElement('div'));
+        holder.className = 'chart-slice';
+        holder.dataset.testChartId = String(id);
+        holder.appendChild(document.createElement('div')).dataset.uiAnchor =
+          'chart';
+        const top = i < visible ? 10 : window.innerHeight + 100;
+        holder.getBoundingClientRect = () => chartBox(top);
+        // Inactive tab stays mounted but has no layout box.
+        if (i === ids.length - 1)
+          holder.getBoundingClientRect = () => chartBox(0, 0);
+        return [
+          id,
+          {
+            id,
+            chartStatus:
+              i < visible - 1 || i === visible ? 'rendered' : 'loading',
+          },
+        ];
+      }),
+    );
+    document.body.appendChild(grid);
+    try {
+      const view = render(<OrdinaryBar />, {
+        useRedux: true,
+        initialState: { ...stateWithoutNativeFilters, charts },
+      });
+      expect(screen.getByText('false')).toBeInTheDocument();
+      // The last loading card moves offscreen after layout settles.
+      const last = grid.children[visible - 1];
+      last.getBoundingClientRect = () => chartBox(window.innerHeight + 1);
+      view.rerender(<OrdinaryBar tick={1} />);
+      expect(screen.getByText('true')).toBeInTheDocument();
+    } finally {
+      grid.remove();
+    }
+  },
+);
+
+test('bounds ordinary chart waiting to one second across rerenders and cancels on unmount', () => {
   const marker = document.createElement('div');
-  marker.dataset.uiAnchor = 'chart';
-  const view = render(<Probe />, {
+  marker.className = 'chart-slice';
+  marker.dataset.testChartId = '1';
+  marker.getBoundingClientRect = () => chartBox(0);
+  document.body.appendChild(marker);
+  const options = {
     useRedux: true,
     initialState: {
       ...stateWithoutNativeFilters,
       charts: { 1: { id: 1, chartStatus: 'loading' } },
     },
-  });
+  };
   try {
-    document.body.appendChild(marker);
-    view.rerender(<Probe tick={1} />);
+    const view = render(<OrdinaryBar />, options);
     act(() => {
-      jest.advanceTimersByTime(1000);
+      jest.advanceTimersByTime(900);
+    });
+    view.rerender(<OrdinaryBar tick={1} />);
+    act(() => {
+      jest.advanceTimersByTime(99);
     });
     expect(screen.getByText('false')).toBeInTheDocument();
-    marker.remove();
-    view.rerender(<Probe tick={2} />);
-    const count = jest.getTimerCount();
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(screen.getByText('true')).toBeInTheDocument();
     view.unmount();
+    const next = render(<OrdinaryBar />, options);
+    const count = jest.getTimerCount();
+    next.unmount();
     expect(jest.getTimerCount()).toBeLessThan(count);
   } finally {
     marker.remove();
-    view.unmount();
   }
 });
 
