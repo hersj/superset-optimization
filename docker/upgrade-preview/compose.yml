@@ -25,6 +25,7 @@ services:
     ports: ["18088:8088"]
     volumes:
       - home:/app/superset_home
+      - /superset/extensions:/app/extensions:ro
       - /superset/releases/operator-erp-line-20260908/deploy/operator_registration_config.py:/app/operator-registration/operator_registration_config.py:ro
       - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
     mem_limit: 2g

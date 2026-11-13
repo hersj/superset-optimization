@@ -9,10 +9,12 @@ export interface ProfitComparisonRanges {
 }
 
 const PRESET_LABELS: Record<string, string> = {
-  last_7d: '最近7天',
-  last_30d: '最近30天',
-  last_90d: '最近90天',
+  last_7d: '近7天',
+  last_30d: '近30天',
+  last_90d: '近90天',
+  last_month: '上月',
   this_month: '本月',
+  this_quarter: '本季度',
   this_year: '本年',
   this_fiscal_year: '本财年',
 };
@@ -122,8 +124,21 @@ export function getProfitPresetRange(
     start = addDays(dataEnd, -29);
   } else if (presetKey === 'last_90d') {
     start = addDays(dataEnd, -89);
+  } else if (presetKey === 'last_month') {
+    endExclusive = startOfMonth(dataEnd);
+    start = new Date(
+      Date.UTC(dataEnd.getUTCFullYear(), dataEnd.getUTCMonth() - 1, 1),
+    );
   } else if (presetKey === 'this_month') {
     start = startOfMonth(dataEnd);
+  } else if (presetKey === 'this_quarter') {
+    start = new Date(
+      Date.UTC(
+        dataEnd.getUTCFullYear(),
+        Math.floor(dataEnd.getUTCMonth() / 3) * 3,
+        1,
+      ),
+    );
   } else if (presetKey === 'this_year') {
     start = startOfYear(dataEnd);
   } else if (presetKey === 'this_fiscal_year') {

@@ -126,9 +126,8 @@ function createStyles(theme: any) {
       gap: 8,
     } as React.CSSProperties,
     grainGrid: {
-      display: 'flex',
-      flexDirection: 'row' as const,
-      flexWrap: 'wrap' as const,
+      display: 'grid',
+      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
       gap: 8,
     } as React.CSSProperties,
     btn: {
@@ -157,6 +156,7 @@ function createStyles(theme: any) {
       whiteSpace: 'nowrap' as const,
     } as React.CSSProperties,
     grainBtn: {
+      minHeight: 32,
       padding: '2px 10px',
       borderRadius: 4,
       fontSize: 13,
@@ -169,6 +169,7 @@ function createStyles(theme: any) {
       whiteSpace: 'nowrap' as const,
     } as React.CSSProperties,
     grainActive: {
+      minHeight: 32,
       padding: '2px 10px',
       borderRadius: 4,
       fontSize: 13,
@@ -2602,16 +2603,29 @@ export default function CustomTimeFilterPlugin(props: any) {
   );
   const renderPresetButtons = () => (
     <div style={styles.presetColumn}>
-      <div style={styles.grid}>
-        {DEFAULT_PRESETS.filter(p => p.key !== 'this_fiscal_year').map(p => (
-          <button
-            key={p.key}
-            type="button"
-            style={activePreset === p.key ? styles.btnActive : styles.btn}
-            onClick={() => handlePresetClick(p)}
+      <div style={{ display: 'grid', gap: 8 }}>
+        {[
+          ['last_7d', 'last_30d', 'last_90d'],
+          ['last_month', 'this_month', 'this_quarter', 'this_year'],
+        ].map((keys, index) => (
+          <div
+            key={keys[0]}
+            style={index === 0 ? styles.monthGrid : styles.quarterGrid}
           >
-            {p.label}
-          </button>
+            {DEFAULT_PRESETS.filter(p => keys.includes(p.key)).map(p => (
+              <button
+                key={p.key}
+                type="button"
+                style={{
+                  ...(activePreset === p.key ? styles.btnActive : styles.btn),
+                  minHeight: 32,
+                }}
+                onClick={() => handlePresetClick(p)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
     </div>
@@ -2868,7 +2882,7 @@ export default function CustomTimeFilterPlugin(props: any) {
                 <div
                   role="group"
                   aria-label="区间选择方式"
-                  style={styles.grainGrid}
+                  style={styles.quarterGrid}
                 >
                   {(['continuous', 'points'] as const).map(mode => (
                     <button

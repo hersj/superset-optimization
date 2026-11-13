@@ -39,6 +39,8 @@ def test_dashboard_defer_data_is_enabled_in_final_feature_flags() -> None:
     feature_flags = config["FEATURE_FLAGS"]
 
     assert feature_flags["DASHBOARD_VIRTUALIZATION_DEFER_DATA"] is True
+    assert feature_flags["ENABLE_EXTENSIONS"] is True
+    assert config["EXTENSIONS_PATH"] == "/app/extensions"
 
 
 def test_fiscal_year_time_grain_is_configured_for_postgresql() -> None:

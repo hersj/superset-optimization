@@ -72,7 +72,7 @@ function lastMask(mock: jest.Mock) {
 test('existing CustomTime hides the opt-in comparison controls by default', () => {
   const { setDataMask } = mount(false);
   expect(screen.queryByLabelText('对比方式')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '最近7天' }));
+  fireEvent.click(screen.getByRole('button', { name: '近7天' }));
   expect(lastMask(setDataMask).extraFormData.time_compare).toBe('1 day ago');
 });
 
@@ -224,7 +224,7 @@ test('manual comparison survives current-period edits and can resume automatic f
   startDate('2025-09-01');
   endDate('2025-09-30');
   const current = within(screen.getByRole('group', { name: '当前期间' }));
-  fireEvent.click(current.getByRole('button', { name: '最近7天' }));
+  fireEvent.click(current.getByRole('button', { name: '近7天' }));
   expect(lastMask(setDataMask).filterState).toMatchObject({
     comparisonEndMode: 'manual',
     comparisonStartDate: '2025-09-01',
@@ -339,8 +339,8 @@ test('editing current period keeps controls open and automatically recomputes co
   chooseCustom();
   startDate('2026-08-05');
   const current = within(screen.getByRole('group', { name: '当前期间' }));
-  fireEvent.click(current.getByRole('button', { name: '最近7天' }));
-  expect(current.getByRole('button', { name: '最近7天' })).toBeVisible();
+  fireEvent.click(current.getByRole('button', { name: '近7天' }));
+  expect(current.getByRole('button', { name: '近7天' })).toBeVisible();
   expect(
     lastMask(setDataMask).extraFormData.custom_form_data
       .custom_period_comparison,
@@ -504,7 +504,7 @@ test('current period is expanded and comparison is collapsed by default', () => 
   expect(current.querySelector('details')).toHaveAttribute('open');
   expect(comparison.querySelector('details')).not.toHaveAttribute('open');
   expect(
-    within(current).getByRole('button', { name: '最近7天' }),
+    within(current).getByRole('button', { name: '近7天' }),
   ).toBeVisible();
 });
 
@@ -563,7 +563,7 @@ test('comparison shortcuts preserve current period and derive its duration', () 
   const { setDataMask } = mount(true, '2026-09-01 : 2026-09-10');
   chooseCustom();
   const picker = within(screen.getByRole('group', { name: '对比开始日期' }));
-  for (const preset of ['最近7天', '最近30天', '最近90天', '本月', '本年']) {
+  for (const preset of ['近7天', '近30天', '近90天', '上月', '本月', '本季度', '本年']) {
     fireEvent.click(picker.getByRole('button', { name: preset }));
     const mask = lastMask(setDataMask);
     const period = mask.extraFormData.custom_form_data.custom_period_comparison;

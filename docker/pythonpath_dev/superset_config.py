@@ -121,7 +121,9 @@ FEATURE_FLAGS = {
     "DATASET_FOLDERS": True,
     "ENABLE_TEMPLATE_PROCESSING": True,
     "DASHBOARD_VIRTUALIZATION_DEFER_DATA": True,
+    "ENABLE_EXTENSIONS": True,
 }
+EXTENSIONS_PATH = "/app/extensions"
 ALERT_REPORTS_NOTIFICATION_DRY_RUN = True
 WEBDRIVER_BASEURL = f"http://superset_app{os.environ.get('SUPERSET_APP_ROOT', '/')}/"  # When using docker compose baseurl should be http://superset_nginx{ENV{BASEPATH}}/  # noqa: E501
 # The base URL for the email report hyperlinks.

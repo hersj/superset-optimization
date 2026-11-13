@@ -7,6 +7,7 @@ x-app: &app
   volumes:
     - home:/app/superset_home
     - data:/app/data
+    - /superset/extensions:/app/extensions:ro
     - /superset/releases/operator-erp-line-20260908/deploy/operator_registration_config.py:/app/operator-registration/operator_registration_config.py:ro
     - /superset/releases/operator-erp-line-20260908/docker/pythonpath_dev/operator_registration.py:/app/operator-registration/operator_registration.py:ro
 

@@ -12,13 +12,15 @@ export interface TimeGrainOption {
 }
 
 export const DEFAULT_PRESETS: TimePreset[] = [
-  { label: '最近7天',  key: 'last_7d',    duration: '' },
-  { label: '最近30天', key: 'last_30d',   duration: '' },
-  { label: '最近90天', key: 'last_90d',   duration: '' },
-  { label: '本月',     key: 'this_month', duration: '' },
-  { label: '本年',     key: 'this_year',  duration: '' },
+  { label: '近7天', key: 'last_7d', duration: '' },
+  { label: '近30天', key: 'last_30d', duration: '' },
+  { label: '近90天', key: 'last_90d', duration: '' },
+  { label: '上月', key: 'last_month', duration: '' },
+  { label: '本月', key: 'this_month', duration: '' },
+  { label: '本季度', key: 'this_quarter', duration: '' },
+  { label: '本年', key: 'this_year', duration: '' },
   // 保留旧状态键用于恢复历史看板；界面统一从“按财年”入口选择。
-  { label: '本财年',   key: 'this_fiscal_year', duration: '' },
+  { label: '本财年', key: 'this_fiscal_year', duration: '' },
 ];
 
 export const TIME_GRAIN_OPTIONS: TimeGrainOption[] = [

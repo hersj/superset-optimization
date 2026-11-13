@@ -39,6 +39,41 @@ describe('profitDateRanges', () => {
     });
   });
 
+  test.each([
+    [
+      '2026-11-13T10:00:00+08:00',
+      'last_month',
+      '2026-10-01 : 2026-11-01',
+      '上月',
+    ],
+    [
+      '2026-01-13T10:00:00+08:00',
+      'last_month',
+      '2025-12-01 : 2026-01-01',
+      '上月',
+    ],
+    [
+      '2026-11-13T10:00:00+08:00',
+      'this_quarter',
+      '2026-10-01 : 2026-11-12',
+      '本季度',
+    ],
+    [
+      '2026-04-02T10:00:00+08:00',
+      'this_quarter',
+      '2026-01-01 : 2026-04-01',
+      '本季度',
+    ],
+  ])(
+    'resolves %s %s against the available data calendar',
+    (clock, key, timeRange, label) => {
+      expect(getProfitPresetRange(key, new Date(clock))).toEqual({
+        timeRange,
+        label,
+      });
+    },
+  );
+
   it('uses April 1 through March 30 for 本财年', () => {
     expect(getProfitPresetRange('this_fiscal_year', now)).toEqual({
       timeRange: '2026-04-01 : 2027-03-31',
@@ -75,7 +110,7 @@ describe('profitDateRanges', () => {
   it('builds recent ranges ending on the available profit day inclusively', () => {
     expect(getProfitPresetRange('last_7d', now)).toEqual({
       timeRange: '2026-06-24 : 2026-07-01',
-      label: '最近7天',
+      label: '近7天',
     });
   });
 

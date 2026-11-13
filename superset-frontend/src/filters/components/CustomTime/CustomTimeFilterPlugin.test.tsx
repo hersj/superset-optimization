@@ -48,6 +48,29 @@ describe('CustomTimeFilterPlugin', () => {
     jest.clearAllMocks();
   });
 
+  test.each([
+    ['上月', 'last_month', '2026-10-01 : 2026-11-01'],
+    ['本季度', 'this_quarter', '2026-10-01 : 2026-11-12'],
+  ])('%s publishes its preset and query range', (label, preset, range) => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-13T10:00:00+08:00'));
+    try {
+      const setDataMask = jest.fn();
+      render(
+        <CustomTimeFilterPlugin {...baseProps} setDataMask={setDataMask} />,
+      );
+      expandFilter();
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      expect(setDataMask).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          extraFormData: expect.objectContaining({ time_range: range }),
+          filterState: expect.objectContaining({ value: preset }),
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('same-day BSR uses the custom calendar and publishes its own date cap', () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-10-23T10:00:00+08:00'));
     try {
@@ -213,7 +236,7 @@ describe('CustomTimeFilterPlugin', () => {
       filterState: {
         value: 'last_7d',
         grain: 'day',
-        label: '最近7天 | 日',
+        label: '近7天 | 日',
       },
       ownState: expect.objectContaining({
         activePreset: 'last_7d',
@@ -456,7 +479,7 @@ describe('CustomTimeFilterPlugin', () => {
     setDataMask.mockClear();
     expect(screen.getByRole('button', { name: '按年' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '按财年' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '最近7天' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '近7天' })).not.toBeInTheDocument();
 
     userEvent.click(screen.getByRole('button', { name: '按财年' }));
     expect(screen.getByTestId('custom-time-fiscal-year-grid')).toBeInTheDocument();
@@ -1012,7 +1035,7 @@ describe('CustomTimeFilterPlugin', () => {
     );
 
     // Summary line should be visible (shows current preset + grain)
-    expect(screen.getByText(/最近7天/)).toBeInTheDocument();
+    expect(screen.getByText(/近7天/)).toBeInTheDocument();
     expect(screen.getByText(/日/)).toBeInTheDocument();
 
     // Expand trigger should be present
@@ -1022,7 +1045,7 @@ describe('CustomTimeFilterPlugin', () => {
     // Calendar and grain buttons should NOT be visible in collapsed state
     expect(screen.queryByRole("button", { name: "2026-06-20" })).toBeNull();
     // Full preset list buttons should not be rendered
-    expect(screen.queryByRole("button", { name: "最近30天" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "近30天" })).toBeNull();
 
     jest.useRealTimers();
   });
