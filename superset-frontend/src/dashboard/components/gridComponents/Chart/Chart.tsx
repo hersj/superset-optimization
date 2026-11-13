@@ -73,6 +73,7 @@ import {
   LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART,
   LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART,
   LOG_ACTIONS_FORCE_REFRESH_CHART,
+  Logger,
 } from 'src/logger/LogUtils';
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
@@ -1389,6 +1390,13 @@ const Chart = (props: ChartProps) => {
       <ChartWrapper
         className={cx('dashboard-chart')}
         aria-label={slice.description}
+        data-navigation-start={
+          window.performance.timeOrigin + Logger.timeOriginOffset
+        }
+        data-query-started-at={chart.chartUpdateStartTime || undefined}
+        data-rendered-at={
+          chartStatus === 'rendered' ? chart.chartUpdateEndTime : undefined
+        }
       >
         {isLoading && !suppressLoadingSpinner && (
           <ChartOverlay

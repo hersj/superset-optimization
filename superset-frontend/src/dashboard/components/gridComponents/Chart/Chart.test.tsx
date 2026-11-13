@@ -1593,3 +1593,30 @@ test('default indicator uses the current chart selection from the library respon
     await screen.findByRole('button', { name: /^默\s*认$/ }),
   ).toBeInTheDocument();
 });
+
+
+test.each(['loading', 'success', 'rendered'])(
+  'exposes render completion only in the rendered state (%s)',
+  status => {
+    const { container } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            chartStatus: status,
+            chartUpdateStartTime: 1000,
+            chartUpdateEndTime: 3000,
+          },
+        },
+      },
+    );
+    const holder = container.querySelector('.dashboard-chart');
+    expect(holder).toHaveAttribute('data-query-started-at', '1000');
+    if (status === 'rendered') {
+      expect(holder).toHaveAttribute('data-rendered-at', '3000');
+    } else {
+      expect(holder).not.toHaveAttribute('data-rendered-at');
+    }
+  },
+);
