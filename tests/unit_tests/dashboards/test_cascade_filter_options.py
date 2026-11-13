@@ -81,6 +81,35 @@ def test_calculated_columns_are_resolved_for_options_search_and_parent_filters()
     )
 
 
+def test_profit_batch_reads_authorized_time_ranges_once_before_option_filters():
+    command = GetCascadeFilterOptionsCommand(
+        86,
+        184,
+        ["country", "lt"],
+        applied_filters={"department_label": ["D1"]},
+        time_ranges=["2026-09-01 : 2026-09-08", "2026-11-01 : 2026-11-08"],
+        time_column="biz_day",
+        limit=3,
+    )
+    command._filter_metadata = {
+        "time_columns": {"biz_day"},
+        "parent_columns_by_column": {"country": [], "lt": ["department_label"]},
+    }
+    dataset = MagicMock(schema="public", table_name="profit_dws_daily_v3_usd")
+    statement, params = command._build_statement(dataset, None, None, ["(shop_id = 42)"])
+    scope, options = str(statement).split("SELECT __column, __value", 1)
+    assert 'SELECT "country", "department_label", "lt" FROM' in scope
+    assert scope.count('FROM "public"."profit_dws_daily_v3_usd"') == 1
+    assert "(shop_id = 42) AND ((" in scope
+    assert ':range_0_until) OR ("biz_day" >= :range_1_since' in scope
+    assert "profit_dws_daily_v3_usd" not in options
+    assert options.count("FROM cascade_source") == 2
+    assert '"department_label" IN' not in options.split("UNION ALL")[0]
+    assert '"department_label" IN' in options.split("UNION ALL")[1]
+    assert params["column_1_parent_0_values"] == ["D1"]
+    assert params["limit_0"] == params["limit_1"] == 3
+
+
 def test_point_cascade_compiles_union_in_every_column_with_rls():
     command = GetCascadeFilterOptionsCommand(
         44,

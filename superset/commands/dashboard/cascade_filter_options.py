@@ -197,14 +197,14 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
     # - 输出契约：每列返回去重、排序、限量后的选项，不能包含规则外值。
     # - 处理流程：先激活请求身份(JWT→g.user)，再解析时间和 RLS，
     #   并按目标数据库方言编译完整谓词；
-    #   仅无 RLS 请求可读写既有缓存，之后将同一谓词写入每个列子查询。
+    #   仅无 RLS 请求可读写既有缓存，各列分组前必须应用原权限谓词。
     # - 业务规则：复用 dataset.get_sqla_row_level_filters 的角色与模板语义。
-    #   RLS 为空时保留原查询和缓存行为。
+    #   RLS 为空时可复用已有的短期缓存。
     # - 状态与副作用：只读数据库；有 RLS 的响应不得进入共享进程缓存。
     # - 外部依赖：SqlaTable、当前 Flask 用户、security_manager 和原生筛选元数据。
     # - 异常与边界：RLS 模板解析或方言编译失败时请求失败，不能退回无 RLS 查询。
     #   无 RLS 数据集继续使用既有缓存。
-    # - 不变量与约束：每个 UNION 子查询均带完整括号包裹的已解析 RLS 条件，
+    # - 不变量与约束：每列只能从满足完整 RLS 条件的行中选取，
     #   不改变组内 OR、组间 AND、父筛选和时间条件的优先级；缓存、默认值或空
     #   规则均不得扩大可见范围。
     # - 验证方式：级联筛选单测覆盖 RLS 与缓存隔离。
@@ -440,13 +440,58 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             return f"({expression})"
 
         time_expression = column_sql(time_column) if time_column else None
-        subqueries = []
-        # 每个维度值都有独立的 UNION 子查询，RLS 不能只加在外层，否则
-        # 子查询的分组结果可能已经包含规则外数据。rls_clauses 保留完整布尔分组。
+        source_filters = list(rls_clauses)
+        if ranges is not None:
+            if not ranges or not time_column:
+                raise ValueError(
+                    "Point selection requires a time column and nonempty ranges"
+                )
+            clauses = []
+            for index, (start, end) in enumerate(ranges):
+                params[f"range_{index}_since"] = start
+                params[f"range_{index}_until"] = end
+                clauses.append(
+                    f"({time_expression} >= :range_{index}_since "
+                    f"AND {time_expression} < :range_{index}_until)"
+                )
+            source_filters.append("(" + " OR ".join(clauses) + ")")
+        elif since is not None and time_column:
+            source_filters.append(f"{time_expression} >= :since")
+            params["since"] = since
+        if ranges is None and until is not None and time_column:
+            source_filters.append(f"{time_expression} < :until")
+            params["until"] = until
 
+        # The profit relation is wide. Reuse a narrow, permission-filtered scan
+        # across its option groups; single-column searches keep predicate pushdown.
+        source_cte = ""
+        if (
+            dataset.table_name == "profit_dws_daily_v3_usd"
+            and dataset.schema == "public"
+            and len(self._columns) > 1
+        ):
+            scope_columns = set(self._columns)
+            scope_columns.update(
+                parent
+                for column in self._columns
+                for parent in metadata["parent_columns_by_column"].get(column, [])
+                if self._applied_filters.get(parent)
+            )
+            # Calculated columns may reference qualified fields in the original relation.
+            if scope_columns.isdisjoint(calculated_columns):
+                projection = ", ".join(map(quote_identifier, sorted(scope_columns)))
+                where = " AND ".join(source_filters) or "TRUE"
+                source_cte = (
+                    f"WITH cascade_source AS MATERIALIZED "
+                    f"(SELECT {projection} FROM {table_name} WHERE {where})"
+                )
+                table_name = "cascade_source"
+                source_filters = []
+
+        subqueries = []
         for column_index, column in enumerate(self._columns):
             quoted_column = column_sql(column)
-            where_clauses = [f"{quoted_column} IS NOT NULL", *rls_clauses]
+            where_clauses = [f"{quoted_column} IS NOT NULL", *source_filters]
             params[f"column_{column_index}"] = column
             params[f"limit_{column_index}"] = self._limit
 
@@ -483,28 +528,6 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                     params[param_name] = values[0] if is_pattern else values
                     bindparams.append(bindparam(param_name, expanding=not is_pattern))
 
-            if ranges is not None:
-                # 每个UNION都使用同一绑定列的区间并集；整体括号后再AND父维度和RLS。
-                if not ranges or not time_column:
-                    raise ValueError(
-                        "Point selection requires a time column and nonempty ranges"
-                    )
-                clauses = []
-                for index, (start, end) in enumerate(ranges):
-                    params[f"range_{index}_since"] = start
-                    params[f"range_{index}_until"] = end
-                    clauses.append(
-                        f"({time_expression} >= :range_{index}_since "
-                        f"AND {time_expression} < :range_{index}_until)"
-                    )
-                where_clauses.append("(" + " OR ".join(clauses) + ")")
-            elif since is not None and time_column:
-                where_clauses.append(f"{time_expression} >= :since")
-                params["since"] = since
-            if ranges is None and until is not None and time_column:
-                where_clauses.append(f"{time_expression} < :until")
-                params["until"] = until
-
             subqueries.append(
                 f"""
 SELECT
@@ -519,7 +542,7 @@ LIMIT :limit_{column_index}
 """
             )
 
-        sql = f"""
+        sql = f"""{source_cte}
 SELECT __column, __value
 FROM (
   {" UNION ALL ".join(f"SELECT * FROM ({subquery}) AS cascade_options_{index}" for index, subquery in enumerate(subqueries))}
