@@ -188,7 +188,7 @@ export const shouldPublishAppliedDataMask = ({
   hasPublishBaseline &&
   shouldPublishDataMask(dataMaskText, lastPublishedDataMaskText);
 
-export const AUTO_APPLY_DEBOUNCE_MS = Constants.SLOW_DEBOUNCE;
+export const AUTO_APPLY_DEBOUNCE_MS = Constants.FAST_DEBOUNCE;
 
 export const getDataMaskForRedux = (dataMask: Partial<DataMask>) => {
   const { filterState, ...restDataMask } = dataMask;
