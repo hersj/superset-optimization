@@ -81,6 +81,8 @@ export const useDatasetDrillInfo = (
       });
       return;
     }
+    setResource({ status: ResourceStatus.Loading, result: null, error: null });
+    let active = true;
     const fetchDataset = async () => {
       try {
         const numericDatasetId = getDatasetId(datasetId);
@@ -108,6 +110,7 @@ export const useDatasetDrillInfo = (
           }
         }
 
+        if (!active) return;
         const verbose_map = createVerboseMap(result);
 
         setResource({
@@ -116,6 +119,7 @@ export const useDatasetDrillInfo = (
           error: null,
         });
       } catch (error) {
+        if (!active) return;
         setResource({
           status: ResourceStatus.Error,
           result: null,
@@ -125,6 +129,9 @@ export const useDatasetDrillInfo = (
     };
 
     fetchDataset();
+    return () => {
+      active = false;
+    };
   }, [datasetId, dashboardId, formData, skip]);
 
   return resource;

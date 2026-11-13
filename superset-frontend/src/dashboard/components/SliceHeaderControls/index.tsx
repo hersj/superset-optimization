@@ -195,6 +195,7 @@ const SliceHeaderControls = (
     useState(false);
   // setting openKeys undefined falls back to uncontrolled behaviour
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+  const [hasOpenedMenu, setHasOpenedMenu] = useState(false);
   const [openScopingModal, scopingModal] = useCrossFiltersScopingModal(
     props.slice.slice_id,
   );
@@ -222,7 +223,7 @@ const SliceHeaderControls = (
     props.slice.datasource,
     props.dashboardId,
     props.formData,
-    !canDrillToDetail,
+    !canDrillToDetail || !hasOpenedMenu,
   );
 
   const datasetWithVerboseMap =
@@ -820,7 +821,10 @@ const SliceHeaderControls = (
         trigger={['click']}
         placement="bottomRight"
         open={isDropdownVisible}
-        onOpenChange={visible => setIsDropdownVisible(visible)}
+        onOpenChange={visible => {
+          setIsDropdownVisible(visible);
+          if (visible) setHasOpenedMenu(true);
+        }}
       >
         <Button
           id={`slice_${slice.slice_id}-controls`}

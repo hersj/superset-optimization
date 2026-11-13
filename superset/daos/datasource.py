@@ -54,20 +54,21 @@ class DatasourceDAO(BaseDAO[Datasource]):
         model = cls.sources[datasource_type]
 
         if str(database_id_or_uuid).isdigit():
-            filter = model.id == int(database_id_or_uuid)
+            datasource = db.session.get(model, int(database_id_or_uuid))
         else:
             try:
                 uuid.UUID(str(database_id_or_uuid))  # uuid validation
-                filter = model.uuid == database_id_or_uuid
             except ValueError as err:
                 logger.warning(
                     "database_id_or_uuid %s isn't valid uuid", database_id_or_uuid
                 )
                 raise DatasourceValueIsIncorrect() from err
 
-        datasource = (
-            db.session.query(cls.sources[datasource_type]).filter(filter).one_or_none()
-        )
+            datasource = (
+                db.session.query(model)
+                .filter(model.uuid == database_id_or_uuid)
+                .one_or_none()
+            )
 
         if not datasource:
             logger.warning(

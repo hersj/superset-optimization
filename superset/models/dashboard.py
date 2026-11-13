@@ -264,21 +264,29 @@ class Dashboard(CoreDashboard, AuditMixinNullable, ImportExportMixin):
             "is_managed_externally": self.is_managed_externally,
         }
 
-    def datasets_trimmed_for_slices(self) -> list[dict[str, Any]]:
+    def datasets_trimmed_for_slices(
+        self, slices: list[Slice] | None = None
+    ) -> list[dict[str, Any]]:
         slices_by_datasource: dict[int, set[Slice]] = defaultdict(set)
 
-        for slc in self.slices:
+        for slc in self.slices if slices is None else slices:
             slices_by_datasource[slc.datasource_id].add(slc)
 
         result: list[dict[str, Any]] = []
 
-        for _, slices in slices_by_datasource.items():
+        database_data: dict[int, dict[str, Any]] = {}
+        for group in slices_by_datasource.values():
             # Use the eagerly-loaded datasource from any slice in the group
-            datasource = next(iter(slices)).datasource
+            datasource = next(iter(group)).datasource
 
             if datasource:
-                # Filter out unneeded fields from the datasource payload
-                result.append(datasource.data_for_slices(list(slices)))
+                if datasource.database_id not in database_data:
+                    database_data[datasource.database_id] = datasource.database.data
+                result.append(
+                    datasource.data_for_slices(
+                        list(group), database_data=database_data[datasource.database_id]
+                    )
+                )
 
         return result
 

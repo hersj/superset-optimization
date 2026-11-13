@@ -24,7 +24,7 @@ from typing import Any, Dict, List
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from sqlalchemy import select
-from sqlalchemy.orm import Query
+from sqlalchemy.orm import Query, selectinload
 
 from superset import is_feature_enabled, security_manager
 from superset.commands.dashboard.exceptions import (
@@ -33,6 +33,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardNotFoundError,
     DashboardUpdateFailedError,
 )
+from superset.connectors.sqla.models import SqlaTable
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
 from superset.dashboards.filters import DashboardAccessFilter, is_uuid
 from superset.exceptions import SupersetSecurityException
@@ -147,7 +148,18 @@ class DashboardDAO(BaseDAO[Dashboard]):
     @staticmethod
     def get_datasets_for_dashboard(id_or_slug: str) -> list[Any]:
         dashboard = DashboardDAO.get_by_id_or_slug(id_or_slug)
-        return dashboard.datasets_trimmed_for_slices()
+        datasource = selectinload(Slice.table)
+        slices = (
+            db.session.query(Slice)
+            .with_parent(dashboard, property=Dashboard.slices)
+            .options(
+                datasource.selectinload(SqlaTable.columns),
+                datasource.selectinload(SqlaTable.metrics),
+                datasource.selectinload(SqlaTable.owners),
+            )
+            .all()
+        )
+        return dashboard.datasets_trimmed_for_slices(slices)
 
     @staticmethod
     def get_tabs_for_dashboard(id_or_slug: str) -> dict[str, Any]:

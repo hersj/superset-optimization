@@ -110,6 +110,7 @@ const ChartContextMenu = (
   );
 
   const [visible, setVisible] = useState(false);
+  const [hasOpenedMenu, setHasOpenedMenu] = useState(false);
 
   const isDisplayed = (item: ContextMenuItem) =>
     displayedItems === ContextMenuItem.All ||
@@ -198,7 +199,7 @@ const ChartContextMenu = (
     formData.datasource,
     dashboardId,
     formData,
-    !canDrillToDetail && !canDrillBy,
+    !hasOpenedMenu || (!canDrillToDetail && !canDrillBy),
   );
 
   const isLoadingDataset = datasetResource.status === ResourceStatus.Loading;
@@ -426,6 +427,7 @@ const ChartContextMenu = (
         trigger={['click']}
         onOpenChange={value => {
           setVisible(value);
+          if (value) setHasOpenedMenu(true);
           if (!value) {
             onClose();
           }

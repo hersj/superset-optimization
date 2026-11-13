@@ -605,7 +605,7 @@ test('Should not show the "Edit chart" button', () => {
   expect(screen.queryByText('Edit chart')).not.toBeInTheDocument();
 });
 
-test('Dataset drill info API call is made when user has drill permissions', async () => {
+test('loads authorized dataset drill info when the menu is first opened', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
@@ -617,8 +617,10 @@ test('Dataset drill info API call is made when user has drill permissions', asyn
     ],
   });
 
+  expect(mockCachedSupersetGet).not.toHaveBeenCalled();
+  openMenu();
   await new Promise(resolve => setTimeout(resolve, 0));
-
+  expect(mockCachedSupersetGet).toHaveBeenCalledTimes(1);
   expect(mockCachedSupersetGet).toHaveBeenCalledWith({
     endpoint: expect.stringContaining(
       '/api/v1/dataset/58/drill_info/?q=(dashboard_id:26)',
@@ -634,6 +636,7 @@ test('Dataset drill info API call is not made when user lacks drill permissions'
     Admin: [['invalid_permission', 'Dashboard']],
   });
 
+  openMenu();
   await new Promise(resolve => setTimeout(resolve, 0));
 
   expect(mockCachedSupersetGet).not.toHaveBeenCalled();

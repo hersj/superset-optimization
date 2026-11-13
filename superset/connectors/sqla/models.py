@@ -441,13 +441,16 @@ class BaseDatasource(
     @property
     def data(self) -> ExplorableData:
         """Data representation of the datasource sent to the frontend"""
+        return self._data_with_database(self.database.data)
+
+    def _data_with_database(self, database_data: dict[str, Any]) -> ExplorableData:
         return {
             # simple fields
             "id": self.id,
             "uid": self.uid,
             "column_formats": self.column_formats,
             "description": self.description,
-            "database": self.database.data,  # pylint: disable=no-member
+            "database": database_data,
             "default_endpoint": self.default_endpoint,
             "filter_select": self.filter_select_enabled,  # TODO deprecate
             "filter_select_enabled": self.filter_select_enabled,
@@ -476,7 +479,7 @@ class BaseDatasource(
         }
 
     def data_for_slices(  # pylint: disable=too-many-locals  # noqa: C901
-        self, slices: list[Slice]
+        self, slices: list[Slice], *, database_data: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """
         The representation of the datasource containing only the required data
@@ -485,7 +488,12 @@ class BaseDatasource(
         Used to reduce the payload when loading a dashboard.
         """
         # Cast to dict[str, Any] since we'll be mutating with del and .update()
-        data = cast(dict[str, Any], self.data)
+        data = cast(
+            dict[str, Any],
+            self.data
+            if database_data is None
+            else self._data_with_database(database_data),
+        )
         metric_names = set()
         column_names = set()
         for slc in slices:
@@ -493,7 +501,7 @@ class BaseDatasource(
             # pull out all required metrics from the form_data
             for metric_param in METRIC_FORM_DATA_PARAMS:
                 for metric in utils.as_list(form_data.get(metric_param) or []):
-                    metric_names.add(utils.get_metric_name(metric, self.verbose_map))
+                    metric_names.add(utils.get_metric_name(metric, data["verbose_map"]))
                     if utils.is_adhoc_metric(metric):
                         column_ = metric.get("column") or {}
                         if column_name := column_.get("column_name"):
@@ -1086,7 +1094,13 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
             "warning_markdown",
         )
 
-        return {s: getattr(self, s) for s in attrs if hasattr(self, s)}
+        # A column without its database may have unavailable derived attributes.
+        missing = object()
+        return {
+            key: value
+            for key in attrs
+            if (value := getattr(self, key, missing)) is not missing
+        }
 
 
 class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model):
@@ -1459,9 +1473,8 @@ class SqlaTable(
     def time_grain_sqla(self) -> list[tuple[Any, Any]]:
         return [(g.duration, g.name) for g in self.database.grains() or []]
 
-    @property
-    def data(self) -> ExplorableData:
-        data_ = super().data
+    def _data_with_database(self, database_data: dict[str, Any]) -> ExplorableData:
+        data_ = super()._data_with_database(database_data)
         if self.type == "table":
             data_["granularity_sqla"] = self.granularity_sqla
             data_["time_grain_sqla"] = self.time_grain_sqla
