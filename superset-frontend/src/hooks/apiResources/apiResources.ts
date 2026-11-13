@@ -87,6 +87,7 @@ const initialState: LoadingState = {
  */
 export function useApiResourceFullBody<RESULT>(
   endpoint: string,
+  mode?: RequestMode,
 ): Resource<RESULT> {
   const [resource, setResource] = useState<Resource<RESULT>>(initialState);
   const cancelRef = useRef<() => void>(() => {});
@@ -107,6 +108,7 @@ export function useApiResourceFullBody<RESULT>(
     const fetchResource = makeApi<{}, RESULT>({
       method: 'GET',
       endpoint,
+      mode,
     });
 
     (takePrefetchedResource<RESULT>(endpoint) ?? fetchResource({}))
@@ -133,7 +135,7 @@ export function useApiResourceFullBody<RESULT>(
     return () => {
       cancelled = true;
     };
-  }, [endpoint]);
+  }, [endpoint, mode]);
 
   return resource;
 }
@@ -182,9 +184,12 @@ const extractInnerResult = <T>(responseBody: { result: T }) =>
  *
  * @param endpoint The url where the resource is located.
  */
-export function useApiV1Resource<RESULT>(endpoint: string): Resource<RESULT> {
+export function useApiV1Resource<RESULT>(
+  endpoint: string,
+  mode?: RequestMode,
+): Resource<RESULT> {
   return useTransformedResource(
-    useApiResourceFullBody<{ result: RESULT }>(endpoint),
+    useApiResourceFullBody<{ result: RESULT }>(endpoint, mode),
     extractInnerResult,
   );
 }

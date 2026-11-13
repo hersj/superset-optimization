@@ -102,7 +102,11 @@ export const useDashboardCharts = (idOrSlug: string | number) =>
 // that are necessary for rendering the given dashboard
 export const useDashboardDatasets = (idOrSlug: string | number) =>
   useTransformedResource(
-    useApiV1Resource<Datasource[]>(`/api/v1/dashboard/${idOrSlug}/datasets`),
+    // Match the document preload's fetch mode so the browser consumes it once.
+    useApiV1Resource<Datasource[]>(
+      `/api/v1/dashboard/${idOrSlug}/datasets`,
+      'cors',
+    ),
     datasets =>
       datasets.map(dataset => ({
         ...dataset,

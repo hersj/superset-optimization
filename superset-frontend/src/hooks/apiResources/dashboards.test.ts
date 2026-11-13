@@ -91,6 +91,10 @@ describe('useDashboardDatasets', () => {
       useDashboardDatasets(1),
     );
     await waitForNextUpdate();
+    expect(fetchMock.callHistory.lastCall()?.options).toMatchObject({
+      mode: 'cors',
+      credentials: 'same-origin',
+    });
 
     const expectedContent = [
       {

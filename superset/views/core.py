@@ -831,12 +831,10 @@ class Superset(BaseSupersetView):
             ),
         )
 
-        bootstrap_payload = {
-            "user": bootstrap_user_data(g.user, include_perms=True),
-            "common": common_bootstrap_payload(),
-        }
         return self.render_app_template(
-            extra_bootstrap_data=bootstrap_payload,
+            dashboard_datasets_url=url_for(
+                "DashboardRestApi.get_datasets", id_or_slug=dashboard_id_or_slug
+            ),
             title=dashboard.dashboard_title,  # dashboard title is always visible
             standalone_mode=ReservedUrlParameters.is_standalone_mode(),
         )
