@@ -95,7 +95,7 @@ with app.app_context():
             {
                 "groupby": [],
                 "metrics": card_metrics,
-                "handlebars_template": template,
+                "handlebarsTemplate": template,
                 "styleTemplate": css,
             },
         ),
