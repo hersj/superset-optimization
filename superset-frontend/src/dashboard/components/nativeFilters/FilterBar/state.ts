@@ -122,57 +122,34 @@ export const useFilterUpdates = (
   }, [dataMaskApplied, dataMaskSelected, filters, setDataMaskSelected]);
 };
 
-// Load filters after charts loaded
-export const useInitialization = () => {
-  const [isInitialized, setIsInitialized] = useState<boolean>(false);
-  const filters = useFilters();
+// Ordinary filters follow chart loading. A chart may itself need a date filter to start.
+export const useInitialization = (loadBeforeCharts: boolean) => {
+  const [isInitialized, setIsInitialized] = useState(false);
   const charts = useSelector<RootState, ChartsState>(state => state.charts);
+  const ready = loadBeforeCharts || isInitialized;
+  const chartCount = ready
+    ? 0
+    : document.querySelectorAll('[data-ui-anchor="chart"]').length;
+  const loadedChartCount = ready
+    ? 0
+    : Object.values(charts).filter(chart => chart.chartStatus !== 'loading')
+        .length;
 
-  // We need to know how much charts now shown on dashboard to know how many of all charts should be loaded
-  let numberOfLoadingCharts = 0;
-  if (!isInitialized) {
-    numberOfLoadingCharts = document.querySelectorAll(
-      '[data-ui-anchor="chart"]',
-    ).length;
-  }
   useEffect(() => {
-    if (isInitialized) {
-      return;
-    }
-
+    if (isInitialized) return undefined;
     if (
-      Object.values(filters).some(
-        filter => 'requiredFirst' in filter && filter.requiredFirst,
-      )
+      loadBeforeCharts ||
+      (chartCount > 0 && loadedChartCount >= chartCount)
     ) {
       setIsInitialized(true);
-      return;
+      return undefined;
     }
-
-    // For some dashboards may be there are no charts on first page,
-    // so we check up to 1 sec if there is at least on chart to load
-    let filterTimeout: NodeJS.Timeout;
-    if (numberOfLoadingCharts === 0) {
-      filterTimeout = setTimeout(() => {
-        setIsInitialized(true);
-      }, 1000);
+    if (chartCount === 0) {
+      const timer = setTimeout(() => setIsInitialized(true), 1000);
+      return () => clearTimeout(timer);
     }
+    return undefined;
+  }, [chartCount, loadedChartCount, loadBeforeCharts, isInitialized]);
 
-    // @ts-expect-error
-    if (numberOfLoadingCharts > 0 && filterTimeout !== undefined) {
-      clearTimeout(filterTimeout);
-    }
-
-    const numberOfLoadedCharts = Object.values(charts).filter(
-      ({ chartStatus }) => chartStatus !== 'loading',
-    ).length;
-    if (
-      numberOfLoadingCharts > 0 &&
-      numberOfLoadedCharts >= numberOfLoadingCharts
-    ) {
-      setIsInitialized(true);
-    }
-  }, [charts, isInitialized, numberOfLoadingCharts]);
-
-  return isInitialized;
+  return ready;
 };

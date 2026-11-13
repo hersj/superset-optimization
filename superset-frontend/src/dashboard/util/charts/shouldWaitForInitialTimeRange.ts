@@ -22,6 +22,7 @@ import {
   type AdhocFilter,
   type ExtraFormData,
   type Filters,
+  type DataMask,
   type DataMaskStateWithId,
   type QueryObjectFilterClause,
 } from '@superset-ui/core';
@@ -47,6 +48,24 @@ const hasAdhocRange = (filters?: AdhocFilter[] | null) =>
       hasRange(f.comparator),
   );
 
+export function hasCustomTimeSelection(
+  filter: Filters[string],
+  mask?: DataMask,
+): boolean {
+  if (!('filterType' in filter) || filter.filterType !== 'filter_custom_time')
+    return false;
+  const selected = mask?.filterState?.value;
+  // An explicitly cleared calendar takes precedence over its configured preset.
+  return selected === undefined
+    ? DEFAULT_PRESETS.some(
+        preset => preset.key === filter.controlValues?.defaultPreset,
+      ) ||
+        hasRange(mask?.extraFormData?.time_range) ||
+        hasTemporalFilter(mask?.extraFormData?.filters) ||
+        hasRange(filter.defaultDataMask?.filterState?.value)
+    : hasRange(selected);
+}
+
 // Only delay an unbounded first read. The calendar owns preset resolution,
 // including its dataset's latest date and the gaps in a point selection.
 export default function shouldWaitForInitialTimeRange(
@@ -57,21 +76,7 @@ export default function shouldWaitForInitialTimeRange(
   form: CachedFormDataWithExtraControls,
 ): boolean {
   const hasCalendarSelection = Object.values(filters ?? {}).some(filter => {
-    if (!('filterType' in filter) || filter.filterType !== 'filter_custom_time')
-      return false;
-    const mask = dataMask[filter.id];
-    const selected = mask?.filterState?.value;
-    // An explicitly cleared calendar takes precedence over its configured preset.
-    const expectsRange =
-      selected === undefined
-        ? DEFAULT_PRESETS.some(
-            preset => preset.key === filter.controlValues?.defaultPreset,
-          ) ||
-          hasRange(mask?.extraFormData?.time_range) ||
-          hasTemporalFilter(mask?.extraFormData?.filters) ||
-          hasRange(filter.defaultDataMask?.filterState?.value)
-        : hasRange(selected);
-    if (!expectsRange) return false;
+    if (!hasCustomTimeSelection(filter, dataMask[filter.id])) return false;
     if (filter.scope?.excluded?.includes(chartId)) return false;
     if (filter.chartsInScope) return filter.chartsInScope.includes(chartId);
     return (

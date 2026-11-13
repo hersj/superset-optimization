@@ -20,7 +20,11 @@
 import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
 import { testWithId } from 'src/utils/testUtils';
-import { Preset, makeApi } from '@superset-ui/core';
+import { Preset, makeApi, SupersetClient, type QueryFormData } from '@superset-ui/core';
+import * as chartActions from 'src/components/Chart/chartAction';
+import buildDateQuery from 'src/filters/components/CustomTime/buildQuery';
+import { useInitialization } from './state';
+import * as filterStorage from './keyValue';
 import {
   TimeFilterPlugin,
   SelectFilterPlugin,
@@ -513,6 +517,181 @@ function renderFilterBar(
     },
   );
 }
+
+test('starts the bounded date lookup while the visible chart waits, then shares one POST across nine selects', async () => {
+  const columns = [
+    'department_label',
+    'country',
+    'shop_name',
+    'operator_engineer_name',
+    'main_pf',
+    'main_spu',
+    'lt',
+    'kk_sku',
+    'grade',
+  ];
+  const date = createFilter({
+    id: 'NATIVE_FILTER-date',
+    name: 'Business date',
+    filterType: 'filter_custom_time',
+    targets: [{ datasetId: 184, column: { name: 'biz_day' } }],
+    chartsInScope: [1],
+    defaultDataMask: {},
+    controlValues: { defaultPreset: 'last_7d', defaultGrain: 'day' },
+  });
+  const filters = [
+    date,
+    ...columns.map(name =>
+      createFilter({
+        id: `NATIVE_FILTER-${name}`,
+        name,
+        chartsInScope: [1],
+        targets: [{ datasetId: 184, column: { name } }],
+      }),
+    ),
+  ];
+  const state = createStateWithFilter(
+    date,
+    createDataMask(date.id, 'last_7d'),
+    { id: 85 },
+  );
+  const marker = document.createElement('div');
+  marker.dataset.uiAnchor = 'chart';
+  document.body.appendChild(marker);
+  const reply = {
+    response: new Response(),
+    json: { result: [{ data: [{ biz_day: '2026-08-10' }] }] },
+  };
+  let finishDate!: (value: typeof reply) => void;
+  const lookup = jest
+    .spyOn(chartActions, 'getChartDataRequest')
+    .mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finishDate = value =>
+            resolve(
+              value as Awaited<
+                ReturnType<typeof chartActions.getChartDataRequest>
+              >,
+            );
+        }),
+    );
+  const save = jest
+    .spyOn(filterStorage, 'saveLastFilterValue')
+    .mockResolvedValue(null);
+  const create = jest
+    .spyOn(filterStorage, 'createFilterKey')
+    .mockResolvedValue(null);
+  const batch = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
+    json: {
+      result: Object.fromEntries(
+        columns.map(name => [name, { data: [{ [name]: 'Option' }] }]),
+      ),
+    },
+  });
+  const view = renderFilterBar(createOpenedBarProps(), {
+    ...state,
+    charts: { 1: { id: 1, chartStatus: 'loading' } },
+    dashboardState: { ...state.dashboardState, sliceIds: [1] },
+    dashboardInfo: {
+      ...state.dashboardInfo,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: { native_filter_configuration: filters },
+    },
+    dashboardLayout: {
+      past: [],
+      future: [],
+      present: {
+        chart: { type: 'CHART', meta: { chartId: 1 }, parents: ['ROOT_ID'] },
+      },
+    },
+    sliceEntities: { slices: { 1: { datasource_id: 184 } } },
+    nativeFilters: { filters: Object.fromEntries(filters.map(f => [f.id, f])) },
+  });
+  try {
+    await act(async () => {
+      jest.advanceTimersByTime(32);
+    });
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup.mock.calls[0][0].formData.viz_type).toBe(
+      'filter_custom_time',
+    );
+    const [anchor] = buildDateQuery(
+      lookup.mock.calls[0][0].formData as QueryFormData,
+    ).queries;
+    expect(anchor.row_limit).toBe(1);
+    expect(anchor.time_range).toMatch(
+      /^\d{4}-\d{2}-\d{2} : \d{4}-\d{2}-\d{2}$/,
+    );
+    expect(batch).not.toHaveBeenCalled();
+    await act(async () => {
+      finishDate(reply);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: '/api/v1/dashboard/85/cascade_filter_options',
+        jsonPayload: expect.objectContaining({
+          dataset_id: 184,
+          columns,
+          time_range: '2026-08-04 : 2026-08-11',
+        }),
+      }),
+    );
+    expect(lookup).toHaveBeenCalledTimes(1);
+    const selects = screen.getAllByRole('combobox');
+    expect(selects).toHaveLength(columns.length);
+    userEvent.click(selects[0]);
+    await act(async () => {
+      jest.advanceTimersByTime(350);
+    });
+    expect(selects[0]).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Option')).toBeVisible();
+    expect(batch).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    marker.remove();
+    lookup.mockRestore();
+    batch.mockRestore();
+    save.mockRestore();
+    create.mockRestore();
+  }
+});
+
+test('cancels the empty-page fallback when a loading chart appears and on unmount', () => {
+  const Probe = ({ tick = 0 }) => (
+    <span data-tick={tick}>{String(useInitialization(false))}</span>
+  );
+  const marker = document.createElement('div');
+  marker.dataset.uiAnchor = 'chart';
+  const view = render(<Probe />, {
+    useRedux: true,
+    initialState: {
+      ...stateWithoutNativeFilters,
+      charts: { 1: { id: 1, chartStatus: 'loading' } },
+    },
+  });
+  try {
+    document.body.appendChild(marker);
+    view.rerender(<Probe tick={1} />);
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText('false')).toBeInTheDocument();
+    marker.remove();
+    view.rerender(<Probe tick={2} />);
+    const count = jest.getTimerCount();
+    view.unmount();
+    expect(jest.getTimerCount()).toBeLessThan(count);
+  } finally {
+    marker.remove();
+    view.unmount();
+  }
+});
 
 test('FilterBar renders without crashing', () => {
   const props = createClosedBarProps();

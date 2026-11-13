@@ -58,6 +58,7 @@ import { URL_PARAMS } from 'src/constants';
 import { writePendingFilterState } from 'src/dashboard/util/pendingFilterState';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { hasCustomTimeSelection } from 'src/dashboard/util/charts/shouldWaitForInitialTimeRange';
 import { useTabId } from 'src/hooks/useTabId';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
@@ -387,7 +388,14 @@ const FilterBar: FC<FiltersBarProps> = ({
   );
   const [hasClearedChartCustomizations, setHasClearedChartCustomizations] =
     useState(false);
-  const isInitialized = useInitialization();
+  const isInitialized = useInitialization(
+    nativeFilterValues.some(
+      filter =>
+        filter.requiredFirst ||
+        (inScopeFilterIds.has(filter.id) &&
+          hasCustomTimeSelection(filter, dataMaskApplied[filter.id])),
+    ),
+  );
 
   const dataMaskSelectedRef = useRef(dataMaskSelected);
   dataMaskSelectedRef.current = dataMaskSelected;
