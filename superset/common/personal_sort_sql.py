@@ -95,8 +95,57 @@ def _cohort_column_type(sqltype: Any, values: list[Any]) -> Any:
     return sqltype
 
 
+def _monthly_date_cohort(
+    cols: list[Any], columns: list[Any], values: list[list[Any]]
+) -> Any:
+    # A month expression paired with a category hides the DATE statistics from
+    # PostgreSQL. Group each month's own categories under its half-open range.
+    if len(cols) == 2 and values:
+        from superset.db_engine_specs.base import TimestampExpression
+
+        for axis, original in enumerate(columns):
+            if (
+                not isinstance(original, dict)
+                or original.get("columnType") != "BASE_AXIS"
+                or original.get("timeGrain") != "P1M"
+            ):
+                continue
+            other = 1 - axis
+            bucket = cols[axis]
+            if isinstance(bucket, sa.sql.elements.Label):
+                bucket = bucket.element
+            if not (
+                isinstance(bucket, TimestampExpression)
+                and bucket.name.lower() == "date_trunc('month', {col})"
+                and isinstance(bucket.col.type, sa.Date)
+                and not isinstance(bucket.col.type, sa.DateTime)
+                and all(
+                    type(row[axis]) is date
+                    and row[axis].day == 1
+                    and row[axis].year < 9999
+                    and isinstance(row[other], str)
+                    for row in values
+                )
+            ):
+                continue
+            by_month: dict[date, list[str]] = {}
+            for row in values:
+                by_month.setdefault(row[axis], []).append(row[other])
+            day = sa.type_coerce(bucket.col, _CohortTemporalType(sa.Date()))
+            ranges = []
+            for month, categories in by_month.items():
+                following = date(
+                    month.year + month.month // 12, month.month % 12 + 1, 1
+                )
+                ranges.append(
+                    sa.and_(day >= month, day < following, cols[other].in_(categories))
+                )
+            return sa.or_(*ranges)
+    return None
+
+
 def apply_sort_predicate(
-    query: Any, sort: dict[str, Any], expressions: dict[str, Any]
+    query: Any, sort: dict[str, Any], expressions: dict[str, Any], *, engine: str = ""
 ) -> Any:
     columns = sort.get("cohort_columns")
     if columns is None:
@@ -118,6 +167,10 @@ def apply_sort_predicate(
         ]
         for row in sort["cohort_values"]
     ]
+    if engine == "postgresql":
+        month_predicate = _monthly_date_cohort(cols, columns, values)
+        if month_predicate is not None:
+            return query.where(month_predicate)
     cols = [
         sa.type_coerce(
             col,

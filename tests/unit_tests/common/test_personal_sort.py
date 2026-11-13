@@ -678,3 +678,44 @@ def test_short_comparison_period_has_no_cohort_for_missing_bucket():
     }
     remap_personal_sort_cohort(target, source, "day", "P1M")
     assert target.personal_sort["cohort_values"] == []
+
+
+def test_postgres_month_date_cohort_keeps_pairs_and_exposes_column_ranges():
+    from datetime import date
+
+    from sqlalchemy.dialects import postgresql
+
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    day = sa.column("biz_day", sa.Date())
+    month = PostgresEngineSpec.get_timestamp_expr(day, None, "P1M").label("biz_day")
+    lt = sa.column("lt", sa.String())
+    columns = {"biz_day": month, "lt": lt}
+    cohort = {
+        "cohort_columns": [
+            {"columnType": "BASE_AXIS", "timeGrain": "P1M", "label": "biz_day"},
+            "lt",
+        ],
+        "cohort_values": [[date(2026, 12, 1), "A"], [date(2027, 2, 1), "B"]],
+    }
+
+    def compiled(sort):
+        return str(
+            apply_sort_predicate(
+                sa.select([month, lt]), sort, columns, engine="postgresql"
+            ).compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+
+    statement = compiled(cohort)
+    assert "biz_day >= CAST('2026-12-01' AS DATE)" in statement
+    assert "biz_day < CAST('2027-01-01' AS DATE)" in statement
+    assert "biz_day >= CAST('2027-02-01' AS DATE)" in statement
+    assert "biz_day < CAST('2027-01-01' AS DATE) AND lt IN ('A')" in statement
+    assert "biz_day < CAST('2027-03-01' AS DATE) AND lt IN ('B')" in statement
+    assert "(DATE_TRUNC('month', biz_day), lt) IN" not in statement
+    with_null = compiled({**cohort, "cohort_values": [[date(2026, 12, 1), None]]})
+    assert "lt IS NULL" in with_null
+    assert "lt IN (" not in with_null
+    assert "biz_day >=" not in compiled({**cohort, "cohort_values": [[None, "B"]]})

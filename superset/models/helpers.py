@@ -3692,7 +3692,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if personal_sort:
             sort_expressions = {col.name: col for col in select_exprs}
             sort_expressions.update(groupby_all_columns)
-            qry = apply_sort_predicate(qry, personal_sort, sort_expressions)
+            qry = apply_sort_predicate(
+                qry, personal_sort, sort_expressions, engine=self.db_engine_spec.engine
+            )
             custom_order = custom_sort_expression(personal_sort, sort_expressions)
             if custom_order is not None:
                 qry = qry.order_by(custom_order.asc())
