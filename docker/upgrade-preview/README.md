@@ -71,6 +71,8 @@ Flask-AppBuilder 5.1 的公开 Model 与旧 SQLA 适配器的模型元数据不�
 
 生产配置启用 `ENABLE_EXTENSIONS`，从 `/app/extensions` 加载官方 `.supx` 格式扩展包。Compose 将服务器 `/superset/extensions` 只读挂载给 Web、Worker、Beat 和隔离预览；目录为空时仅开启框架，不安装第三方扩展，MCP 保持原有状态。新包须随正式发布验证，不修改核心代码或在运行容器中临时安装。
 
+首次开启后执行 `enable_extension_permissions.py --database <目标库>` 检查，再加 `--apply` 补齐 `ExtensionsRestApi` 的四项 GET 权限。仅作用于 Admin 及已有看板/图表读取权限的角色，排除 Public；不授权扩展管理页，不重建角色或运行全量 `superset init`。验收对比原有授权时排除本次明确新增的扩展 GET 权限，其他角色授权、RLS 和个人模板必须保持一致。
+
 `post-upgrade.Dockerfile` 安装 `forecast-requirements.txt` 固定的 Prophet 可选依赖，约束已有安装包版本不变。预测只在支持的时间序列图表中开启「预测分析 → 启用预测」后运行；天/周/月粒度对应预测期数的单位。发布验收须通过实际 Prophet 后处理，并从图表数据 API 验证未来时间点及置信区间。
 
 自定义时间筛选器使用等宽网格；快捷项为近7天、近30天、近90天、上月、本月、本季度、本年。上月取可用数据月份的完整上个月，本月与本季度截至该来源的可用数据日，延续利润 T-2 与市场来源现有截止日契约。
