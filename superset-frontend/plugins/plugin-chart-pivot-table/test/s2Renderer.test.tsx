@@ -151,6 +151,14 @@ test('S2 shares exact leaf/subtotal/grand-total values and formats while compact
   expect(actual.format({ day: 'D1', lt: 'A', [compact.cols[0]]: 'rate' })).toBe(
     '10.0%',
   );
+  const formatter = actual.dataConfig.meta!.find(
+    field => field.field === 'value',
+  )!.formatter!;
+  expect(
+    formatter(0.1, {
+      raw: { day: 'D1', lt: 'A', [compact.cols[0]]: 'rate', value: 0.1 },
+    }),
+  ).toBe('10.0%');
 });
 
 test('S2 replays saved sort order, physical freeze boundary and both remembered total switches', () => {

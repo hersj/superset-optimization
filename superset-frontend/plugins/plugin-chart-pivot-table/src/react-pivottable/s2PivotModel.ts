@@ -124,6 +124,14 @@ export function createS2PivotModel(props: TableRendererProps) {
       );
     });
   }
+  // S2 passes CellData wrappers; cell metadata supplies the complete subtotal query.
+  const cellRecord = (
+    data: unknown,
+    meta?: { query?: Record<string, unknown> } | null,
+  ) =>
+    meta?.query ??
+    (data as { raw?: Record<string, unknown> } | undefined)?.raw ??
+    (data as Record<string, unknown> | undefined);
   const dataConfig: S2DataConfig = {
     fields: { rows, columns: cols, values: ['value'] },
     data: (props.data as PivotRecord[]).map(record => {
@@ -145,8 +153,10 @@ export function createS2PivotModel(props: TableRendererProps) {
       {
         field: 'value',
         name: '',
-        formatter: (_value: unknown, record?: Record<string, unknown>) =>
-          record ? format(record) : String(_value ?? ''),
+        formatter: (_value, data, meta) => {
+          const record = cellRecord(data, meta);
+          return record ? format(record) : String(_value ?? '');
+        },
       },
     ],
   };
@@ -231,8 +241,8 @@ export function createS2PivotModel(props: TableRendererProps) {
       background: [
         {
           field: 'value',
-          mapping: (_value, data) => {
-            const c = color(data);
+          mapping: (_value, data, cell) => {
+            const c = color(cellRecord(data, cell.getMeta()) || {});
             return c.backgroundColor ? { fill: c.backgroundColor } : undefined;
           },
         },
@@ -240,8 +250,8 @@ export function createS2PivotModel(props: TableRendererProps) {
       text: [
         {
           field: 'value',
-          mapping: (_value, data) => {
-            const c = color(data);
+          mapping: (_value, data, cell) => {
+            const c = color(cellRecord(data, cell.getMeta()) || {});
             return c.color ? { fill: c.color } : undefined;
           },
         },
