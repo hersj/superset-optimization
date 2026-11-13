@@ -26,6 +26,9 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import { FeatureFlag, SupersetClient, VizType } from '@superset-ui/core';
+import type { DataMask, QueryFormData } from '@superset-ui/core';
+import buildMixedQuery from '../../../../../plugins/plugin-chart-echarts/src/MixedTimeseries/buildQuery';
+import { updateDataMask } from 'src/dataMask/actions';
 import * as redux from 'redux';
 import { chartRenderingSucceeded } from 'src/components/Chart/chartAction';
 import {
@@ -1110,6 +1113,209 @@ function createMonthHydrationState(loaded: boolean) {
     },
   };
 }
+
+const calendarId = 'NATIVE_FILTER-ship-date';
+const shipDate = 'earliest_ship_date';
+const january = '2026-01-01 : 2026-02-01';
+const august = '2026-08-01 : 2026-09-01';
+const preset = { filterState: { value: 'last_7d' }, extraFormData: {} };
+
+function openVariantCalendar({
+  mask = preset,
+  defaultPreset = 'last_7d',
+  savedA = 'No filter',
+  savedB = 'No filter',
+  excluded = [],
+  rootPath = ['ROOT_ID'],
+  chartStart = 0,
+  editMode = false,
+}: {
+  mask?: DataMask;
+  defaultPreset?: string;
+  savedA?: string;
+  savedB?: string;
+  excluded?: number[];
+  rootPath?: string[];
+  chartStart?: number;
+  editMode?: boolean;
+} = {}) {
+  const saved = (range: string) => [
+    {
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: shipDate,
+      operator: 'TEMPORAL_RANGE',
+      comparator: range,
+    },
+  ];
+  const store = createStore(
+    {
+      ...defaultState,
+      charts: {
+        [queryId]: {
+          ...chartQueries[queryId],
+          triggerQuery: true,
+          chartUpdateStartTime: chartStart,
+          queriesResponse: null,
+          latestQueryFormData: {},
+          form_data: {
+            datasource: '98__table',
+            viz_type: 'mixed_timeseries',
+            slice_id: queryId,
+            x_axis: shipDate,
+            metrics: ['orders'],
+            metrics_b: ['profit'],
+            time_grain_sqla: 'P1D',
+            adhoc_filters: saved(savedA),
+            adhoc_filters_b: saved(savedB),
+          },
+        },
+      },
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: 'mixed_timeseries',
+          },
+        },
+      },
+      dashboardState: {
+        ...defaultState.dashboardState,
+        editMode,
+        sliceIds: [queryId],
+      },
+      dashboardLayout: {
+        ...defaultState.dashboardLayout,
+        present: {
+          [props.componentId]: {
+            id: props.componentId,
+            type: 'CHART',
+            meta: { chartId: queryId },
+            parents: ['ROOT_ID', 'TAB-1', 'ROW-1'],
+          },
+        },
+      },
+      nativeFilters: {
+        filters: {
+          [calendarId]: {
+            id: calendarId,
+            filterType: 'filter_custom_time',
+            scope: { rootPath, excluded },
+            targets: [{ datasetId: 98, column: { name: shipDate } }],
+            controlValues: { defaultPreset },
+            defaultDataMask: {},
+          },
+        },
+      },
+      dataMask: { [calendarId]: { id: calendarId, ...mask } },
+    },
+    reducerIndex,
+  );
+  render(<Chart {...props} />, { store, useRouter: true });
+  return store;
+}
+
+test('defers the mixed chart first request until its scoped preset supplies a range for both queries', () => {
+  const week = '2026-11-05 : 2026-11-12';
+  const store = openVariantCalendar();
+  expect(capturedChartContainerProps.triggerQuery).toBe(false);
+  act(() => {
+    store.dispatch(
+      updateDataMask(calendarId, {
+        filterState: { value: 'last_7d' },
+        extraFormData: {
+          time_range: week,
+          filters: [{ col: shipDate, op: 'TEMPORAL_RANGE', val: week }],
+        },
+      }),
+    );
+  });
+  expect(capturedChartContainerProps.triggerQuery).toBe(true);
+  const { queries } = buildMixedQuery(
+    capturedChartContainerProps.formData as QueryFormData,
+  );
+  expect(queries).toHaveLength(2);
+  for (const query of queries) {
+    expect(query.time_range).toBe(week);
+    expect(query.filters).toContainEqual({
+      col: shipDate,
+      op: 'TEMPORAL_RANGE',
+      val: week,
+    });
+  }
+});
+
+test('preserves both disjoint persisted periods alongside the saved No filter placeholders on the first POST', () => {
+  const periods = [january, august];
+  openVariantCalendar({
+    mask: {
+      filterState: { value: '2026-01-01 : 2026-09-01' },
+      extraFormData: {
+        time_range: '2026-01-01 : 2026-09-01',
+        time_grain_sqla: 'P1M',
+        filters: [{ col: shipDate, op: 'TEMPORAL_RANGE', val: periods }],
+      },
+    },
+  });
+  expect(capturedChartContainerProps.triggerQuery).toBe(true);
+  const { queries } = buildMixedQuery(
+    capturedChartContainerProps.formData as QueryFormData,
+  );
+  expect(queries).toHaveLength(2);
+  for (const query of queries) {
+    expect(query.filters).toContainEqual({
+      col: shipDate,
+      op: 'TEMPORAL_RANGE',
+      val: periods,
+    });
+    expect(query.extras?.time_grain_sqla).toBe('P1M');
+  }
+});
+
+test.each<[string, Parameters<typeof openVariantCalendar>[0]]>([
+  ['one bounded saved series', { savedA: january }],
+  ['a default preset before the first data mask', { mask: {} }],
+  [
+    'a restored manual selection before its predicate',
+    { mask: { filterState: { value: august } }, defaultPreset: '' },
+  ],
+])('holds an unbounded first request for %s', (_name, options) => {
+  openVariantCalendar(options);
+  expect(capturedChartContainerProps.triggerQuery).toBe(false);
+});
+
+test.each<[string, Parameters<typeof openVariantCalendar>[0]]>([
+  [
+    'explicitly cleared calendar',
+    {
+      mask: {
+        filterState: { value: null },
+        extraFormData: { time_range: 'No filter' },
+      },
+    },
+  ],
+  ['no selected value or configured preset', { mask: {}, defaultPreset: '' }],
+  ['out-of-scope tab', { rootPath: ['TAB-2'] }],
+  ['excluded chart', { excluded: [queryId] }],
+  ['both chart queries already bounded', { savedA: january, savedB: august }],
+  ['subsequent refresh', { chartStart: 123 }],
+  ['edit mode without a mounted filter bar', { editMode: true }],
+])('allows the original chart query for %s', (_name, overrides) => {
+  openVariantCalendar(overrides);
+  expect(capturedChartContainerProps.triggerQuery).toBe(true);
+});
+
+test('does not wait for a calendar disabled by the dashboard URL', () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '?show_filters=0');
+  try {
+    openVariantCalendar();
+    expect(capturedChartContainerProps.triggerQuery).toBe(true);
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
+});
 
 test('requeries an already rendered month chart when temporal metadata arrives late', async () => {
   const store = createStore(createMonthHydrationState(false), reducerIndex);

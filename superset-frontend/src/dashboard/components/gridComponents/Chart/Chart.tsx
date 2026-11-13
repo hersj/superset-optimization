@@ -18,6 +18,8 @@
  */
 import cx from 'classnames';
 import { updateDataMask } from 'src/dataMask/actions';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
 import {
   updatePersonalChartViewport,
   usePersonalChartViewport,
@@ -119,6 +121,7 @@ import {
   getAppliedFilterValues,
 } from '../../../util/activeDashboardFilters';
 import getFormDataWithExtraFilters from '../../../util/charts/getFormDataWithExtraFilters';
+import shouldWaitForInitialTimeRange from '../../../util/charts/shouldWaitForInitialTimeRange';
 import {
   DEFAULT_DASHBOARD_CHART_CONTROLS,
   getDashboardChartExtraControls,
@@ -554,6 +557,9 @@ const Chart = (props: ChartProps) => {
   );
   const nativeFilters = useSelector(
     (state: RootState) => state.nativeFilters?.filters,
+  );
+  const layoutItem = useSelector(
+    (state: RootState) => state.dashboardLayout.present[props.componentId],
   );
   const dataMask = useSelector((state: RootState) => state.dataMask);
   const chartState = useSelector(
@@ -1413,7 +1419,19 @@ const Chart = (props: ChartProps) => {
           ownState={chartOwnState}
           queriesResponse={chart.queriesResponse ?? undefined}
           timeout={timeout}
-          triggerQuery={chart.triggerQuery}
+          triggerQuery={
+            chart.triggerQuery &&
+            (Boolean(chart.chartUpdateStartTime) ||
+              editMode ||
+              getUrlParam(URL_PARAMS.showFilters) === false ||
+              !shouldWaitForInitialTimeRange(
+                props.id,
+                layoutItem,
+                nativeFilters,
+                dataMask,
+                formData,
+              ))
+          }
           vizType={slice.viz_type}
           setControlValue={props.setControlValue}
           datasetsStatus={
