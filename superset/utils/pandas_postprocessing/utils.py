@@ -76,6 +76,9 @@ ALLOWLIST_CUMULATIVE_FUNCTIONS = (
 )
 
 PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
+    "P1W_SUN": "W-SUN",
+    "P3M_FISCAL": "QS-APR",
+    "P1Y_FISCAL": "AS-APR",
     TimeGrain.SECOND: "S",
     TimeGrain.MINUTE: "min",
     TimeGrain.FIVE_MINUTES: "5min",

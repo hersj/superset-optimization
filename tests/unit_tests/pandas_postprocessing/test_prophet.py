@@ -110,6 +110,33 @@ def test_prophet_valid():
     assert len(df) == 3
 
 
+@pytest.mark.parametrize(
+    "grain,freq,start,expected",
+    [
+        ("P1W_SUN", "W-SUN", "2026-09-06", ["2026-10-18", "2026-10-25"]),
+        ("P3M_FISCAL", "QS-APR", "2025-04-01", ["2026-10-01", "2027-01-01"]),
+        ("P1Y_FISCAL", "AS-APR", "2020-04-01", ["2026-04-01", "2027-04-01"]),
+    ],
+)
+def test_prophet_custom_calendar_grains(
+    grain: str, freq: str, start: str, expected: list[str]
+) -> None:
+    df = pd.DataFrame(
+        {DTTM_ALIAS: pd.date_range(start, periods=6, freq=freq), "x": range(6)}
+    )
+    result = prophet(
+        df=df,
+        time_grain=grain,
+        periods=2,
+        confidence_interval=0.8,
+        yearly_seasonality=False,
+        weekly_seasonality=False,
+        daily_seasonality=False,
+    )
+    assert result[DTTM_ALIAS].iloc[-2:].dt.strftime("%Y-%m-%d").tolist() == expected
+    assert result["x__yhat"].iloc[-2:].notna().all()
+
+
 def test_prophet_valid_zero_periods():
     df = prophet(df=prophet_df, time_grain="P1M", periods=0, confidence_interval=0.9)
     columns = {column for column in df.columns}  # noqa: C416
