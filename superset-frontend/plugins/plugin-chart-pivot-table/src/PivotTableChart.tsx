@@ -273,6 +273,7 @@ export default function PivotTableChart(props: PivotTableProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const {
     data,
+    pivotRenderer,
     height,
     width,
     groupbyRows: groupbyRowsRaw,
@@ -475,10 +476,18 @@ export default function PivotTableChart(props: PivotTableProps) {
         METRIC_KEY,
         currencyCodeColumn,
         calendarTimeColumn,
+        pivotRenderer === 's2'
+          ? [...groupbyRowsRaw, ...groupbyColumnsRaw]
+              .map(getColumnLabel)
+              .concat(currencyCodeColumn ? [currencyCodeColumn] : [])
+          : undefined,
       ),
     [
       data,
       metricNames,
+      pivotRenderer,
+      groupbyRowsRaw,
+      groupbyColumnsRaw,
       currencyCodeColumn,
       metricRatioComponents,
       customPeriodComparison,
@@ -914,8 +923,12 @@ export default function PivotTableChart(props: PivotTableProps) {
           </div>
         )}
         <PivotTable
+          renderer={pivotRenderer}
           scrollContainerRef={scrollContainerRef}
           viewportHeight={height}
+          viewportWidth={
+            (typeof width === 'number' ? width : parseInt(width, 10)) - 32
+          }
           personalSort={personalSort}
           personalSortOrder={personalSortOrder}
           onPersonalSortChange={

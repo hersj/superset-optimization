@@ -104,9 +104,10 @@ interface SubtotalOptions {
   rowSubtotalDisplay?: Partial<SubtotalDisplay>;
 }
 
-interface TableRendererProps {
+export interface TableRendererProps {
   scrollContainerRef?: RefObject<HTMLDivElement>;
   viewportHeight?: number;
+  viewportWidth?: number;
   cols: string[];
   rows: string[];
   aggregatorName: string;
@@ -223,8 +224,14 @@ export function getCellColor(
   cellBackgroundColor = supersetTheme.colorBgBase,
   periodOperation?: string,
 ): ResolvedColorFormatterResult {
-  if (!cellColorFormatters || ['差额', '变化率'].includes(periodOperation || '')) return { backgroundColor: undefined };
-  const formatters = Object.values(cellColorFormatters).flatMap(value => Array.isArray(value) ? value : []);
+  if (
+    !cellColorFormatters ||
+    ['差额', '变化率'].includes(periodOperation || '')
+  )
+    return { backgroundColor: undefined };
+  const formatters = Object.values(cellColorFormatters).flatMap(value =>
+    Array.isArray(value) ? value : [],
+  );
 
   const keySet = new Set(keys);
   const matchingFormatters = formatters.filter(formatter =>
@@ -248,7 +255,8 @@ export function getCellColor(
     const result = formatter.getColorFromValue(aggValue);
     if (result) {
       if (isTextColorFormatter(formatter)) color = result;
-      else if (formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR) backgroundColor = result;
+      else if (formatter.objectFormatting !== ObjectFormattingEnum.CELL_BAR)
+        backgroundColor = result;
     }
   }
 
@@ -399,6 +407,122 @@ function convertToArray(
   return result;
 }
 
+export function applyPivotPersonalSort(
+  props: TableRendererProps,
+  rowKeys: string[][],
+  partialOnTop: boolean,
+): string[][] {
+  const {
+    personalSort: spec,
+    personalSortOrder: order,
+    rows,
+    cols,
+    freezeMetricAxis = t('Metric'),
+    freezeMetricIds = {},
+  } = props;
+  if (!spec) return rowKeys;
+  const realRows = rows.filter(
+    name => name !== freezeMetricAxis && name !== PERIOD_KEY,
+  );
+  const realCols = cols.filter(
+    name => name !== freezeMetricAxis && name !== PERIOD_KEY,
+  );
+  const metricLabel =
+    Object.keys(freezeMetricIds).find(
+      label => freezeMetricIds[label] === spec.field,
+    ) || spec.field;
+  const rank = new Map<string, number>();
+  order?.values.forEach((tuple, index) => {
+    // Prefix ranks keep each parent with its descendants, even when a child's
+    // metric rank differs from that of its parent.
+    realRows.forEach((_, level) => {
+      const prefix = realRows
+        .slice(0, level + 1)
+        .map(name => String(tuple[order.columns.indexOf(name)] ?? 'null'));
+      const key = JSON.stringify(prefix);
+      if (!rank.has(key)) rank.set(key, index);
+    });
+  });
+  let metricData: InstanceType<typeof PivotData> | undefined;
+  let metricKey: string[] = [];
+  if (spec.mode === 'metric' && !order) {
+    // Reuse the metric's aggregator (including ratio components), rather than
+    // summing visible percentage cells or mixing current and history periods.
+    const records = (props.data as Record<string, unknown>[]).filter(
+      record =>
+        String(record[freezeMetricAxis]) === metricLabel &&
+        (!record[PERIOD_KEY] || record[PERIOD_KEY] === PERIOD_COLUMNS[0]) &&
+        (!spec.columnValues ||
+          realCols.every(
+            (name, index) =>
+              String(record[name] ?? 'null') === spec.columnValues?.[index],
+          )),
+    );
+    const hasPeriod = records.some(record => record[PERIOD_KEY]);
+    metricKey = [metricLabel, ...(hasPeriod ? [PERIOD_COLUMNS[0]] : [])];
+    metricData = new PivotData(
+      {
+        ...props,
+        data: records,
+        rows: realRows,
+        cols: [freezeMetricAxis, ...(hasPeriod ? [PERIOD_KEY] : [])],
+      },
+      { rowEnabled: true, colEnabled: false, rowPartialOnTop: partialOnTop },
+    );
+  }
+  const original = new Map(
+    rowKeys.map((key, index) => [JSON.stringify(key), index]),
+  );
+  const custom = new Map(
+    spec.customOrder?.map((value, index) => [value, index]),
+  );
+  return [...rowKeys].sort((left, right) => {
+    const limit = Math.min(left.length, right.length);
+    for (let level = 0; level < limit; level += 1) {
+      if (left[level] === right[level]) continue;
+      const name = rows[level];
+      if (name === freezeMetricAxis || name === PERIOD_KEY) break;
+      const prefix = (key: string[]) =>
+        key
+          .slice(0, level + 1)
+          .filter((_, index) => realRows.includes(rows[index]));
+      const a = prefix(left);
+      const b = prefix(right);
+      let comparison = 0;
+      if (rank.size) {
+        comparison =
+          (rank.get(JSON.stringify(a)) ?? Number.MAX_SAFE_INTEGER) -
+          (rank.get(JSON.stringify(b)) ?? Number.MAX_SAFE_INTEGER);
+      } else if (spec.mode === 'metric' && metricData) {
+        const av = metricData.getAggregator(a, metricKey).value();
+        const bv = metricData.getAggregator(b, metricKey).value();
+        const aMissing = av == null || !Number.isFinite(Number(av));
+        const bMissing = bv == null || !Number.isFinite(Number(bv));
+        if (aMissing !== bMissing) return aMissing ? 1 : -1;
+        comparison = aMissing
+          ? 0
+          : (Number(av) - Number(bv)) * (spec.direction === 'asc' ? 1 : -1);
+      } else if (name === spec.field) {
+        comparison =
+          spec.mode === 'custom'
+            ? (custom.get(left[level]) ?? Number.MAX_SAFE_INTEGER) -
+              (custom.get(right[level]) ?? Number.MAX_SAFE_INTEGER)
+            : left[level].localeCompare(right[level], undefined, {
+                numeric: true,
+              }) * (spec.direction === 'asc' ? 1 : -1);
+      }
+      if (comparison) return comparison;
+      break;
+    }
+    if (left.slice(0, limit).every((value, index) => value === right[index])) {
+      return (left.length - right.length) * (partialOnTop ? 1 : -1);
+    }
+    return (
+      original.get(JSON.stringify(left))! - original.get(JSON.stringify(right))!
+    );
+  });
+}
+
 export class TableRenderer extends Component<
   TableRendererProps,
   TableRendererState
@@ -441,121 +565,8 @@ export class TableRenderer extends Component<
     this.clickHandler = this.clickHandler.bind(this);
   }
 
-  // PivotData orders dimension keys independently from SQL. Replay the complete
-  // candidate ranking, keeping generated axes and subtotal parentage intact.
   applyPersonalSort(rowKeys: string[][], partialOnTop: boolean) {
-    const {
-      personalSort: spec,
-      personalSortOrder: order,
-      rows,
-      cols,
-      freezeMetricAxis = t('Metric'),
-      freezeMetricIds = {},
-    } = this.props;
-    if (!spec) return rowKeys;
-    const realRows = rows.filter(
-      name => name !== freezeMetricAxis && name !== PERIOD_KEY,
-    );
-    const realCols = cols.filter(
-      name => name !== freezeMetricAxis && name !== PERIOD_KEY,
-    );
-    const metricLabel =
-      Object.keys(freezeMetricIds).find(
-        label => freezeMetricIds[label] === spec.field,
-      ) || spec.field;
-    const rank = new Map<string, number>();
-    order?.values.forEach((tuple, index) => {
-      // Prefix ranks keep each parent with its descendants, even when a child's
-      // metric rank differs from that of its parent.
-      realRows.forEach((_, level) => {
-        const prefix = realRows
-          .slice(0, level + 1)
-          .map(name => String(tuple[order.columns.indexOf(name)] ?? 'null'));
-        const key = JSON.stringify(prefix);
-        if (!rank.has(key)) rank.set(key, index);
-      });
-    });
-    let metricData: InstanceType<typeof PivotData> | undefined;
-    let metricKey: string[] = [];
-    if (spec.mode === 'metric' && !order) {
-      // Reuse the metric's aggregator (including ratio components), rather than
-      // summing visible percentage cells or mixing current and history periods.
-      const records = (this.props.data as Record<string, unknown>[]).filter(
-        record =>
-          String(record[freezeMetricAxis]) === metricLabel &&
-          (!record[PERIOD_KEY] || record[PERIOD_KEY] === PERIOD_COLUMNS[0]) &&
-          (!spec.columnValues ||
-            realCols.every(
-              (name, index) =>
-                String(record[name] ?? 'null') === spec.columnValues?.[index],
-            )),
-      );
-      const hasPeriod = records.some(record => record[PERIOD_KEY]);
-      metricKey = [metricLabel, ...(hasPeriod ? [PERIOD_COLUMNS[0]] : [])];
-      metricData = new PivotData(
-        {
-          ...this.props,
-          data: records,
-          rows: realRows,
-          cols: [freezeMetricAxis, ...(hasPeriod ? [PERIOD_KEY] : [])],
-        },
-        { rowEnabled: true, colEnabled: false, rowPartialOnTop: partialOnTop },
-      );
-    }
-    const original = new Map(
-      rowKeys.map((key, index) => [JSON.stringify(key), index]),
-    );
-    const custom = new Map(
-      spec.customOrder?.map((value, index) => [value, index]),
-    );
-    return [...rowKeys].sort((left, right) => {
-      const limit = Math.min(left.length, right.length);
-      for (let level = 0; level < limit; level += 1) {
-        if (left[level] === right[level]) continue;
-        const name = rows[level];
-        if (name === freezeMetricAxis || name === PERIOD_KEY) break;
-        const prefix = (key: string[]) =>
-          key
-            .slice(0, level + 1)
-            .filter((_, index) => realRows.includes(rows[index]));
-        const a = prefix(left);
-        const b = prefix(right);
-        let comparison = 0;
-        if (rank.size) {
-          comparison =
-            (rank.get(JSON.stringify(a)) ?? Number.MAX_SAFE_INTEGER) -
-            (rank.get(JSON.stringify(b)) ?? Number.MAX_SAFE_INTEGER);
-        } else if (spec.mode === 'metric' && metricData) {
-          const av = metricData.getAggregator(a, metricKey).value();
-          const bv = metricData.getAggregator(b, metricKey).value();
-          const aMissing = av == null || !Number.isFinite(Number(av));
-          const bMissing = bv == null || !Number.isFinite(Number(bv));
-          if (aMissing !== bMissing) return aMissing ? 1 : -1;
-          comparison = aMissing
-            ? 0
-            : (Number(av) - Number(bv)) * (spec.direction === 'asc' ? 1 : -1);
-        } else if (name === spec.field) {
-          comparison =
-            spec.mode === 'custom'
-              ? (custom.get(left[level]) ?? Number.MAX_SAFE_INTEGER) -
-                (custom.get(right[level]) ?? Number.MAX_SAFE_INTEGER)
-              : left[level].localeCompare(right[level], undefined, {
-                  numeric: true,
-                }) * (spec.direction === 'asc' ? 1 : -1);
-        }
-        if (comparison) return comparison;
-        break;
-      }
-      if (
-        left.slice(0, limit).every((value, index) => value === right[index])
-      ) {
-        return (left.length - right.length) * (partialOnTop ? 1 : -1);
-      }
-      return (
-        original.get(JSON.stringify(left))! -
-        original.get(JSON.stringify(right))!
-      );
-    });
+    return applyPivotPersonalSort(this.props, rowKeys, partialOnTop);
   }
 
   getBasePivotSettings(): PivotSettings {
@@ -1570,7 +1581,9 @@ export class TableRenderer extends Component<
         aggValue,
         cellColorFormatters,
         cellBackgroundColor,
-        customPeriodComparison ? getPeriodOperation(rowAttrs, rowKey, colAttrs, colKey) : undefined,
+        customPeriodComparison
+          ? getPeriodOperation(rowAttrs, rowKey, colAttrs, colKey)
+          : undefined,
       );
 
       const style = agg.isSubtotal

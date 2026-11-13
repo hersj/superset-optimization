@@ -52,6 +52,7 @@ export enum MetricsLayoutEnum {
 export const PIVOT_CHINESE_WEEKDAY_DATE_FORMAT = '%Y-%m-%d（%a）';
 
 interface PivotTableCustomizeProps {
+  pivotRenderer?: 's2' | 'table';
   groupbyRows: QueryFormColumn[];
   groupbyColumns: QueryFormColumn[];
   metrics: QueryFormMetric[];

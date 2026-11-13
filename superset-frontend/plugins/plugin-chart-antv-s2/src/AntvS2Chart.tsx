@@ -17,7 +17,12 @@
  * under the License.
  */
 import { useEffect, useRef, useState } from 'react';
-import { PivotSheet, setLang, type S2DataConfig } from '@antv/s2';
+import {
+  PivotSheet,
+  setLang,
+  type S2Options,
+  type S2DataConfig,
+} from '@antv/s2';
 import { useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import '@antv/s2/dist/s2.min.css';
@@ -27,11 +32,15 @@ export default function AntvS2Chart({
   height,
   dataConfig,
   tree,
+  options,
+  onReady,
 }: {
   width: number;
   height: number;
   dataConfig: S2DataConfig;
   tree: boolean;
+  options?: Partial<S2Options>;
+  onReady?: (sheet: PivotSheet) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const theme = useTheme();
@@ -50,6 +59,7 @@ export default function AntvS2Chart({
       },
       interaction: { copy: { enable: true } },
       style: { layoutWidthType: 'adaptive' },
+      ...options,
     });
     sheet.setThemeCfg({
       name: 'default',
@@ -73,15 +83,16 @@ export default function AntvS2Chart({
         },
       },
     });
+    onReady?.(sheet);
     let mounted = true;
-    void sheet.render().catch(renderError => {
+    sheet.render().catch(renderError => {
       if (mounted) setError(renderError);
     });
     return () => {
       mounted = false;
       sheet.destroy();
     };
-  }, [width, height, dataConfig, tree, theme]);
+  }, [width, height, dataConfig, tree, theme, options, onReady]);
   if (error) throw error;
   return (
     <div

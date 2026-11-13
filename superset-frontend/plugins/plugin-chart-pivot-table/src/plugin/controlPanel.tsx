@@ -199,6 +199,23 @@ const config: ControlPanelConfig = {
       controlSetRows: [
         [
           {
+            name: 'pivot_renderer',
+            config: {
+              type: 'SelectControl',
+              label: t('渲染方式'),
+              default: 'table',
+              choices: [
+                ['table', t('原透视表')],
+                ['s2', 'AntV S2'],
+              ],
+              clearable: false,
+              renderTrigger: true,
+            },
+          },
+        ],
+
+        [
+          {
             name: 'aggregateFunction',
             config: {
               type: 'SelectControl',

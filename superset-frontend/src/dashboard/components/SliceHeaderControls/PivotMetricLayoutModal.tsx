@@ -296,8 +296,8 @@ export default function PivotMetricLayoutModal({
     });
     setOrderedMetricIds(reconciled.orderedMetricIds);
     setHiddenMetricIds(reconciled.hiddenMetricIds);
-    const table = document.querySelector<HTMLTableElement>(
-      `#chart-id-${chartId} .pvtTable`,
+    const table = document.querySelector<HTMLElement>(
+      `#chart-id-${chartId} .pvtTable, #chart-id-${chartId} [data-pivot-freeze-columns]`,
     );
     const columns = table ? readPivotFreezeColumns(table) : [];
     setFreezeColumns(columns);

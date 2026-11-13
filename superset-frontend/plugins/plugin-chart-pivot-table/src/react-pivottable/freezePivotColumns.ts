@@ -25,27 +25,31 @@ export interface PivotFreezeColumn {
 }
 
 export function readPivotFreezeColumns(
-  table: HTMLTableElement,
+  table: HTMLTableElement | HTMLElement,
 ): PivotFreezeColumn[] {
+  if (table.dataset.pivotFreezeColumns)
+    return JSON.parse(table.dataset.pivotFreezeColumns) as PivotFreezeColumn[];
   const result: PivotFreezeColumn[] = [];
   const occupied: number[] = [];
-  Array.from(table.tHead?.rows || []).forEach((row, rowIndex) => {
-    let column = 0;
-    Array.from(row.cells).forEach(cell => {
-      while (occupied[column] > rowIndex) column += 1;
-      const end = column + cell.colSpan;
-      for (let i = column; i < end; i += 1)
-        occupied[i] = rowIndex + cell.rowSpan;
-      if (cell.dataset.pivotFreezeKey)
-        result.push({
-          key: cell.dataset.pivotFreezeKey,
-          label: cell.dataset.pivotFreezeLabel || cell.textContent || '',
-          count: end,
-          metricId: cell.dataset.pivotMetricId,
-        });
-      column = end;
-    });
-  });
+  Array.from((table as HTMLTableElement).tHead?.rows || []).forEach(
+    (row, rowIndex) => {
+      let column = 0;
+      Array.from(row.cells).forEach(cell => {
+        while (occupied[column] > rowIndex) column += 1;
+        const end = column + cell.colSpan;
+        for (let i = column; i < end; i += 1)
+          occupied[i] = rowIndex + cell.rowSpan;
+        if (cell.dataset.pivotFreezeKey)
+          result.push({
+            key: cell.dataset.pivotFreezeKey,
+            label: cell.dataset.pivotFreezeLabel || cell.textContent || '',
+            count: end,
+            metricId: cell.dataset.pivotMetricId,
+          });
+        column = end;
+      });
+    },
+  );
   return result.sort((a, b) => a.count - b.count);
 }
 

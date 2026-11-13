@@ -23,6 +23,17 @@ export default function exportPivotExcel(
   fileName: string,
 ) {
   const table = document.querySelector(tableSelector);
-  const workbook = utils.table_to_book(table);
+  const canvas = document.querySelector(
+    tableSelector.replace(' .pvtTable', ' [data-pivot-s2]'),
+  );
+  const detail: { data?: (string | number | null)[][] } = {};
+  canvas?.dispatchEvent(new CustomEvent('superset:pivot-export', { detail }));
+  const workbook = detail.data ? utils.book_new() : utils.table_to_book(table);
+  if (detail.data)
+    utils.book_append_sheet(
+      workbook,
+      utils.aoa_to_sheet(detail.data),
+      'Sheet1',
+    );
   writeFile(workbook, `${fileName}.xlsx`);
 }

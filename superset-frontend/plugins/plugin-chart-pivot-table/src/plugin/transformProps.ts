@@ -488,6 +488,10 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   // AUTO symbol passed through - PivotTableChart handles per-cell currency detection
 
   return {
+    pivotRenderer:
+      rawFormData.pivot_renderer === 's2'
+        ? ('s2' as const)
+        : ('table' as const),
     personalSortEnabled: Object.prototype.hasOwnProperty.call(
       rawFormData,
       'personal_sort',

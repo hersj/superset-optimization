@@ -17,15 +17,26 @@
  * under the License.
  */
 
-import { PureComponent } from 'react';
+import { lazy, PureComponent, Suspense } from 'react';
+import { Loading } from '@superset-ui/core/components';
 import { TableRenderer } from './TableRenderers';
 import type { ComponentProps } from 'react';
 
-type PivotTableProps = ComponentProps<typeof TableRenderer>;
+const S2TableRenderer = lazy(() => import('./S2TableRenderer'));
+
+type PivotTableProps = ComponentProps<typeof TableRenderer> & {
+  renderer?: 's2' | 'table';
+};
 
 class PivotTable extends PureComponent<PivotTableProps> {
   render() {
-    return <TableRenderer {...this.props} />;
+    return this.props.renderer === 's2' ? (
+      <Suspense fallback={<Loading />}>
+        <S2TableRenderer {...this.props} />
+      </Suspense>
+    ) : (
+      <TableRenderer {...this.props} />
+    );
   }
 }
 

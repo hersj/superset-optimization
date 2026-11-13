@@ -15,3 +15,14 @@ production webpack build, then real Explore/dashboard Canvas and filter checks.
 The showcase setup script defaults to a dry run and only writes its marked
 showcase dashboard when explicitly passed `--apply`. It reuses dataset 184's
 existing metrics and access controls, without changing RLS or existing boards.
+
+For existing `pivot_table_v2` charts, `pivot_renderer: s2` selects the compatible
+Canvas renderer while retaining the chart ID and original query, Explore controls,
+personal template library and remembered summary controls. It reuses PivotData's
+ratio/calendar/NULL aggregators, number rules, colors and personal ordering.
+Compact unpivot records retain dimensions and aggregation components without
+copying every queried metric into every cell record. Frozen metric boundaries and
+Excel export use the existing editor/menu. HTML cells and partial row-header freeze
+boundaries keep the native table renderer because S2 cannot represent them exactly.
+The separate `antv_s2_pivot` type remains the basic, independent renderer described
+above.

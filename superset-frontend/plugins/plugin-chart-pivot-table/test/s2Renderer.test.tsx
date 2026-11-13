@@ -1,0 +1,247 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import { ChartProps, type QueryFormData } from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
+import { supersetTheme } from '@apache-superset/core/theme';
+import transformProps from '../src/plugin/transformProps';
+import { render } from 'spec/helpers/testing-library';
+import type { SpreadSheet } from '@antv/s2';
+import PivotTableChart from '../src/PivotTableChart';
+import PivotTable from '../src/react-pivottable/PivotTable';
+import { createS2PivotModel } from '../src/react-pivottable/s2PivotModel';
+import type { TableRendererProps } from '../src/react-pivottable/TableRenderers';
+import { MetricsLayoutEnum, type PivotTableProps } from '../src/types';
+import {
+  PIVOT_RATIO_AGGREGATE_FUNCTION,
+  PIVOT_CALENDAR_AVERAGE_FUNCTION,
+} from '../src/plugin/pivotRatioMetrics';
+
+jest.mock('../src/react-pivottable/PivotTable', () => ({
+  __esModule: true,
+  default: jest.fn(() => null),
+}));
+const source = [
+  {
+    day: 'D1',
+    lt: 'A',
+    sales: 100,
+    rate: 0.1,
+    profit: 10,
+    units: 10,
+    daily: 5,
+    days: 2,
+    full: 7,
+  },
+  {
+    day: 'D1',
+    lt: 'B',
+    sales: 900,
+    rate: 0,
+    profit: 0,
+    units: 90,
+    daily: 45,
+    days: 2,
+    full: 7,
+  },
+  {
+    day: 'D2',
+    lt: 'A',
+    sales: null,
+    rate: null,
+    profit: 20,
+    units: 14,
+    daily: 7,
+    days: 2,
+    full: 7,
+  },
+];
+const base = {
+  data: source,
+  groupbyRows: ['day', 'lt'],
+  groupbyColumns: [],
+  metrics: ['sales', 'rate', 'daily'],
+  height: 600,
+  width: 800,
+  tableRenderer: 'Table With Subtotal',
+  aggregateFunction: 'Sum',
+  colOrder: 'key_a_to_z',
+  rowOrder: 'key_a_to_z',
+  transposePivot: false,
+  combineMetric: true,
+  metricsLayout: MetricsLayoutEnum.COLUMNS,
+  rowSubtotalPosition: false,
+  colSubtotalPosition: false,
+  colTotals: true,
+  rowTotals: false,
+  colSubTotals: false,
+  rowSubTotals: true,
+  valueFormat: '.2f',
+  columnFormats: { rate: '.1%' },
+  currencyFormats: {},
+  verboseMap: { day: '日期', lt: 'LT' },
+  dimensionLabelOverrides: { day: '日期' },
+  metricAggregateFunctions: {
+    rate: PIVOT_RATIO_AGGREGATE_FUNCTION,
+    daily: PIVOT_CALENDAR_AVERAGE_FUNCTION,
+  },
+  metricRatioComponents: {
+    rate: { numeratorLabel: 'profit', denominatorLabel: 'sales' },
+    daily: {
+      numeratorLabel: 'units',
+      denominatorLabel: 'days',
+      totalDenominatorLabel: 'full',
+    },
+  },
+  metricColorFormatters: [],
+  dateFormatters: {},
+  setDataMask: jest.fn(),
+  calendarTimeColumn: 'day',
+} as unknown as PivotTableProps;
+function tableProps(props: Partial<PivotTableProps>): TableRendererProps {
+  render(<PivotTableChart {...base} {...props} />);
+  return jest.mocked(PivotTable).mock.calls.at(-1)![0];
+}
+
+test('S2 shares exact leaf/subtotal/grand-total values and formats while compacting source records', () => {
+  const native = tableProps({ pivotRenderer: 'table' });
+  const compact = tableProps({ pivotRenderer: 's2' });
+  expect((native.data as Record<string, unknown>[])[0]).toHaveProperty(
+    'profit',
+  );
+  expect((compact.data as Record<string, unknown>[])[0]).not.toHaveProperty(
+    'profit',
+  );
+  const expected = createS2PivotModel(native);
+  const actual = createS2PivotModel(compact);
+  expect(actual.exportRows()).toEqual(expected.exportRows());
+  expect(actual.pivot.getAggregator([], ['rate']).value()).toBeCloseTo(0.03);
+  expect(actual.pivot.getAggregator([], ['daily']).value()).toBeCloseTo(
+    114 / 7,
+  );
+  expect(actual.pivot.getAggregator(['D1'], ['rate']).value()).toBeCloseTo(
+    0.01,
+  );
+  expect(actual.pivot.getAggregator(['D2', 'A'], ['rate']).value()).toBeNull();
+  const callback = actual.options.totals!.row!.calcGrandTotals!.calcFunc!;
+  expect(
+    callback({ [compact.cols[0]]: 'rate' }, [], {} as SpreadSheet),
+  ).toBeCloseTo(0.03);
+  expect(actual.options.totals!.row!.showGrandTotals).toBe(true);
+  expect(actual.options.totals!.row!.showSubTotals).toBe(true);
+  expect(actual.dataConfig.meta?.find(m => m.field === 'day')?.name).toBe(
+    '日期',
+  );
+  expect(actual.format({ day: 'D1', lt: 'A', [compact.cols[0]]: 'rate' })).toBe(
+    '10.0%',
+  );
+});
+
+test('S2 replays saved sort order, physical freeze boundary and both remembered total switches', () => {
+  const props = tableProps({
+    pivotRenderer: 's2',
+    personalSort: { mode: 'name', field: 'lt', direction: 'desc' },
+    frozenColumnCount: 3,
+  });
+  const model = createS2PivotModel(props);
+  expect(model.options.frozen).toEqual({ rowHeader: true, colCount: 1 });
+  expect(model.freezeColumns[0]).toMatchObject({
+    key: JSON.stringify(['dimension', 'day']),
+    count: 1,
+  });
+  expect(
+    model.dataConfig.sortParams?.find(
+      p => p.sortFieldId === 'lt' && p.query?.day === 'D1',
+    )?.sortBy,
+  ).toEqual(['B', 'A']);
+  const disabled = createS2PivotModel({
+    ...props,
+    tableOptions: {
+      ...props.tableOptions,
+      rowSubTotals: false,
+      colTotals: false,
+    },
+  });
+  expect(disabled.options.totals!.row!.showSubTotals).toBe(false);
+  expect(disabled.options.totals!.row!.showGrandTotals).toBe(false);
+  expect(disabled.exportRows().some(row => row[0] === '总计')).toBe(false);
+});
+
+test('S2 compact comparison records preserve current, history, difference and rate totals', () => {
+  const data = [
+    { day: 'D1', lt: 'A', sales: 10, sales__custom_period: 5 },
+    { day: 'D1', lt: 'B', sales: 30, sales__custom_period: null },
+  ];
+  const native = createS2PivotModel(
+    tableProps({
+      data,
+      metrics: ['sales'],
+      metricRatioComponents: {},
+      metricAggregateFunctions: {},
+      customPeriodComparison: true,
+      pivotRenderer: 'table',
+    }),
+  );
+  const compact = createS2PivotModel(
+    tableProps({
+      data,
+      metrics: ['sales'],
+      metricRatioComponents: {},
+      metricAggregateFunctions: {},
+      customPeriodComparison: true,
+      pivotRenderer: 's2',
+    }),
+  );
+  expect(compact.exportRows()).toEqual(native.exportRows());
+  expect(compact.pivot.getAggregator([], ['sales', '当前值']).value()).toBe(40);
+  expect(compact.pivot.getAggregator([], ['sales', '对比值']).value()).toBe(5);
+  expect(compact.pivot.getAggregator([], ['sales', '差额']).value()).toBe(35);
+  expect(compact.pivot.getAggregator([], ['sales', '变化率']).value()).toBe(7);
+});
+
+test('S2 renderer is opt-in without changing pivot type or metric layout identity', () => {
+  const props = new ChartProps({
+    width: 800,
+    height: 600,
+    theme: supersetTheme,
+    formData: {
+      viz_type: 'pivot_table_v2',
+      datasource: '1__table',
+      groupbyRows: ['day', 'lt'],
+      groupbyColumns: [],
+      metrics: ['sales'],
+      pivot_renderer: 's2',
+    } as QueryFormData,
+    queriesData: [
+      {
+        data: [{ day: 'D1', lt: 'A', sales: 10 }],
+        colnames: ['day', 'lt', 'sales'],
+        coltypes: [
+          GenericDataType.String,
+          GenericDataType.String,
+          GenericDataType.Numeric,
+        ],
+      },
+    ],
+  });
+  const result = transformProps(props);
+  expect(result.pivotRenderer).toBe('s2');
+  expect(result.metrics).toEqual(['sales']);
+  expect(props.rawFormData.viz_type).toBe('pivot_table_v2');
+});

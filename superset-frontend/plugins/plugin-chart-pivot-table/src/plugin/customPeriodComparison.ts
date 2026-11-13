@@ -149,11 +149,20 @@ export function unpivotCustomPeriodData(
   ratios: Record<string, PivotRatioComponentLabels>,
   metricKey: string,
   currencyCodeColumn?: string,
+  _calendarTimeColumn?: string,
+  dimensionFields?: string[],
 ) {
-  return data.flatMap(record =>
-    metricNames.flatMap(name =>
+  return data.flatMap(record => {
+    const dimensions = dimensionFields
+      ? Object.fromEntries(
+          dimensionFields
+            .filter(field => field in record)
+            .map(field => [field, record[field]]),
+        )
+      : record;
+    return metricNames.flatMap(name =>
       PERIOD_COLUMNS.map(operation => ({
-        ...record,
+        ...dimensions,
         [metricKey]: name,
         [PERIOD_KEY]: operation,
         value: record[name],
@@ -173,8 +182,8 @@ export function unpivotCustomPeriodData(
           : undefined,
         __currencyColumn: currencyCodeColumn,
       })),
-    ),
-  );
+    );
+  });
 }
 
 export function createCustomPeriodAggregator(

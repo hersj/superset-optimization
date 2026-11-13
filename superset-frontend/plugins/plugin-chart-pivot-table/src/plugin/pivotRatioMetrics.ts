@@ -56,18 +56,26 @@ export function unpivotPivotTableData(
   metricKey: string,
   currencyCodeColumn?: string,
   calendarTimeColumn?: string,
+  dimensionFields?: string[],
 ) {
   const calendarTotalLabel = Object.values(metricRatioComponents).find(
     components => components.totalDenominatorLabel,
   )?.totalDenominatorLabel;
-  return data.flatMap(record =>
-    metricNames
+  return data.flatMap(record => {
+    const dimensions = dimensionFields
+      ? Object.fromEntries(
+          dimensionFields
+            .filter(field => field in record)
+            .map(field => [field, record[field]]),
+        )
+      : record;
+    return metricNames
       .map(name => {
         const components = metricRatioComponents[name];
         const totalLabel =
           components?.totalDenominatorLabel ?? calendarTotalLabel;
         return {
-          ...record,
+          ...dimensions,
           [metricKey]: name,
           value: record[name],
           [PIVOT_RATIO_NUMERATOR_FIELD]: components
@@ -85,8 +93,8 @@ export function unpivotPivotTableData(
         record =>
           record.value !== null ||
           metricRatioComponents[record[metricKey] as string] !== undefined,
-      ),
-  );
+      );
+  });
 }
 
 const createHelperMetric = (
