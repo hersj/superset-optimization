@@ -31,6 +31,21 @@ from superset.sql.parse import Table
 from superset.superset_typing import QueryObjectDict
 
 
+@pytest.mark.parametrize("schema", ["explicit", None])
+def test_virtual_cache_key_resolves_schema_before_collecting_rls(
+    mocker: MockerFixture, schema: str | None
+) -> None:
+    database = Database()
+    dataset = SqlaTable(sql="SELECT * FROM orders", schema=schema, database=database)
+    mocker.patch.object(dataset, "has_extra_cache_key_calls", return_value=False)
+    default = mocker.patch.object(database, "get_default_schema", return_value="default")
+    predicates = mocker.patch("superset.utils.rls.collect_rls_predicates_for_sql")
+    predicates.return_value = ["shop_id = 7"]
+    assert dataset.get_extra_cache_keys({}) == ["shop_id = 7"]
+    predicates.assert_called_once_with(dataset.sql, database, None, schema or "default")
+    assert default.call_count == (0 if schema else 1)
+
+
 def test_query_bubbles_errors(mocker: MockerFixture) -> None:
     """
     Test that the `query` method bubbles exceptions correctly.

@@ -81,7 +81,6 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                 form_data,
                 self._query_object_factory.create(
                     result_type,
-                    datasource=datasource,
                     server_pagination=server_pagination,
                     **query_obj,
                 ),
@@ -132,6 +131,8 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         - 验证：test_point_ranges_survive_query_context_factory 从本入口执行
           含 RLS 的 SQL，验证不连续日期和空选择，兼容有/无旧粒度。
         """
+        # Children use the same datasource already loaded for this chart request.
+        query_object.datasource = datasource
         self._apply_granularity(query_object, form_data, datasource)
         self._apply_filters(query_object)
         self._add_tooltip_columns(query_object, form_data)

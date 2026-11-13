@@ -25,6 +25,16 @@ class TestQueryContextFactory:
     def setup_method(self):
         self.factory = QueryContextFactory()
 
+    def test_children_share_one_request_datasource_lookup(self):
+        with patch("superset.common.query_context_factory.DatasourceDAO.get_datasource") as load:
+            context = self.factory.create(
+                datasource={"type": "table", "id": 7},
+                queries=[{"columns": ["country"]}, {"metrics": ["sales"]}],
+            )
+        load.assert_called_once()
+        assert context.datasource is load.return_value
+        assert all(query.datasource is context.datasource for query in context.queries)
+
     def test_extract_tooltip_columns_string_items(self):
         """Test _extract_tooltip_columns with string items in tooltip_contents"""
         form_data = {"tooltip_contents": ["column1", "column2", "column3"]}
