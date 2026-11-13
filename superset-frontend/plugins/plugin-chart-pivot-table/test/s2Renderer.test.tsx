@@ -191,6 +191,21 @@ test('S2 replays saved sort order, physical freeze boundary and both remembered 
   expect(disabled.exportRows().some(row => row[0] === '总计')).toBe(false);
 });
 
+test('S2 keeps an over-wide saved freeze boundary from covering the scrollable columns', () => {
+  const props = tableProps({ pivotRenderer: 's2' });
+  const boundary = createS2PivotModel(props).freezeColumns.at(-1)!.key;
+  const saved = { ...props, frozenColumnKey: boundary };
+  const narrow = createS2PivotModel({ ...saved, viewportWidth: 500 });
+  expect(narrow.options.frozen).toEqual({ rowHeader: true, colCount: 0 });
+  expect(narrow.frozenCount).toBe(2);
+  const wide = createS2PivotModel({ ...saved, viewportWidth: 900 });
+  expect(wide.options.frozen).toEqual({ rowHeader: true, colCount: 3 });
+  expect(wide.frozenCount).toBe(5);
+  expect(saved.frozenColumnKey).toBe(boundary);
+  const smallest = createS2PivotModel({ ...saved, viewportWidth: 220 });
+  expect(smallest.options.frozen).toEqual({ rowHeader: false, colCount: 0 });
+});
+
 test('S2 compact comparison records preserve current, history, difference and rate totals', () => {
   const data = [
     { day: 'D1', lt: 'A', sales: 10, sales__custom_period: 5 },

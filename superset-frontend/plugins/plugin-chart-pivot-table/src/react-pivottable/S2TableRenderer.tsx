@@ -56,6 +56,7 @@ export default function S2TableRenderer(props: TableRendererProps) {
       props.frozenColumnKey,
       props.freezeMetricAxis,
       props.freezeMetricIds,
+      props.viewportWidth,
     ],
   );
   useEffect(() => {
@@ -173,7 +174,8 @@ export default function S2TableRenderer(props: TableRendererProps) {
   // shortcut: S2 cannot pin a subset of row-header fields or render HTML; retain native rendering for those layouts.
   if (
     props.allowRenderHtml ||
-    (model.frozenCount > 0 && model.frozenCount < props.rows.length)
+    (model.requestedFrozenCount > 0 &&
+      model.requestedFrozenCount < props.rows.length)
   )
     return <TableRenderer {...props} />;
   const width =
@@ -186,6 +188,13 @@ export default function S2TableRenderer(props: TableRendererProps) {
       data-pivot-s2="true"
       data-pivot-freeze-columns={JSON.stringify(model.freezeColumns)}
     >
+      {model.frozenCount < model.requestedFrozenCount && (
+        <div role="status">
+          {t('冻结区过宽：当前冻结 %(count)s 列，原设置保留。', {
+            count: model.frozenCount,
+          })}
+        </div>
+      )}
       <AntvS2Chart
         width={width}
         height={Math.max(200, (props.viewportHeight || 600) - 40)}

@@ -24,5 +24,8 @@ Compact unpivot records retain dimensions and aggregation components without
 copying every queried metric into every cell record. Frozen metric boundaries and
 Excel export use the existing editor/menu. HTML cells and partial row-header freeze
 boundaries keep the native table renderer because S2 cannot represent them exactly.
+If frozen columns exceed the viewport, the compatible renderer temporarily limits
+the frozen area to leave a full data column scrollable. The saved boundary is kept
+and is restored as space becomes available on resize.
 The separate `antv_s2_pivot` type remains the basic, independent renderer described
 above.

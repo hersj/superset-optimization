@@ -181,11 +181,37 @@ export function createS2PivotModel(props: TableRendererProps) {
         ],
     })),
   ];
-  const frozenCount =
+  const requestedFrozenCount =
     props.frozenColumnKey === undefined
       ? props.frozenColumnCount || 0
       : freezeColumns.find(col => col.key === props.frozenColumnKey)?.count ||
         0;
+  const cellWidth = 128;
+  const rowWidths = Object.fromEntries(
+    rows.map(field => [
+      field,
+      tableOptions.dateFormatters?.[field] ? 188 : cellWidth,
+    ]),
+  );
+  const rowHeaderWidth = Object.values(rowWidths).reduce((a, b) => a + b, 0);
+  const viewportWidth =
+    props.viewportWidth || props.scrollContainerRef?.current?.clientWidth || 1000;
+  let frozenCount = requestedFrozenCount;
+  if (
+    requestedFrozenCount > 0 &&
+    requestedFrozenCount >= rows.length &&
+    rowHeaderWidth + leafCols.length * cellWidth > viewportWidth
+  ) {
+    // Leave one full data column scrollable without rewriting the saved boundary.
+    const availableWidth = viewportWidth - rowHeaderWidth - cellWidth;
+    frozenCount =
+      availableWidth < 0
+        ? 0
+        : Math.min(
+            requestedFrozenCount,
+            rows.length + Math.floor(availableWidth / cellWidth),
+          );
+  }
   // S2's types omit nullable totals; keep the existing aggregator's NULL values.
   const calcFunc = (query: Record<string, unknown>) =>
     aggregator(query).value() as number;
@@ -226,16 +252,11 @@ export function createS2PivotModel(props: TableRendererProps) {
     style: {
       layoutWidthType: 'compact',
       rowCell: {
-        widthByField: Object.fromEntries(
-          rows.map(field => [
-            field,
-            tableOptions.dateFormatters?.[field] ? 188 : 128,
-          ]),
-        ),
+        widthByField: rowWidths,
         height: 32,
       },
-      colCell: { hideValue: true, width: 128, height: 40 },
-      dataCell: { width: 128, height: 32 },
+      colCell: { hideValue: true, width: cellWidth, height: 40 },
+      dataCell: { width: cellWidth, height: 32 },
     },
     conditions: {
       background: [
@@ -304,6 +325,7 @@ export function createS2PivotModel(props: TableRendererProps) {
     options,
     freezeColumns,
     frozenCount,
+    requestedFrozenCount,
     exportRows,
   };
 }
