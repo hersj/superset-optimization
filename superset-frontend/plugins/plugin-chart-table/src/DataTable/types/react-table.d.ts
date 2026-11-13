@@ -41,8 +41,10 @@ import {
   Renderer,
   HeaderProps,
   TableFooterProps,
+  Cell,
 } from 'react-table';
-import { DragEvent } from 'react';
+import { ComponentType, DragEvent } from 'react';
+import type { DataRecordValue } from '@superset-ui/core';
 
 import {
   UseStickyState,
@@ -98,6 +100,7 @@ declare module 'react-table' {
 
   export interface ColumnInterface<D extends object>
     extends UseGlobalFiltersColumnOptions<D>, UseSortByColumnOptions<D> {
+    TableCell?: ComponentType<Pick<Cell<D, DataRecordValue>, 'row' | 'value'>>;
     // must define as a new property because it's not possible to override
     // the existing `Header` renderer option
     Header?: Renderer<

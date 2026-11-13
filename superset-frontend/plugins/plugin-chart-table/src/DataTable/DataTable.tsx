@@ -495,9 +495,15 @@ export default typedMemo(function DataTable<D extends object>({
             const { key: rowKey, ...rowProps } = row.getRowProps();
             return (
               <tr key={rowKey || row.id} {...rowProps} role="row">
-                {row.cells.map(cell =>
-                  cell.render('Cell', { key: cell.column.id }),
-                )}
+                {row.cells.map(cell => {
+                  const { TableCell, id } = cell.column;
+                  // cell.render copies the whole table instance into each cell's props.
+                  return TableCell ? (
+                    <TableCell key={id} row={row} value={cell.value} />
+                  ) : (
+                    cell.render('Cell', { key: id })
+                  );
+                })}
               </tr>
             );
           })

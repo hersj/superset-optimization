@@ -78,6 +78,37 @@ test('Chinese legacy main-column format and canonical override survive', () => {
   expect(canonical.columns[0].formatter?.(12)).toBe('12.00');
 });
 
+test('renders the sorted page and exports all rows in that order', async () => {
+  const props = transformProps(testData.basic);
+  const setDataMask = jest.fn();
+  const { container } = render(
+    <TableChart
+      {...props}
+      pageSize={2}
+      sortDesc={false}
+      setDataMask={setDataMask}
+      sticky={false}
+    />,
+  );
+  fireEvent.click(screen.getByText('name'));
+  expect(screen.getByText('Joe')).toBeInTheDocument();
+  expect(screen.getByText('Maria')).toBeInTheDocument();
+  expect(screen.queryByText('Michael')).not.toBeInTheDocument();
+  fireEvent.click(container.querySelector('a[href="#page-1"]')!);
+  expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+  expect(screen.getByText('Michael')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith({
+      ownState: expect.objectContaining({
+        clientView: expect.objectContaining({
+          count: 3,
+          rows: [props.data[1], props.data[2], props.data[0]],
+        }),
+      }),
+    }),
+  );
+});
+
 test('header menu freezes through selected column and can unfreeze', async () => {
   const props = transformProps(testData.basic);
   const onFrozenColumnsChange = jest.fn();

@@ -1000,7 +1000,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         // so we ask TS not to check.
         columnKey: key,
         accessor: ((datum: D) => datum[key]) as never,
-        Cell: ({ value, row }: { value: DataRecordValue; row: Row<D> }) => {
+        TableCell: ({ value, row }) => {
           const [isHtml, formattedText] = formatColumnValue(
             column,
             value,
