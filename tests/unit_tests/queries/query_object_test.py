@@ -16,6 +16,7 @@
 # under the License.
 from unittest.mock import call, patch
 
+import pytest
 from flask_appbuilder.security.sqla.models import User
 
 from superset.common.query_object import QueryObject
@@ -71,6 +72,44 @@ def test_cache_key_consistent_for_query_object():
     query_object = QueryObject(row_limit=1)
     cache_key = query_object.cache_key()
     assert query_object.cache_key() == cache_key
+
+
+@pytest.mark.parametrize("operator", ["IN", "NOT IN"])
+def test_cache_key_ignores_selection_order_without_mutating_filters(operator):
+    values = ["极简部", "香薰部", None, 1, "1"]
+    first = QueryObject(
+        filters=[{"col": "department_label", "op": operator, "val": values}]
+    )
+    second = QueryObject(
+        filters=[{"col": "department_label", "op": operator, "val": values[::-1]}]
+    )
+    assert first.cache_key(rls=["shop-a"]) == second.cache_key(rls=["shop-a"])
+    assert first.filter[0]["val"] == values
+    assert second.filter[0]["val"] == values[::-1]
+    assert first.cache_key(rls=["shop-a"]) != second.cache_key(rls=["shop-b"])
+    assert first.cache_key(datasource="184__table") != second.cache_key(
+        datasource="204__table"
+    )
+    different = QueryObject(
+        filters=[{"col": "department_label", "op": operator, "val": values[:-1]}]
+    )
+    assert first.cache_key() != different.cache_key()
+
+
+def test_cache_key_preserves_order_for_other_filter_operators():
+    forward = QueryObject(
+        filters=[{
+            "col": "biz_day", "op": "TEMPORAL_RANGE",
+            "val": ["2026-10-01", "2026-11-01"],
+        }]
+    )
+    reverse = QueryObject(
+        filters=[{
+            "col": "biz_day", "op": "TEMPORAL_RANGE",
+            "val": ["2026-11-01", "2026-10-01"],
+        }]
+    )
+    assert forward.cache_key() != reverse.cache_key()
 
 
 def test_cache_key_changes_for_new_query_object_different_params():

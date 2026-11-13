@@ -433,6 +433,22 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         """
         # Cast to dict[str, Any] for mutation operations
         cache_dict: dict[str, Any] = dict(self.to_dict())
+        # IN selection order does not change the predicate or its cached result.
+        cache_dict["filter"] = [
+            {
+                **clause,
+                "val": sorted(
+                    clause["val"],
+                    key=lambda value: json.dumps(
+                        value, default=json_int_dttm_ser, sort_keys=True, ignore_nan=True
+                    ),
+                ),
+            }
+            if clause["op"] in ("IN", "NOT IN")
+            and isinstance(clause.get("val"), (list, tuple))
+            else clause
+            for clause in self.filter
+        ]
         cache_dict.update(extra)
 
         # TODO: the below KVs can all be cleaned up and moved to `to_dict()` at some
