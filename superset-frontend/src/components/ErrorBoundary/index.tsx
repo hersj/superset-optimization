@@ -39,6 +39,12 @@ export class ErrorBoundary extends Component<
     this.setState({ error, info });
   }
 
+  componentDidUpdate(previous: ErrorBoundaryProps): void {
+    if (this.state.error && previous.resetKey !== this.props.resetKey) {
+      this.setState({ error: null, info: null });
+    }
+  }
+
   render() {
     const { error, info } = this.state;
     const { showMessage, className } = this.props;

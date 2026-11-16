@@ -23,6 +23,7 @@ export interface ErrorBoundaryProps {
   onError?: (error: Error, info: ErrorInfo) => void;
   showMessage?: boolean;
   className?: string;
+  resetKey?: unknown;
 }
 
 export interface ErrorBoundaryState {

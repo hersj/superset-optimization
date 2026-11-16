@@ -420,6 +420,7 @@ class Chart extends PureComponent<ChartProps, {}> {
       <ErrorBoundary
         onError={this.handleRenderContainerFailure}
         showMessage={false}
+        resetKey={queriesResponse}
       >
         <Styles
           data-ui-anchor="chart"

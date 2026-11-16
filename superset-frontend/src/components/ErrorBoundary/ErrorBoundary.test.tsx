@@ -61,3 +61,24 @@ test('should render an error message', () => {
   );
   expect(screen.getByText('Unexpected error')).toBeInTheDocument();
 });
+
+test('recovers from a render failure when a new query result arrives', () => {
+  const oldResult = [{}];
+  const view = render(
+    <ErrorBoundary {...mockedProps} resetKey={oldResult}>
+      <Child />
+    </ErrorBoundary>,
+  );
+  view.rerender(
+    <ErrorBoundary {...mockedProps} resetKey={oldResult}>
+      <span>Recovered chart</span>
+    </ErrorBoundary>,
+  );
+  expect(screen.queryByText('Recovered chart')).not.toBeInTheDocument();
+  view.rerender(
+    <ErrorBoundary {...mockedProps} resetKey={[{}]}>
+      <span>Recovered chart</span>
+    </ErrorBoundary>,
+  );
+  expect(screen.getByText('Recovered chart')).toBeInTheDocument();
+});

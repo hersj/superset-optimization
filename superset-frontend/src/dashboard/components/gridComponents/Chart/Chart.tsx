@@ -200,8 +200,8 @@ const EMPTY_OBJECT: Record<string, never> = {};
  * 功能审计（可重写规格）：判断看板开关是否已经反映到最近一次图表查询
  * - 功能目的与触发方式：比较当前派生 formData 与图表最近查询的显示、粒度及日期列识别字段，补足首次 hydrate 或图表配置晚到时遗漏的重新查询。
  * - 输入契约：formData 与 latestQueryFormData 可为空；time_compare 可为字符串、字符串数组、空数组或未定义；show_value/show_valueB 可为布尔值或未定义。
- * - 输出契约：返回稳定字符串；相同的时间对比、粒度、日期维度识别及数字显示设置得到相同结果。
- * - 处理流程：优先读取 extra_form_data 的对比及粒度；归一化对比数组，与实际使用的日期维度和数字显示字段组合。
+ * - 输出契约：返回稳定字符串；相同的时间对比、自定义期间、粒度、日期维度识别及数字显示设置得到相同结果。
+ * - 处理流程：优先读取 extra_form_data 的对比及粒度；归一化对比数组，与自定义期间、实际日期维度和数字显示字段组合。
  * - 业务规则：空数组表示关闭对比；show_valueB 缺失时不人为补值；只比较会被看板级开关覆盖的字段，不把普通筛选变化混入本判断。
  * - 状态与副作用：纯函数，不发请求、不写 Redux、不写存储。
  * - 外部依赖：依赖图表 formData 的顶层与嵌套时间对比字段约定。
@@ -242,6 +242,9 @@ const getDashboardChartControlQuerySignature = (
 
   return JSON.stringify({
     timeCompare: normalizedTimeCompare,
+    customPeriod:
+      (extraFormData?.custom_form_data as JsonObject | undefined)
+        ?.custom_period_comparison ?? null,
     timeGrain: extraFormData?.time_grain_sqla || formData?.time_grain_sqla,
     temporalDimensions,
     showValue: formData?.show_value,
@@ -935,6 +938,18 @@ const Chart = (props: ChartProps) => {
     [rememberedTotals, totalsKey],
   );
   const pivotFormData = formData as JsonObject;
+  const hasCustomPeriod = Boolean(
+    (formData as QueryFormData).extra_form_data?.custom_form_data
+      ?.custom_period_comparison ||
+    (latestQueryFormData as QueryFormData | undefined)?.extra_form_data
+      ?.custom_form_data?.custom_period_comparison,
+  );
+  // New period/grain settings must wait for their own query result.
+  const periodQueryPending =
+    hasCustomPeriod &&
+    (dashboardChartControlQueryMismatch ||
+      chartStatus === 'loading' ||
+      Boolean(chart?.triggerQuery));
   const isS2Pivot =
     sliceVizType === 'pivot_table_v2' && pivotFormData.pivot_renderer === 's2';
   // A replacement dimension cannot render against the previous query's rows.
@@ -1330,7 +1345,7 @@ const Chart = (props: ChartProps) => {
     return <MissingChart height={getChartHeight()} />;
   }
 
-  const isLoading = chartStatus === 'loading';
+  const isLoading = chartStatus === 'loading' || periodQueryPending;
   const cachedDttm: string[] =
     queriesResponse?.map(
       // eslint-disable-next-line camelcase
@@ -1497,7 +1512,8 @@ const Chart = (props: ChartProps) => {
           chartAlert={chart.chartAlert ?? undefined}
           chartId={props.id}
           chartStatus={
-            s2DimensionsPending && chartStatus !== 'failed'
+            (s2DimensionsPending || periodQueryPending) &&
+            chartStatus !== 'failed'
               ? 'loading'
               : (chartStatus ?? undefined)
           }
@@ -1532,7 +1548,11 @@ const Chart = (props: ChartProps) => {
           emitCrossFilters={emitCrossFilters}
           onChartStateChange={handleChartStateChange}
           suppressLoadingSpinner={
-            isS2Pivot ? keepS2Mounted : suppressLoadingSpinner
+            periodQueryPending
+              ? false
+              : isS2Pivot
+                ? keepS2Mounted
+                : suppressLoadingSpinner
           }
           filterState={dataMask[props.id]?.filterState}
           legendState={legendState}

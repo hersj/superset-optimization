@@ -33,6 +33,8 @@ import * as redux from 'redux';
 import {
   chartRenderingSucceeded,
   chartUpdateSucceeded,
+  triggerQuery,
+  updateQueryFormData,
 } from 'src/components/Chart/chartAction';
 import {
   readPersonalChartViewport,
@@ -65,9 +67,11 @@ import {
 } from '../../../util/legendStateStorage';
 
 let capturedChartContainerProps: Record<string, unknown> = {};
+const capturedChartContainerHistory: Record<string, unknown>[] = [];
 jest.mock('src/components/Chart/ChartContainer', () => {
   const MockChartContainer = (props: Record<string, unknown>) => {
     capturedChartContainerProps = props;
+    capturedChartContainerHistory.push(props);
     return (
       <div data-test="chart-container" data-personal-sort-scroll="table" />
     );
@@ -170,6 +174,7 @@ beforeAll(() => {
 
 afterEach(() => {
   jest.clearAllMocks();
+  capturedChartContainerHistory.length = 0;
 });
 
 test('should render a SliceHeader', () => {
@@ -1197,6 +1202,82 @@ function createMonthHydrationState(loaded: boolean) {
     },
   };
 }
+
+test.each([undefined, 's2'])(
+  'does not apply a new comparison grain to old pivot results (%s)',
+  renderer => {
+    const state = createMonthHydrationState(true);
+    const dateId = Object.keys(state.dataMask)[0];
+    const period = {
+      currentTimeRange: '2026-10-01 : 2026-11-01',
+      comparisonTimeRange: '2026-07-01 : 2026-08-01',
+      timeColumn: 'earliest_ship_date',
+    };
+    const custom = { custom_period_comparison: period };
+    const query = state.charts[queryId];
+    const store = createStore(
+      {
+        ...state,
+        charts: {
+          ...state.charts,
+          [queryId]: {
+            ...query,
+            form_data: { ...query.form_data, pivot_renderer: renderer },
+            latestQueryFormData: {
+              ...query.latestQueryFormData,
+              temporal_columns_lookup: { earliest_ship_date: true },
+              extra_form_data: {
+                time_grain_sqla: 'P1D',
+                custom_form_data: custom,
+              },
+            },
+            queriesResponse: [
+              {
+                colnames: ['earliest_ship_date', 'department_label'],
+                data: [],
+              },
+            ],
+          },
+        },
+        dataMask: {
+          [dateId]: {
+            ...state.dataMask[dateId],
+            extraFormData: {
+              ...state.dataMask[dateId].extraFormData,
+              custom_form_data: custom,
+            },
+          },
+        },
+      },
+      reducerIndex,
+    );
+    render(<Chart {...props} isComponentVisible />, { store, useRouter: true });
+    expect(capturedChartContainerHistory.length).toBeGreaterThan(0);
+    expect(
+      capturedChartContainerHistory.every(p => p.chartStatus === 'loading'),
+    ).toBe(true);
+    expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(false);
+
+    act(() => {
+      store.dispatch(
+        updateQueryFormData(
+          capturedChartContainerProps.formData as QueryFormData,
+          queryId,
+        ),
+      );
+      store.dispatch(triggerQuery(false, queryId));
+      store.dispatch(
+        chartUpdateSucceeded(
+          [
+            { colnames: ['earliest_ship_date', 'department_label'], data: [] },
+          ] as never,
+          queryId,
+        ),
+      );
+    });
+    expect(capturedChartContainerProps.chartStatus).toBe('success');
+  },
+);
 
 const calendarId = 'NATIVE_FILTER-ship-date';
 const shipDate = 'earliest_ship_date';
