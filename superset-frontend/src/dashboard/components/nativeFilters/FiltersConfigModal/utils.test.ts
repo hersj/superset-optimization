@@ -27,8 +27,49 @@ import {
   CHART_CUSTOMIZATION_DIVIDER_PREFIX,
   NATIVE_FILTER_PREFIX,
   CHART_CUSTOMIZATION_PREFIX,
+  createHandleCustomizationSave,
 } from './utils';
 import { NativeFilterType, ChartCustomizationType } from '@superset-ui/core';
+
+test('saving dynamic grouping retains its allowed fields and existing settings', async () => {
+  const save = jest.fn();
+  const id = `${CHART_CUSTOMIZATION_PREFIX}group`;
+  const controlValues = {
+    allowedColumns: ['asin', 'lt'],
+    canSelectMultiple: true,
+  };
+  await createHandleCustomizationSave(
+    save,
+    { modified: [id], deleted: [], reordered: [] },
+    {
+      filters: {
+        [id]: {
+          name: '分组',
+          type: NativeFilterType.NativeFilter,
+          filterType: 'chart_customization_dynamic_groupby',
+          dataset: { value: 184, label: '利润' },
+          scope: { rootPath: [], excluded: [] },
+          column: 'asin',
+          controlValues,
+          requiredFirst: {},
+          defaultValue: null,
+          defaultDataMask: {},
+          sortMetric: null,
+          description: '',
+        },
+      },
+    },
+    {},
+  )();
+  expect(save).toHaveBeenCalledWith([
+    expect.objectContaining({
+      customization: expect.objectContaining({
+        dataset: 184,
+        controlValues,
+      }),
+    }),
+  ]);
+});
 
 test('isDivider returns true for native filter dividers', () => {
   const dividerId = `${NATIVE_FILTER_DIVIDER_PREFIX}abc123`;

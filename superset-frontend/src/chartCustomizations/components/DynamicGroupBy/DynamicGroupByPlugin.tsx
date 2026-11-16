@@ -47,7 +47,7 @@ export default function PluginFilterDynamicGroupBy(
     filterState,
     inputRef,
   } = props;
-  const { defaultValue } = formData;
+  const { defaultValue, allowedColumns } = formData;
 
   const [value, setValue] = useState<string[]>(
     ensureIsArray<string>(defaultValue ?? []),
@@ -102,18 +102,23 @@ export default function PluginFilterDynamicGroupBy(
 
   const options = useMemo(
     () =>
-      (data || []).map((row: ColumnOption | ColumnData) => {
-        const columnName = 'column_name' in row ? row.column_name : row.value;
-        const label =
-          ('verbose_name' in row && row.verbose_name) ||
-          ('label' in row && row.label) ||
-          columnName;
-        return {
-          label,
-          value: columnName,
-        };
-      }),
-    [data],
+      (data || [])
+        .map((row: ColumnOption | ColumnData) => {
+          const columnName = 'column_name' in row ? row.column_name : row.value;
+          const label =
+            ('verbose_name' in row && row.verbose_name) ||
+            ('label' in row && row.label) ||
+            columnName;
+          return {
+            label,
+            value: columnName,
+            disabled:
+              allowedColumns !== undefined &&
+              !allowedColumns.includes(columnName),
+          };
+        })
+        .filter(option => !option.disabled || value.includes(option.value)),
+    [data, allowedColumns, value],
   );
 
   return (

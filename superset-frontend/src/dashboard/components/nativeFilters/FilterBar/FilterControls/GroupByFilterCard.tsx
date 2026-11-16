@@ -337,6 +337,23 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
 
   const canSelectMultiple =
     customizationItem.controlValues?.canSelectMultiple ?? true;
+  const allowedColumns = customizationItem.controlValues?.allowedColumns;
+  const visibleOptions = useMemo(() => {
+    if (!Array.isArray(allowedColumns)) return columnOptions;
+    const selected = Array.isArray(currentValue)
+      ? currentValue
+      : [currentValue];
+    return columnOptions
+      .filter(
+        option =>
+          allowedColumns.includes(option.value) ||
+          selected.includes(option.value),
+      )
+      .map(option => ({
+        ...option,
+        disabled: !allowedColumns.includes(option.value),
+      }));
+  }, [allowedColumns, columnOptions, currentValue]);
 
   const columnDisplayName = useMemo(() => {
     if (customizationItem.name) {
@@ -583,7 +600,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
               placeholder={t('Search columns...')}
               value={currentValue}
               onChange={handleColumnChange}
-              options={columnOptions}
+              options={visibleOptions}
               showSearch
               mode={canSelectMultiple ? 'multiple' : undefined}
               filterOption={(input, option) =>
@@ -612,7 +629,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
             placeholder={t('Search columns...')}
             value={currentValue}
             onChange={handleColumnChange}
-            options={columnOptions}
+            options={visibleOptions}
             showSearch
             mode={canSelectMultiple ? 'multiple' : undefined}
             filterOption={(input, option) =>

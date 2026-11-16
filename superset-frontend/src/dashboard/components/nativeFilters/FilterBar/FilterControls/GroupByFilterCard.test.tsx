@@ -99,3 +99,53 @@ test('displays selected labels and retains the dataset after clearing the groupi
     ]),
   );
 });
+
+test.each(['vertical', 'horizontal'] as const)(
+  '%s grouping offers only configured fields and disables a legacy selection',
+  async orientation => {
+    const onSelection = jest.fn();
+    (cachedSupersetGet as jest.Mock).mockResolvedValue({
+      json: {
+        result: {
+          columns: [
+            { column_name: 'asin', verbose_name: 'ASIN' },
+            { column_name: 'lt', verbose_name: 'LT' },
+            { column_name: 'sales', verbose_name: '销售额' },
+            { column_name: 'quantity', verbose_name: '数量' },
+          ],
+        },
+      },
+    });
+    render(
+      <GroupByFilterCard
+        customizationItem={{
+          id: 'group',
+          type: ChartCustomizationType.ChartCustomization,
+          name: '分组',
+          filterType: 'chart_customization_dynamic_groupby',
+          targets: [{ datasetId: 184 }],
+          scope: { rootPath: [], excluded: [] },
+          controlValues: { allowedColumns: ['asin', 'lt'] },
+          defaultDataMask: {},
+        }}
+        orientation={orientation}
+        onFilterSelectionChange={onSelection}
+        dataMaskSelected={{
+          group: { id: 'group', filterState: { value: ['sales'] } },
+        }}
+      />,
+    );
+    await userEvent.click(screen.getByRole('combobox'));
+    expect(
+      await screen.findByRole('option', { name: 'ASIN' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'LT' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('option', { name: '数量' }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      document.querySelector('.ant-select-item-option[title="销售额"]')!,
+    );
+    expect(onSelection).not.toHaveBeenCalled();
+  },
+);
