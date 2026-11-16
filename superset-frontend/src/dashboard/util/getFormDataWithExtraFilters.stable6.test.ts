@@ -486,3 +486,64 @@ test('AntV S2 dynamic grouping changes rows and preserves the column axis', () =
     }),
   );
 });
+
+test.each(['pivot_table_v2', 'antv_s2_pivot'])(
+  '%s replaces S2 business rows with the selection while retaining the time axis',
+  vizType => {
+    const makeArgs = (selection: string[]) => {
+      const args = makeGroupByArgs(selection);
+      args.chart.form_data = {
+        ...args.chart.form_data,
+        viz_type: vizType,
+        pivot_renderer: 's2',
+        groupbyRows: ['biz_day', 'lt'],
+        groupbyColumns: ['country'],
+        temporal_columns_lookup: { biz_day: true },
+      };
+      return args;
+    };
+    expect(getFormDataWithExtraFilters(makeArgs(['asin']))).toEqual(
+      expect.objectContaining({
+        groupbyRows: ['biz_day', 'asin'],
+        groupbyColumns: ['country'],
+      }),
+    );
+    expect(
+      getFormDataWithExtraFilters(makeArgs(['biz_day', 'country', 'asin'])),
+    ).toEqual(
+      expect.objectContaining({
+        groupbyRows: ['biz_day', 'country', 'asin'],
+        groupbyColumns: [],
+      }),
+    );
+    expect(getFormDataWithExtraFilters(makeArgs(['lt']))).toEqual(
+      expect.objectContaining({
+        groupbyRows: ['biz_day', 'lt'],
+        groupbyColumns: ['country'],
+      }),
+    );
+    expect(getFormDataWithExtraFilters(makeArgs([]))).toEqual(
+      expect.objectContaining({
+        groupbyRows: ['biz_day', 'lt'],
+        groupbyColumns: ['country'],
+      }),
+    );
+  },
+);
+
+test('native pivot keeps its existing column-grouping behavior', () => {
+  const args = makeGroupByArgs(['asin']);
+  args.chart.form_data = {
+    ...args.chart.form_data,
+    viz_type: 'pivot_table_v2',
+    pivot_renderer: 'native',
+    groupbyRows: ['biz_day', 'lt'],
+    groupbyColumns: [],
+  };
+  expect(getFormDataWithExtraFilters(args)).toEqual(
+    expect.objectContaining({
+      groupbyRows: ['biz_day', 'lt'],
+      groupbyColumns: ['asin'],
+    }),
+  );
+});

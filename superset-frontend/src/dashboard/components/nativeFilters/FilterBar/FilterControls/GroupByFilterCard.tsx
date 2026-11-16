@@ -367,7 +367,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
               column: { name: columnValue },
             },
           ] as [Partial<NativeFilterTarget>])
-        : ([{}] as [Partial<NativeFilterTarget>]);
+        : ([{ datasetId: dataset }] as [Partial<NativeFilterTarget>]);
 
       dispatch(
         setPendingChartCustomization({
@@ -389,7 +389,13 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
           },
         },
         filterState: {
-          label: groupbyValue.join(', '),
+          label: groupbyValue
+            .map(
+              value =>
+                columnOptions.find(option => option.value === value)?.label ||
+                value,
+            )
+            .join(', '),
           value: columnValue,
         },
         ownState: {
@@ -401,6 +407,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
     },
     [
       canSelectMultiple,
+      columnOptions,
       dataset,
       dispatch,
       customizationItem,

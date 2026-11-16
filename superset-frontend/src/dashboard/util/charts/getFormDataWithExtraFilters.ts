@@ -22,10 +22,12 @@ import {
   DataRecordFilters,
   DataRecordValue,
   ensureIsArray,
+  getColumnLabel,
   getCustomPeriodComparison,
   JsonObject,
   PartialFilters,
   ChartCustomization,
+  QueryFormColumn,
   VizType,
 } from '@superset-ui/core';
 import {
@@ -176,7 +178,10 @@ function buildExistingColumnsSet(chart: ChartQueryPayload): Set<string> {
     boxPlotColumns.forEach(col => existingColumns.add(col));
   }
 
-  if (chartType === 'pivot_table_v2' || chartType === 'antv_s2_pivot') {
+  if (
+    chartType === 'pivot_table_v2' &&
+    chart.form_data?.pivot_renderer !== 's2'
+  ) {
     const pivotColumns = extractColumnNames(
       chart.form_data?.groupbyColumns || [],
     );
@@ -293,8 +298,8 @@ function processGroupByCustomizations(
   entity?: string;
   source?: string;
   target?: string;
-  groupbyColumns?: string[];
-  groupbyRows?: string[];
+  groupbyColumns?: QueryFormColumn[];
+  groupbyRows?: QueryFormColumn[];
 } {
   if (!chartCustomizationItems || chartCustomizationItems.length === 0) {
     return {};
@@ -394,6 +399,32 @@ function processGroupByCustomizations(
     existingGroupBy,
     xAxisColumn,
   );
+
+  if (
+    groupByColumns.length &&
+    (chartType === 'antv_s2_pivot' ||
+      (chartType === 'pivot_table_v2' &&
+        chart.form_data?.pivot_renderer === 's2'))
+  ) {
+    // Keep the time axis while replacing the business dimensions on S2 rows.
+    const timeRows = ensureIsArray<QueryFormColumn>(
+      chart.form_data?.groupbyRows,
+    ).filter(column => {
+      const name = getColumnLabel(column);
+      return (
+        chart.form_data?.temporal_columns_lookup?.[name] ||
+        name === chart.form_data?.granularity_sqla
+      );
+    });
+    const timeNames = new Set(timeRows.map(getColumnLabel));
+    groupByFormData.groupbyRows = [
+      ...timeRows,
+      ...groupByColumns.filter(column => !timeNames.has(column)),
+    ];
+    groupByFormData.groupbyColumns = ensureIsArray<QueryFormColumn>(
+      chart.form_data?.groupbyColumns,
+    ).filter(column => !groupByColumns.includes(getColumnLabel(column)));
+  }
 
   if (orderByConfig) {
     groupByFormData.order_by_cols = orderByConfig;

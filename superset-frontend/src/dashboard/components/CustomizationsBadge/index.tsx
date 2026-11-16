@@ -22,7 +22,13 @@ import { createSelector } from '@reduxjs/toolkit';
 import { t } from '@apache-superset/core/translation';
 import { ChartCustomization, DataMaskStateWithId } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
-import { Icons, Badge, Tooltip, Tag } from '@superset-ui/core/components';
+import {
+  Icons,
+  Badge,
+  Tooltip,
+  Tag,
+  Typography,
+} from '@superset-ui/core/components';
 import { getFilterValueForDisplay } from '../nativeFilters/utils';
 import { extractLabel } from '../nativeFilters/selectors';
 import { useChartCustomizationFromRedux } from '../nativeFilters/state';
@@ -235,6 +241,19 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
   }, [applicableCustomizations, chartType, dataMask]);
 
   const customizationsCount = effectiveCustomizations.length;
+  const groupByLabel =
+    chartType === 'antv_s2_pivot' ||
+    (chartType === 'pivot_table_v2' && chartFormData?.pivot_renderer === 's2')
+      ? effectiveCustomizations
+          .filter(
+            item => item.filterType === 'chart_customization_dynamic_groupby',
+          )
+          .map(item => {
+            const state = dataMask[item.id]?.filterState;
+            return getFilterValueForDisplay(state?.label || state?.value);
+          })
+          .join(', ')
+      : '';
 
   if (customizationsCount === 0) {
     return null;
@@ -291,11 +310,21 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
     >
       <StyledTag
         ref={triggerRef}
-        aria-label={t('Display controls (%s)', customizationsCount)}
+        aria-label={[
+          t('Display controls (%s)', customizationsCount),
+          groupByLabel,
+        ]
+          .filter(Boolean)
+          .join(': ')}
         role="button"
         tabIndex={0}
       >
         <Icons.GroupOutlined iconSize="m" />
+        {groupByLabel && (
+          <Typography.Text ellipsis style={{ maxWidth: 180 }}>
+            {t('分组：%s', groupByLabel)}
+          </Typography.Text>
+        )}
         <StyledBadge
           data-test="applied-customizations-count"
           count={customizationsCount}
