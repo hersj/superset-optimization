@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, waitFor } from 'spec/helpers/testing-library';
+import { fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
 import { storeWithState } from 'spec/fixtures/mockStore';
 import mockState from 'spec/fixtures/mockState';
@@ -158,6 +158,23 @@ beforeEach(() => {
 
 afterEach(() => {
   setInScopeStatusMock.mockRestore();
+});
+
+test('only resets scroll for keyboard focus on the dashboard tab pane', () => {
+  const { container } = setup();
+  const pane = container.querySelector('.ant-tabs-tabpane') as HTMLElement;
+  const matches = jest.spyOn(pane, 'matches');
+  const scrollTo = jest.spyOn(window, 'scrollTo').mockImplementation();
+
+  matches.mockReturnValue(false);
+  fireEvent.focus(pane);
+  expect(scrollTo).not.toHaveBeenCalled();
+
+  matches.mockReturnValue(true);
+  fireEvent.focus(pane);
+  expect(scrollTo).toHaveBeenCalledWith(window.scrollX, 0);
+  matches.mockRestore();
+  scrollTo.mockRestore();
 });
 
 test('calculates chartsInScope correctly for filters', async () => {
