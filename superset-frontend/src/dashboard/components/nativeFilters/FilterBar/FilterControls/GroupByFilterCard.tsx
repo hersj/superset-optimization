@@ -323,20 +323,21 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
   const effectiveDataMask = dataMaskSelected ?? dataMask;
 
   const columnName = customizationItem.targets?.[0]?.column?.name;
+  const canSelectMultiple =
+    customizationItem.controlValues?.canSelectMultiple ?? true;
 
   const currentValue = useMemo(() => {
     const dataMaskValue =
       effectiveDataMask[customizationItem.id]?.filterState?.value;
 
     if (dataMaskValue !== undefined) {
-      return dataMaskValue;
+      return !canSelectMultiple && Array.isArray(dataMaskValue)
+        ? (dataMaskValue[0] ?? null)
+        : dataMaskValue;
     }
 
     return null;
-  }, [effectiveDataMask, customizationItem.id]);
-
-  const canSelectMultiple =
-    customizationItem.controlValues?.canSelectMultiple ?? true;
+  }, [effectiveDataMask, customizationItem.id, canSelectMultiple]);
   const allowedColumns = customizationItem.controlValues?.allowedColumns;
   const visibleOptions = useMemo(() => {
     if (!Array.isArray(allowedColumns)) return columnOptions;

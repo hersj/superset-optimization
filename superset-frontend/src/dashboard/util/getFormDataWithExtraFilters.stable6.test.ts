@@ -500,6 +500,7 @@ test.each(['pivot_table_v2', 'antv_s2_pivot'])(
         groupbyColumns: ['country'],
         temporal_columns_lookup: { biz_day: true },
       };
+      args.chartCustomizationItems![0].controlValues.replaceS2Rows = true;
       return args;
     };
     expect(getFormDataWithExtraFilters(makeArgs(['asin']))).toEqual(
@@ -537,6 +538,43 @@ test('native pivot keeps its existing column-grouping behavior', () => {
     ...args.chart.form_data,
     viz_type: 'pivot_table_v2',
     pivot_renderer: 'native',
+    groupbyRows: ['biz_day', 'lt'],
+    groupbyColumns: [],
+  };
+  expect(getFormDataWithExtraFilters(args)).toEqual(
+    expect.objectContaining({
+      groupbyRows: ['biz_day', 'lt'],
+      groupbyColumns: ['asin'],
+    }),
+  );
+});
+
+test('single-select S2 grouping normalizes a saved multi-selection to one business dimension', () => {
+  const args = makeGroupByArgs(['asin', 'country']);
+  args.chart.form_data = {
+    ...args.chart.form_data,
+    viz_type: 'pivot_table_v2',
+    pivot_renderer: 's2',
+    groupbyRows: ['biz_day', 'lt'],
+    groupbyColumns: [],
+    temporal_columns_lookup: { biz_day: true },
+  };
+  args.chartCustomizationItems![0].controlValues.canSelectMultiple = false;
+  args.chartCustomizationItems![0].controlValues.replaceS2Rows = true;
+  expect(getFormDataWithExtraFilters(args)).toEqual(
+    expect.objectContaining({
+      groupbyRows: ['biz_day', 'asin'],
+      groupbyColumns: [],
+    }),
+  );
+});
+
+test('S2 without the replacement setting retains its existing grouping', () => {
+  const args = makeGroupByArgs(['asin']);
+  args.chart.form_data = {
+    ...args.chart.form_data,
+    viz_type: 'pivot_table_v2',
+    pivot_renderer: 's2',
     groupbyRows: ['biz_day', 'lt'],
     groupbyColumns: [],
   };

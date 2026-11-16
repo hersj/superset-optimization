@@ -24,6 +24,7 @@ const mockFormData = {
   viz_type: 'pivot_table_v2',
   pivot_renderer: 's2',
 };
+const mockControlValues = { canSelectMultiple: true, replaceS2Rows: true };
 const mockState = {
   charts: { 809: { latestQueryFormData: mockFormData } },
   dataMask: {
@@ -41,6 +42,7 @@ jest.mock('../nativeFilters/state', () => ({
       filterType: 'chart_customization_dynamic_groupby',
       targets: [{ datasetId: 184 }],
       chartsInScope: [809],
+      controlValues: mockControlValues,
     },
   ],
 }));
@@ -54,3 +56,10 @@ test.each(['pivot_table_v2', 'antv_s2_pivot'])(
     expect(screen.getByRole('button')).toHaveAccessibleName(/ASIN, 国家/);
   },
 );
+
+test('single-select grouping displays only the effective saved dimension', () => {
+  mockControlValues.canSelectMultiple = false;
+  render(<CustomizationsBadge chartId={809} />);
+  expect(screen.getByText('分组：asin')).toBeInTheDocument();
+  expect(screen.queryByText('分组：ASIN, 国家')).not.toBeInTheDocument();
+});

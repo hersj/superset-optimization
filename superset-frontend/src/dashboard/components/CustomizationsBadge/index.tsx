@@ -20,7 +20,11 @@ import { memo, useMemo, useState, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import { createSelector } from '@reduxjs/toolkit';
 import { t } from '@apache-superset/core/translation';
-import { ChartCustomization, DataMaskStateWithId } from '@superset-ui/core';
+import {
+  ChartCustomization,
+  DataMaskStateWithId,
+  FilterState,
+} from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import {
   Icons,
@@ -59,6 +63,16 @@ const makeSelectChartDataset = (chartId: number) =>
       );
       return chartDatasetParts[0];
     },
+  );
+
+const customizationLabel = (item: ChartCustomization, state?: FilterState) =>
+  getFilterValueForDisplay(
+    item.filterType === 'chart_customization_dynamic_groupby' &&
+      item.controlValues?.canSelectMultiple === false &&
+      Array.isArray(state?.value) &&
+      state.value.length > 1
+      ? state.value[0]
+      : state?.label || state?.value,
   );
 
 const makeSelectChartFormData = (chartId: number) =>
@@ -242,15 +256,19 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
 
   const customizationsCount = effectiveCustomizations.length;
   const groupByLabel =
-    chartType === 'antv_s2_pivot' ||
-    (chartType === 'pivot_table_v2' && chartFormData?.pivot_renderer === 's2')
+    (chartType === 'antv_s2_pivot' ||
+      (chartType === 'pivot_table_v2' &&
+        chartFormData?.pivot_renderer === 's2')) &&
+    effectiveCustomizations.some(
+      item => item.controlValues?.replaceS2Rows === true,
+    )
       ? effectiveCustomizations
           .filter(
             item => item.filterType === 'chart_customization_dynamic_groupby',
           )
           .map(item => {
             const state = dataMask[item.id]?.filterState;
-            return getFilterValueForDisplay(state?.label || state?.value);
+            return customizationLabel(item, state);
           })
           .join(', ')
       : '';
@@ -267,7 +285,7 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
         <GroupByInfo>
           {effectiveCustomizations.map(customization => {
             const filterState = dataMask[customization.id]?.filterState;
-            const displayValue = filterState?.label || filterState?.value;
+            const displayValue = customizationLabel(customization, filterState);
 
             return (
               <GroupByItem key={customization.id}>

@@ -47,7 +47,7 @@ export default function PluginFilterDynamicGroupBy(
     filterState,
     inputRef,
   } = props;
-  const { defaultValue, allowedColumns } = formData;
+  const { defaultValue, allowedColumns, canSelectMultiple = true } = formData;
 
   const [value, setValue] = useState<string[]>(
     ensureIsArray<string>(defaultValue ?? []),
@@ -56,7 +56,7 @@ export default function PluginFilterDynamicGroupBy(
   const handleChange = (values: SelectValue) => {
     const resultValue: string[] = ensureIsArray<string>(
       values as string | string[] | null | undefined,
-    );
+    ).slice(0, canSelectMultiple ? undefined : 1);
 
     const extraFormData: ExtraFormData = {
       custom_form_data: {
@@ -128,8 +128,8 @@ export default function PluginFilterDynamicGroupBy(
           <Select
             name={formData.nativeFilterId}
             allowClear
-            mode="multiple"
-            value={value}
+            mode={canSelectMultiple ? 'multiple' : undefined}
+            value={canSelectMultiple ? value : value[0]}
             placeholder={placeholderText}
             onChange={handleChange}
             onBlur={unsetFocusedFilter}

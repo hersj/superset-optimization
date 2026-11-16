@@ -149,3 +149,55 @@ test.each(['vertical', 'horizontal'] as const)(
     expect(onSelection).not.toHaveBeenCalled();
   },
 );
+
+test('single-select grouping replaces the previous selection and accepts a legacy array', async () => {
+  (cachedSupersetGet as jest.Mock).mockResolvedValue({
+    json: {
+      result: {
+        columns: [
+          { column_name: 'asin', verbose_name: 'ASIN' },
+          { column_name: 'lt', verbose_name: 'LT' },
+        ],
+      },
+    },
+  });
+  const onSelection = jest.fn();
+  const item: ChartCustomization = {
+    id: 'group',
+    type: ChartCustomizationType.ChartCustomization,
+    name: '分组',
+    filterType: 'chart_customization_dynamic_groupby',
+    targets: [{ datasetId: 184 }],
+    scope: { rootPath: [], excluded: [] },
+    controlValues: { canSelectMultiple: false, allowedColumns: ['asin', 'lt'] },
+    defaultDataMask: {},
+  };
+  const { container } = render(
+    <GroupByFilterCard
+      customizationItem={item}
+      onFilterSelectionChange={onSelection}
+      dataMaskSelected={{
+        group: { id: 'group', filterState: { value: ['asin', 'lt'] } },
+      }}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      container.querySelector('.ant-select-selection-item'),
+    ).toHaveTextContent('ASIN'),
+  );
+  expect(container.querySelectorAll('.ant-select-selection-item')).toHaveLength(
+    1,
+  );
+  await userEvent.click(screen.getByRole('combobox'));
+  await screen.findByRole('option', { name: 'LT' });
+  await userEvent.click(
+    document.querySelector('.ant-select-item-option[title="LT"]')!,
+  );
+  expect(onSelection.mock.lastCall[1]).toEqual(
+    expect.objectContaining({
+      filterState: { value: 'lt', label: 'LT' },
+      extraFormData: { custom_form_data: { groupby: ['lt'] } },
+    }),
+  );
+});

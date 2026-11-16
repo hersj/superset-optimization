@@ -137,7 +137,10 @@ function extractColumnNames(columns: unknown[]): string[] {
   return columnNames;
 }
 
-function buildExistingColumnsSet(chart: ChartQueryPayload): Set<string> {
+function buildExistingColumnsSet(
+  chart: ChartQueryPayload,
+  replaceS2Rows: boolean,
+): Set<string> {
   const existingColumns = new Set<string>();
   const chartType = chart.form_data?.viz_type;
 
@@ -179,8 +182,8 @@ function buildExistingColumnsSet(chart: ChartQueryPayload): Set<string> {
   }
 
   if (
-    chartType === 'pivot_table_v2' &&
-    chart.form_data?.pivot_renderer !== 's2'
+    (chartType === 'pivot_table_v2' || chartType === 'antv_s2_pivot') &&
+    !replaceS2Rows
   ) {
     const pivotColumns = extractColumnNames(
       chart.form_data?.groupbyColumns || [],
@@ -332,7 +335,14 @@ function processGroupByCustomizations(
     return {};
   }
 
-  const existingColumns = buildExistingColumnsSet(chart);
+  const replaceS2Rows =
+    (chartType === 'antv_s2_pivot' ||
+      (chartType === 'pivot_table_v2' &&
+        chart.form_data?.pivot_renderer === 's2')) &&
+    matchingCustomizations.some(
+      item => item.controlValues?.replaceS2Rows === true,
+    );
+  const existingColumns = buildExistingColumnsSet(chart, replaceS2Rows);
   const existingGroupBy = ensureIsArray(chart.form_data?.groupby);
   const xAxisColumn = chart.form_data?.x_axis;
 
@@ -353,7 +363,10 @@ function processGroupByCustomizations(
     const selectedValues = (groupByInfo.selectedValues || []).filter(
       (value): value is string => typeof value === 'string' && value.length > 0,
     );
-    const columnNames = selectedValues;
+    const columnNames =
+      item.controlValues?.canSelectMultiple === false
+        ? selectedValues.slice(0, 1)
+        : selectedValues;
 
     if (columnNames.length === 0) {
       return;
@@ -400,12 +413,7 @@ function processGroupByCustomizations(
     xAxisColumn,
   );
 
-  if (
-    groupByColumns.length &&
-    (chartType === 'antv_s2_pivot' ||
-      (chartType === 'pivot_table_v2' &&
-        chart.form_data?.pivot_renderer === 's2'))
-  ) {
+  if (groupByColumns.length && replaceS2Rows) {
     // Keep the time axis while replacing the business dimensions on S2 rows.
     const timeRows = ensureIsArray<QueryFormColumn>(
       chart.form_data?.groupbyRows,
