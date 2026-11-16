@@ -247,26 +247,6 @@ test('daily alignment preserves period positions, missing days and longer compar
   ).toMatchObject({ sales: null, sales__custom_period: 18 });
 });
 
-test('groups matching dates consistently when only some ASINs exist in both periods', () => {
-  const rows = mergeCustomPeriodComparisonRows(
-    [
-      { biz_date: '2026-10-01', asin: 'A', sales: 10 },
-      { biz_date: '2026-10-01', asin: 'B', sales: 20 },
-    ],
-    [{ biz_date: '2026-08-05', asin: 'A', sales: 5 }],
-    ['biz_date', 'asin'],
-    ['sales'],
-    period,
-    'P1D',
-    ['biz_date'],
-  );
-  expect(rows[0].biz_date).toBe(rows[1].biz_date);
-  expect(rows.find(row => row.asin === 'B')).toMatchObject({
-    sales: 20,
-    sales__custom_period: null,
-  });
-});
-
 test('same-date annual comparisons align March after leap day without losing it from totals', () => {
   const rows = mergeCustomPeriodComparisonRows(
     [

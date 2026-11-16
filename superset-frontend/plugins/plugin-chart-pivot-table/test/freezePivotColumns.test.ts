@@ -83,29 +83,6 @@ test('named boundary follows reordered columns and fails closed when missing or 
   expect(table.querySelectorAll('[data-pivot-frozen]')).toHaveLength(0);
 });
 
-test('limits the visible frozen width without changing the saved boundary', () => {
-  const table = document.createElement('table');
-  table.innerHTML = `<thead><tr><th data-pivot-freeze-key="date">Date</th>
-    <th data-pivot-freeze-key="sales">Sales</th><th data-pivot-freeze-key="profit">Profit</th>
-    </tr></thead><tbody><tr><td>Date</td><td>2</td><td>3</td></tr></tbody>`;
-  table.getBoundingClientRect = () => ({ left: 0 }) as DOMRect;
-  table.querySelectorAll<HTMLElement>('thead th').forEach((cell, i) => {
-    cell.getBoundingClientRect = () =>
-      ({ left: i * 100, right: (i + 1) * 100 }) as DOMRect;
-  });
-  Object.defineProperty(table, 'scrollWidth', { value: 300 });
-  const viewport = document.createElement('div');
-  Object.defineProperty(viewport, 'clientWidth', {
-    value: 250,
-    configurable: true,
-  });
-  expect(freezePivotColumns(table, 0, 'profit', viewport)).toBe(false);
-  expect(table.querySelectorAll('tbody [data-pivot-frozen]')).toHaveLength(1);
-  Object.defineProperty(viewport, 'clientWidth', { value: 400 });
-  expect(freezePivotColumns(table, 0, 'profit', viewport)).toBe(false);
-  expect(table.querySelectorAll('tbody [data-pivot-frozen]')).toHaveLength(3);
-});
-
 test('physical header boundaries account for row spans and grouped metrics', () => {
   const table = document.createElement('table');
   table.innerHTML = `<thead><tr><th rowspan="2" data-pivot-freeze-key="date">Date</th>

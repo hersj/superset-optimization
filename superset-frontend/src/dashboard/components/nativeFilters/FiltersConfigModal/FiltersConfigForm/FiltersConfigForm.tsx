@@ -1009,15 +1009,6 @@ const FiltersConfigForm = (
                                 datasetInfo: value,
                                 defaultDataMask: null,
                                 column: null,
-                                ...(formFilter?.filterType ===
-                                'chart_customization_dynamic_groupby'
-                                  ? {
-                                      controlValues: {
-                                        ...formFilter.controlValues,
-                                        allowedColumns: [],
-                                      },
-                                    }
-                                  : {}),
                               });
                             }
                             forceUpdate();
@@ -1040,40 +1031,6 @@ const FiltersConfigForm = (
                       )}
                   </StyledRowContainer>
                 )}
-                {formFilter?.filterType ===
-                  'chart_customization_dynamic_groupby' &&
-                  datasetId && (
-                    <StyledRowFormItem
-                      expanded={expanded}
-                      name={[
-                        'filters',
-                        filterId,
-                        'controlValues',
-                        'allowedColumns',
-                      ]}
-                      label={<StyledLabel>可选分组字段</StyledLabel>}
-                      initialValue={
-                        customizationToEdit?.controlValues?.allowedColumns
-                      }
-                    >
-                      <Select
-                        mode="multiple"
-                        allowClear
-                        ariaLabel="可选分组字段"
-                        placeholder="留空显示全部字段"
-                        options={(datasetDetails?.columns || []).map(
-                          (column: Column) => ({
-                            label: column.verbose_name || column.column_name,
-                            value: column.column_name,
-                          }),
-                        )}
-                        onChange={() => {
-                          formChanged();
-                          forceUpdate();
-                        }}
-                      />
-                    </StyledRowFormItem>
-                  )}
                 <Collapse
                   modalMode
                   defaultActiveKey={activeFilterPanelKeys}

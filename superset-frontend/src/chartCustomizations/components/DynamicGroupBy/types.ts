@@ -50,7 +50,6 @@ interface PluginFilterGroupByCustomizeProps {
   isRequired?: boolean;
   selectFirst?: boolean;
   canSelectMultiple?: boolean;
-  allowedColumns?: string[];
   aggregation?: string;
   enableEmptyFilter?: boolean;
   inputRef?: RefObject<HTMLInputElement>;
