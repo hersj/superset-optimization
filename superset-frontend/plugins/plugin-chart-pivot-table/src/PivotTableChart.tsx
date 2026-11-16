@@ -318,6 +318,10 @@ export default function PivotTableChart(props: PivotTableProps) {
     customPeriodComparison = false,
     customPeriodComparisonLabel,
     customPeriodTemporalDimensions = [],
+    customPeriodInline = false,
+    customPeriod,
+    customPeriodTimeGrain,
+    periodAggregation,
     metricsLayout,
     metricColorFormatters,
     dateFormatters,
@@ -454,7 +458,11 @@ export default function PivotTableChart(props: PivotTableProps) {
   const comparisonAggregatorsFactory = useMemo(
     () => (formatter: NumberFormatter) => ({
       ...aggregatorsFactory(formatter, pivotNullValue !== undefined),
-      'Custom period': () => createCustomPeriodAggregator(formatter),
+      'Custom period': () =>
+        createCustomPeriodAggregator(formatter, false, false, false, {
+          inline: customPeriodInline,
+          metricKey: METRIC_KEY,
+        }),
       ...Object.fromEntries(
         metricNames.map(name => [
           `Custom period: ${name}`,
@@ -465,6 +473,11 @@ export default function PivotTableChart(props: PivotTableProps) {
               metricAggregateFunctions?.[name] ===
                 PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION,
               String(columnFormats[name] || valueFormat).includes('%'),
+              {
+                ...periodAggregation?.[name],
+                inline: customPeriodInline,
+                metricKey: METRIC_KEY,
+              },
             ),
         ]),
       ),
@@ -476,40 +489,54 @@ export default function PivotTableChart(props: PivotTableProps) {
       metricAggregateFunctions,
       columnFormats,
       valueFormat,
+      customPeriodInline,
+      periodAggregation,
     ],
   );
 
-  const unpivotedData = useMemo(
-    () =>
-      (customPeriodComparison
-        ? unpivotCustomPeriodData
-        : unpivotPivotTableData)(
-        data,
-        metricNames,
-        metricRatioComponents,
-        METRIC_KEY,
-        currencyCodeColumn,
-        calendarTimeColumn,
-        pivotRenderer === 's2'
-          ? [...groupbyRowsRaw, ...groupbyColumnsRaw]
-              .map(getColumnLabel)
-              .concat(currencyCodeColumn ? [currencyCodeColumn] : [])
-          : undefined,
-        pivotNullValue !== undefined,
-      ),
-    [
-      data,
-      pivotNullValue,
-      metricNames,
-      pivotRenderer,
-      groupbyRowsRaw,
-      groupbyColumnsRaw,
-      currencyCodeColumn,
-      metricRatioComponents,
-      customPeriodComparison,
-      calendarTimeColumn,
-    ],
-  );
+  const unpivotedData = useMemo(() => {
+    const dimensions =
+      pivotRenderer === 's2'
+        ? [...groupbyRowsRaw, ...groupbyColumnsRaw]
+            .map(getColumnLabel)
+            .concat(currencyCodeColumn ? [currencyCodeColumn] : [])
+        : undefined;
+    return customPeriodComparison
+      ? unpivotCustomPeriodData(
+          data,
+          metricNames,
+          metricRatioComponents,
+          METRIC_KEY,
+          currencyCodeColumn,
+          calendarTimeColumn,
+          dimensions,
+          customPeriodInline,
+          periodAggregation,
+        )
+      : unpivotPivotTableData(
+          data,
+          metricNames,
+          metricRatioComponents,
+          METRIC_KEY,
+          currencyCodeColumn,
+          calendarTimeColumn,
+          dimensions,
+          pivotNullValue !== undefined,
+        );
+  }, [
+    data,
+    pivotNullValue,
+    metricNames,
+    pivotRenderer,
+    groupbyRowsRaw,
+    groupbyColumnsRaw,
+    currencyCodeColumn,
+    metricRatioComponents,
+    periodAggregation,
+    customPeriodComparison,
+    customPeriodInline,
+    calendarTimeColumn,
+  ]);
   const groupbyRows = useMemo(
     () => groupbyRowsRaw.map(getColumnLabel),
     [groupbyRowsRaw],
@@ -548,7 +575,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     } else {
       cols_ = combineMetric ? [...cols_, METRIC_KEY] : [METRIC_KEY, ...cols_];
     }
-    if (customPeriodComparison) {
+    if (customPeriodComparison && !customPeriodInline) {
       if (metricsLayout === MetricsLayoutEnum.ROWS)
         rows_.splice(rows_.indexOf(METRIC_KEY) + 1, 0, PERIOD_KEY);
       else cols_.splice(cols_.indexOf(METRIC_KEY) + 1, 0, PERIOD_KEY);
@@ -557,6 +584,7 @@ export default function PivotTableChart(props: PivotTableProps) {
   }, [
     combineMetric,
     customPeriodComparison,
+    customPeriodInline,
     groupbyColumns,
     groupbyRows,
     metricsLayout,
@@ -799,11 +827,18 @@ export default function PivotTableChart(props: PivotTableProps) {
       activeHeaderBackgroundColor: theme.colorPrimaryBg,
       pivotNumberFormatRules,
       customPeriodComparison,
+      customPeriodInline,
+      customPeriod,
+      customPeriodTimeGrain,
+      customPeriodTemporalDimensions,
     }),
     [
       colTotals,
       colSubTotals,
       customPeriodComparison,
+      customPeriodInline,
+      customPeriod,
+      customPeriodTimeGrain,
       customPeriodTemporalDimensions,
       dateFormatters,
       emitCrossFilters,

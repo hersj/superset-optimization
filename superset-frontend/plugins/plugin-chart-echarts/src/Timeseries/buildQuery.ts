@@ -18,6 +18,7 @@
  */
 import {
   buildQueryContext,
+  ComparisonType,
   ensureIsArray,
   getCustomPeriodComparison,
   getXAxisColumn,
@@ -59,6 +60,9 @@ export default function buildQuery(formData: QueryFormData) {
   const customPeriod = getCustomPeriodComparison(formData);
   const effectiveFormData = {
     ...formData,
+    ...(customPeriod && !formData.comparison_type
+      ? { comparison_type: ComparisonType.Values }
+      : {}),
     time_compare: ensureIsArray(
       (formData.extra_form_data as any)?.time_compare ?? formData.time_compare,
     ),

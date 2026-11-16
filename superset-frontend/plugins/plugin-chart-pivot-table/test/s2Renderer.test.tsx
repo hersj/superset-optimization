@@ -329,6 +329,62 @@ test('S2 renderer is opt-in without changing pivot type or metric layout identit
   expect(props.rawFormData.viz_type).toBe('pivot_table_v2');
 });
 
+test('S2 inline comparison preserves metric keys, totals, tooltip, and export', () => {
+  const model = createS2PivotModel(
+    tableProps({
+      pivotRenderer: 's2',
+      customPeriodComparison: true,
+      customPeriodInline: true,
+      customPeriod: {
+        currentTimeRange: '2026-11-01 : 2026-11-15',
+        comparisonTimeRange: '2026-10-18 : 2026-11-01',
+      },
+      metrics: ['sales'],
+      metricRatioComponents: {},
+      metricAggregateFunctions: {},
+      data: [
+        { day: 'D1', lt: 'A', sales: 20, sales__custom_period: 10 },
+        { day: 'D1', lt: 'B', sales: 180, sales__custom_period: 90 },
+      ],
+    }),
+  );
+  expect(model.pivot.getColKeys()).toEqual([['sales']]);
+  expect(
+    model.pivot.getAggregator([], ['sales']).getPeriodValues?.(),
+  ).toMatchObject({ current: 200, comparison: 100 });
+  expect(model.exportRows().flat()).toContain('20.00\n↑ 100.00%');
+  expect(model.options.dataCell).toBeDefined();
+  const content = model.options.tooltip?.dataCell?.content;
+  expect(typeof content).toBe('function');
+  if (typeof content !== 'function') throw new Error('missing tooltip');
+  const metric = String(model.dataConfig.fields.columns?.[0]);
+  const markup = content(
+    {
+      getMeta: () => ({ query: { day: 'D1', lt: 'A', [metric]: 'sales' } }),
+    } as never,
+    {} as never,
+  );
+  expect(markup).toContain('对比期');
+  expect(markup).toContain('10.00');
+  expect(markup).toContain('10.00%');
+  const normal = createS2PivotModel(
+    tableProps({
+      pivotRenderer: 's2',
+      metrics: ['sales'],
+      metricRatioComponents: {},
+      metricAggregateFunctions: {},
+    }),
+  );
+  expect(normal.options.tooltip).toMatchObject({
+    enable: false,
+    dataCell: { content: null },
+  });
+  expect(normal.options.dataCell).toBeDefined();
+  expect(
+    model.freezeColumns.find(column => column.label === 'sales')?.key,
+  ).toBe(normal.freezeColumns.find(column => column.label === 'sales')?.key);
+});
+
 test('S2 auto-fit uses formatted content and preserves NULL versus zero', () => {
   const props = tableProps({ pivotRenderer: 's2' });
   const model = createS2PivotModel(props);

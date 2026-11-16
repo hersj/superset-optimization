@@ -18,6 +18,7 @@
  */
 import { DataMaskStateWithId } from '@superset-ui/core';
 import { getRelevantDataMask } from './activeAllDashboardFilters';
+import { getAffectedOwnDataCharts } from './charts/getOwnDataCharts';
 
 const mockDataMask: DataMaskStateWithId = {
   filter1: {
@@ -71,9 +72,42 @@ test('should return relevant data mask for ownState property', () => {
   expect(result).toEqual({
     filter1: { currentValue: 'USA', isOpen: false },
     filter2: { inputValue: 'category A', selectedKeys: ['A'] },
-    filter3: {},
     filter4: { expanded: true, searchTerm: 'B' },
   });
+});
+
+test('pivot presentation updates do not change query state', () => {
+  const before = { '809': { id: '809' } } as DataMaskStateWithId;
+  const after = {
+    '809': {
+      id: '809',
+      ownState: {
+        pivotColumnWidths: { sales: 130 },
+        pivot_table_totals: { rowSubtotals: false },
+        pivot_table_metric_layout: { ordered_metric_ids: ['sales'] },
+        pivot_table_metric_layout_scope: 'dashboard',
+      },
+    },
+  } as unknown as DataMaskStateWithId;
+  expect(getRelevantDataMask(after, 'ownState')).toEqual(
+    getRelevantDataMask(before, 'ownState'),
+  );
+  expect(
+    getAffectedOwnDataCharts(
+      getRelevantDataMask(after, 'ownState'),
+      getRelevantDataMask(before, 'ownState'),
+    ),
+  ).toEqual([]);
+  after['809'].ownState = { ...after['809'].ownState, currentPage: 2 };
+  expect(getRelevantDataMask(after, 'ownState')).toEqual({
+    '809': { currentPage: 2 },
+  });
+  expect(
+    getAffectedOwnDataCharts(
+      getRelevantDataMask(after, 'ownState'),
+      getRelevantDataMask(before, 'ownState'),
+    ),
+  ).toEqual(['809']);
 });
 
 test('should return empty object when no items have the specified property', () => {

@@ -24,6 +24,8 @@ import {
 } from 'spec/helpers/testing-library';
 import CustomTimeFilterPlugin from './CustomTimeFilterPlugin';
 import { checkIsApplyDisabled } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
+import type { QueryFormData } from '@superset-ui/core';
+import buildTimeseriesQuery from '../../../../plugins/plugin-chart-echarts/src/Timeseries/buildQuery';
 
 const range = '2026-10-01 : 2026-10-14';
 function mount(enabled = true, currentRange = range, grain = 'day') {
@@ -49,6 +51,10 @@ function chooseCustom() {
     .getByRole('group', { name: '对比期间' })
     .querySelector('details')!;
   if (!details.open) fireEvent.click(within(details).getByText('对比期间'));
+  const toggle = within(details).getByRole('checkbox', {
+    name: '自定义时间对比',
+  });
+  if (!(toggle as HTMLInputElement).checked) fireEvent.click(toggle);
 }
 function startDate(start: string) {
   const picker = within(screen.getByRole('group', { name: '对比开始日期' }));
@@ -74,6 +80,27 @@ test('existing CustomTime hides the opt-in comparison controls by default', () =
   expect(screen.queryByLabelText('对比方式')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '近7天' }));
   expect(lastMask(setDataMask).extraFormData.time_compare).toBe('1 day ago');
+});
+
+test('the selected comparison reaches the trend query only while enabled', () => {
+  const { setDataMask } = mount();
+  chooseCustom();
+  startDate('2026-08-05');
+  const query = () =>
+    buildTimeseriesQuery({
+      viz_type: 'echarts_timeseries_line',
+      datasource: '184__table',
+      x_axis: 'biz_date',
+      metrics: ['sales'],
+      comparison_type: 'values',
+      groupby: [],
+      time_grain_sqla: 'P1D',
+      time_range: range,
+      extra_form_data: lastMask(setDataMask).extraFormData,
+    } as QueryFormData).queries[0];
+  expect(query().time_offsets).toEqual(['2026-08-05 : 2026-08-18']);
+  fireEvent.click(screen.getByRole('checkbox', { name: '自定义时间对比' }));
+  expect(query().time_offsets).toEqual([]);
 });
 
 test('current period precedes comparison with concise controls', () => {
@@ -120,6 +147,9 @@ test('an old original-mode draft stays inactive without restoring legacy compari
       .custom_period_comparison,
   ).toBeNull();
   startDate('2026-08-05');
+  expect(lastMask(setDataMask).extraFormData.time_compare).toEqual([
+    '2026-08-05 : 2026-08-18',
+  ]);
   expect(lastMask(setDataMask).filterState).toMatchObject({
     customComparisonMode: 'custom',
     comparisonEndMode: 'auto',
@@ -431,7 +461,11 @@ test('invalid restored start blocks Apply without an editable date input', () =>
     mask.extraFormData.custom_form_data.custom_period_comparison,
   ).toBeNull();
   expect(
-    checkIsApplyDisabled({ f: mask }, { f: { extraFormData: {} } }, []),
+    checkIsApplyDisabled(
+      { f: mask },
+      { f: { id: 'f', extraFormData: {} } },
+      [],
+    ),
   ).toBe(true);
   expect(document.querySelector('input[type="date"]')).not.toBeInTheDocument();
 });
@@ -449,6 +483,10 @@ test('clearing comparison removes the period and legacy shifts without changing 
   expect(lastMask(setDataMask).extraFormData.time_range).toBe(range);
   expect(lastMask(setDataMask).filterState.comparisonStartDate).toBe('');
   expect(lastMask(setDataMask).filterState.validateStatus).toBeUndefined();
+  expect(
+    screen.getByRole('checkbox', { name: '自定义时间对比' }),
+  ).not.toBeChecked();
+  chooseCustom();
   expect(
     screen.getByRole('button', { name: '修改对比开始日期' }),
   ).toHaveTextContent('请选择');
@@ -503,9 +541,7 @@ test('current period is expanded and comparison is collapsed by default', () => 
   const comparison = screen.getByRole('group', { name: '对比期间' });
   expect(current.querySelector('details')).toHaveAttribute('open');
   expect(comparison.querySelector('details')).not.toHaveAttribute('open');
-  expect(
-    within(current).getByRole('button', { name: '近7天' }),
-  ).toBeVisible();
+  expect(within(current).getByRole('button', { name: '近7天' })).toBeVisible();
 });
 
 test('comparison reuses all calendar grains without changing current range or query grain', () => {
@@ -563,7 +599,15 @@ test('comparison shortcuts preserve current period and derive its duration', () 
   const { setDataMask } = mount(true, '2026-09-01 : 2026-09-10');
   chooseCustom();
   const picker = within(screen.getByRole('group', { name: '对比开始日期' }));
-  for (const preset of ['近7天', '近30天', '近90天', '上月', '本月', '本季度', '本年']) {
+  for (const preset of [
+    '近7天',
+    '近30天',
+    '近90天',
+    '上月',
+    '本月',
+    '去年',
+    '本年',
+  ]) {
     fireEvent.click(picker.getByRole('button', { name: preset }));
     const mask = lastMask(setDataMask);
     const period = mask.extraFormData.custom_form_data.custom_period_comparison;

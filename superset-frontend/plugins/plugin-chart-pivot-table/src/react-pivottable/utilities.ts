@@ -42,6 +42,14 @@ interface Aggregator {
   format(x: string | number | null, agg?: Aggregator): string;
   numInputs?: number;
   getCurrencies?(): string[];
+  getPeriodValues?(): {
+    current: number | null;
+    comparison: number | null;
+    valueDifference: number | null;
+    percentDifferenceNum: number | null;
+  } | null;
+  isPercentageMetric?: boolean;
+  isRatio?: boolean;
   isSubtotal?: boolean;
   isRowSubtotal?: boolean;
   isColSubtotal?: boolean;

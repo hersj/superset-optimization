@@ -61,7 +61,7 @@ const config: ControlPanelConfig = {
               label: '允许自定义期间对比',
               default: false,
               description:
-                '在原生作用范围选择聚合表格和透视表，分别比较完整期间总量；不自动日均。',
+                '为筛选器作用范围内的支持图表选择对比期；透视表、聚合表格、时序图和大数字卡可按各自配置展示。',
               renderTrigger: true,
             },
           },

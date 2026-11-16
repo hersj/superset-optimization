@@ -18,6 +18,7 @@
  */
 import {
   buildQueryContext,
+  ComparisonType,
   applyPersonalSortToQuery,
   ensureIsArray,
   getCustomPeriodComparison,
@@ -48,6 +49,12 @@ export default function buildQuery(formData: QueryFormData) {
   const nativeTimeCompare = (formData.extra_form_data as any)?.time_compare;
   const baseFormData = {
     ...formData,
+    ...(customPeriod && !formData.comparison_type
+      ? { comparison_type: ComparisonType.Values }
+      : {}),
+    ...(customPeriod && !formData.comparison_type_b
+      ? { comparison_type_b: ComparisonType.Values }
+      : {}),
     time_compare: ensureIsArray(nativeTimeCompare ?? formData.time_compare),
     time_compare_b: ensureIsArray(
       nativeTimeCompare ?? (formData as any).time_compare_b,

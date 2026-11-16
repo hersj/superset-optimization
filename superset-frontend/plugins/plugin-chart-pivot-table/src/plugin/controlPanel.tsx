@@ -216,6 +216,23 @@ const config: ControlPanelConfig = {
 
         [
           {
+            name: 'pivot_period_comparison_display',
+            config: {
+              type: 'SelectControl',
+              label: t('自定义期间对比展示'),
+              default: 'columns',
+              choices: [
+                ['columns', t('分列展示')],
+                ['inline', t('单元格内展示')],
+              ],
+              clearable: false,
+              renderTrigger: true,
+            },
+          },
+        ],
+
+        [
+          {
             name: 'aggregateFunction',
             config: {
               type: 'SelectControl',

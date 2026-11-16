@@ -29,10 +29,12 @@ import {
   TimeGranularity,
   ContextMenuFilters,
   Currency,
+  CustomPeriodComparison,
 } from '@superset-ui/core';
 import { ColorFormatters } from '@superset-ui/chart-controls';
 import type { PivotNumberFormatRule } from './utils/numberFormatRules';
 import type { PivotRatioComponentLabels } from './plugin/pivotRatioMetrics';
+import type { PeriodAggregation } from './plugin/customPeriodComparison';
 
 export interface PivotTableStylesProps {
   height: number;
@@ -82,6 +84,10 @@ interface PivotTableCustomizeProps {
   metricRatioComponents?: Record<string, PivotRatioComponentLabels>;
   calendarTimeColumn?: string;
   customPeriodComparison?: boolean;
+  customPeriodInline?: boolean;
+  customPeriod?: CustomPeriodComparison;
+  customPeriodTimeGrain?: string;
+  periodAggregation?: Record<string, PeriodAggregation>;
   customPeriodComparisonLabel?: string;
   customPeriodTemporalDimensions?: string[];
   metricsLayout?: MetricsLayoutEnum;

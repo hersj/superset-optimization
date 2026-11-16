@@ -17,7 +17,15 @@
  * under the License.
  */
 
-import type { S2DataConfig, S2Options, SortParams } from '@antv/s2';
+import {
+  DataCell,
+  renderText,
+  type S2DataConfig,
+  type S2Options,
+  type SortParams,
+} from '@antv/s2';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { t } from '@apache-superset/core/translation';
 import { PivotData, type PivotRecord } from './utilities';
 import {
@@ -31,6 +39,11 @@ import {
   getPeriodOperation,
 } from '../plugin/customPeriodComparison';
 import { formatPivotValueWithRules } from '../utils/numberFormatRules';
+import {
+  PeriodComparisonDetails,
+  periodChange,
+  periodDates,
+} from './PeriodComparison';
 
 export function createS2PivotModel(props: TableRendererProps) {
   const {
@@ -64,11 +77,13 @@ export function createS2PivotModel(props: TableRendererProps) {
   };
   const aggregator = (record: Record<string, unknown>) =>
     pivot.getAggregator(keys(rows, record), keys(cols, record));
-  const format = (record: Record<string, unknown>) => {
+  const formatValue = (
+    record: Record<string, unknown>,
+    value: string | number | null,
+  ) => {
     const rowKey = keys(rows, record);
     const colKey = keys(cols, record);
     const agg = pivot.getAggregator(rowKey, colKey);
-    const value = agg.value();
     const formatted = formatPivotValueWithRules({
       value,
       rowAttrs: rows,
@@ -84,6 +99,8 @@ export function createS2PivotModel(props: TableRendererProps) {
       ? '-'
       : formatted;
   };
+  const format = (record: Record<string, unknown>) =>
+    formatValue(record, aggregator(record).value());
   const label = (field: string, value: string) =>
     tableOptions.dateFormatters?.[field]?.(value) ??
     namesMapping[value] ??
@@ -109,6 +126,41 @@ export function createS2PivotModel(props: TableRendererProps) {
     colors.set(record, result);
     return result;
   };
+  const changeShapes = new WeakMap<DataCell, ReturnType<typeof renderText>>();
+  class PeriodDataCell extends DataCell {
+    drawTextShape() {
+      super.drawTextShape();
+      if (this.isShallowRender()) return;
+      const record = this.getMeta().query || {};
+      const value = aggregator(record).getPeriodValues?.();
+      if (!value) {
+        changeShapes.get(this)?.remove();
+        changeShapes.delete(this);
+        return;
+      }
+      const current = this.getTextShape();
+      const x = Number(current.attr('x'));
+      const y = Number(current.attr('y'));
+      current.attr('y', y - 9);
+      const change = periodChange(value.percentDifferenceNum);
+      const cellColor = color(record);
+      const changeShape = renderText({
+        group: this,
+        textShape: changeShapes.get(this),
+        style: {
+          ...this.getTextStyle(),
+          x,
+          y: y + 9,
+          text: change.text,
+          fill: cellColor.backgroundColor ? cellColor.color : change.color,
+          fontSize: 11,
+          wordWrapWidth: this.getMaxTextWidth() + 1,
+        },
+      });
+      changeShapes.set(this, changeShape);
+      this.addTextShape(changeShape);
+    }
+  }
   const sortParams: SortParams = [];
   for (const [attrs, paths] of [
     [rows, leafRows],
@@ -224,6 +276,14 @@ export function createS2PivotModel(props: TableRendererProps) {
           ...col.map((value, i) => [cols[i], value]),
         ]);
         width = Math.max(width, measure(String(format(record))));
+        const values =
+          tableOptions.customPeriodInline &&
+          aggregator(record).getPeriodValues?.();
+        if (values)
+          width = Math.max(
+            width,
+            measure(periodChange(values.percentDifferenceNum).text),
+          );
       }
     }
     return Math.max(64, Math.min(600, Math.ceil(width + 28)));
@@ -254,6 +314,52 @@ export function createS2PivotModel(props: TableRendererProps) {
       );
   const options: Partial<S2Options> = {
     hierarchyType: tableOptions.rowSubTotals ? 'grid-tree' : 'grid',
+    ...(tableOptions.customPeriodInline
+      ? {
+          dataCell: (meta, sheet) => new PeriodDataCell(meta, sheet),
+          tooltip: {
+            enable: true,
+            autoAdjustBoundary: 'body',
+            dataCell: {
+              content: cell => {
+                const record = cell?.getMeta()?.query || {};
+                const agg = aggregator(record);
+                if (!agg.getPeriodValues) return '';
+                const col = keys(cols, record);
+                const total =
+                  cols.length === 1 &&
+                  cols[0] === (props.freezeMetricAxis || t('Metric'))
+                    ? pivot.getAggregator([], col)
+                    : undefined;
+                const temporal = (
+                  tableOptions.customPeriodTemporalDimensions || []
+                )
+                  .filter(field => field in record)
+                  .map(field => String(record[field]));
+                return renderToStaticMarkup(
+                  createElement(
+                    'div',
+                    { style: { padding: 12 } },
+                    createElement(PeriodComparisonDetails, {
+                      aggregate: agg,
+                      format: value => formatValue(record, value),
+                      total,
+                      dates: periodDates(
+                        tableOptions.customPeriod,
+                        tableOptions.customPeriodTimeGrain,
+                        temporal,
+                      ),
+                    }),
+                  ),
+                );
+              },
+            },
+          },
+        }
+      : {
+          dataCell: (meta, sheet) => new DataCell(meta, sheet),
+          tooltip: { enable: false, dataCell: { content: null } },
+        }),
     totals: {
       row: {
         showGrandTotals: Boolean(tableOptions.colTotals),
@@ -357,6 +463,7 @@ export function createS2PivotModel(props: TableRendererProps) {
       },
       interaction: {
         overscrollBehavior: 'contain',
+        hoverFocus: { duration: tableOptions.customPeriodInline ? 200 : 800 },
         resize: {
           colCellHorizontal: true,
           cornerCellHorizontal: true,
@@ -366,7 +473,10 @@ export function createS2PivotModel(props: TableRendererProps) {
       },
       style: {
         layoutWidthType: 'compact',
-        rowCell: { widthByField: rowWidths, height: 32 },
+        rowCell: {
+          widthByField: rowWidths,
+          height: tableOptions.customPeriodInline ? 56 : 32,
+        },
         colCell: {
           hideValue: true,
           widthByField: null,
@@ -383,7 +493,7 @@ export function createS2PivotModel(props: TableRendererProps) {
               : 96,
           height: 40,
         },
-        dataCell: { height: 32 },
+        dataCell: { height: tableOptions.customPeriodInline ? 56 : 32 },
       },
     };
     return { options: result, frozenCount, requestedFrozenCount };
@@ -415,12 +525,19 @@ export function createS2PivotModel(props: TableRendererProps) {
                 : '',
         ),
         ...leafCols.map(col =>
-          format(
-            Object.fromEntries([
+          (() => {
+            const record = Object.fromEntries([
               ...row.map((v, i) => [rows[i], v]),
               ...col.map((v, i) => [cols[i], v]),
-            ]),
-          ),
+            ]);
+            const current = format(record);
+            const values =
+              tableOptions.customPeriodInline &&
+              aggregator(record).getPeriodValues?.();
+            return values
+              ? `${current}\n${periodChange(values.percentDifferenceNum).text}`
+              : current;
+          })(),
         ),
       ]);
     }

@@ -79,6 +79,7 @@ const period = {
   comparisonTimeRange: '2026-08-12 : 2026-08-16',
   timeColumn: 'earliest_ship_date',
 };
+
 function customForm(
   grain: string,
   style = ComparisonType.Values,
@@ -97,6 +98,19 @@ function customForm(
     },
   };
 }
+
+test('custom period compares values when older charts have no comparison type', () => {
+  const form = customForm('P1D');
+  delete form.comparison_type;
+  delete form.comparison_type_b;
+  for (const build of [timeseriesBuildQuery, mixedBuildQuery]) {
+    expect(build(form).queries.map(query => query.time_offsets)).toEqual(
+      build === mixedBuildQuery
+        ? [[period.comparisonTimeRange], [period.comparisonTimeRange]]
+        : [[period.comparisonTimeRange]],
+    );
+  }
+});
 
 test('manual-end intent stays in custom metadata rather than query controls or extras', () => {
   const input = customForm('P1D');

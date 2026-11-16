@@ -32,20 +32,20 @@ export const getRelevantDataMask = (
   Object.fromEntries(
     Object.values(dataMask)
       .filter(item => item[prop])
-      .map(item => {
+      .flatMap(item => {
         const value = item[prop];
-        // TableChart writes clientView to ownState on every filtered-row change for export
-        // but clientView changes should NOT trigger chart re-queries
-        // Only clone when clientView exists to avoid unnecessary allocations
-        if (
-          prop === 'ownState' &&
-          value &&
-          typeof value === 'object' &&
-          'clientView' in value
-        ) {
-          return [item.id, omit(value, ['clientView'])];
+        if (prop === 'ownState' && value && typeof value === 'object') {
+          // Presentation state must not trigger chart queries.
+          const queryState = omit(value, [
+            'clientView',
+            'pivotColumnWidths',
+            'pivot_table_totals',
+            'pivot_table_metric_layout',
+            'pivot_table_metric_layout_scope',
+          ]);
+          return Object.keys(queryState).length ? [[item.id, queryState]] : [];
         }
-        return [item.id, value];
+        return [[item.id, value]];
       }),
   );
 

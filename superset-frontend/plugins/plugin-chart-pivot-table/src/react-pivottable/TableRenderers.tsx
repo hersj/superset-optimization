@@ -31,11 +31,13 @@ import {
 } from 'react';
 import {
   safeHtmlSpan,
+  type CustomPeriodComparison,
   type PersonalChartSort,
   type PersonalSortOrder,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { supersetTheme } from '@apache-superset/core/theme';
+import { Popover } from '@superset-ui/core/components';
 import PropTypes from 'prop-types';
 import { FaSort } from 'react-icons/fa';
 import { FaSortDown as FaSortDesc } from 'react-icons/fa';
@@ -46,7 +48,12 @@ import {
   ObjectFormattingEnum,
   ResolvedColorFormatterResult,
 } from '@superset-ui/chart-controls';
-import { PivotData, flatKey } from './utilities';
+import { PivotData, flatKey, type Aggregator } from './utilities';
+import {
+  PeriodComparisonDetails,
+  periodChange,
+  periodDates,
+} from './PeriodComparison';
 import { Styles } from './Styles';
 import { freezePivotColumns, pivotFreezeKey } from './freezePivotColumns';
 import { getVirtualRows } from './virtualRows';
@@ -89,6 +96,10 @@ interface TableOptions {
   activeHeaderBackgroundColor?: string;
   pivotNumberFormatRules?: PivotNumberFormatRule[];
   customPeriodComparison?: boolean;
+  customPeriodInline?: boolean;
+  customPeriod?: CustomPeriodComparison;
+  customPeriodTimeGrain?: string;
+  customPeriodTemporalDimensions?: string[];
 }
 
 interface SubtotalDisplay {
@@ -529,6 +540,95 @@ export class TableRenderer extends Component<
   TableRendererProps,
   TableRendererState
 > {
+  renderValue(
+    pivotData: InstanceType<typeof PivotData>,
+    aggregate: Aggregator,
+    rowKey: string[],
+    colKey: string[],
+  ) {
+    const {
+      rows,
+      cols,
+      tableOptions,
+      allowRenderHtml,
+      freezeMetricAxis = t('Metric'),
+    } = this.props;
+    const format = (value: string | number | null) =>
+      formatPivotValueWithRules({
+        value,
+        rowAttrs: rows,
+        rowKey,
+        colAttrs: cols,
+        colKey,
+        rules: tableOptions.pivotNumberFormatRules,
+        customPeriodComparison: tableOptions.customPeriodComparison,
+        dateFormatters: tableOptions.dateFormatters,
+        defaultFormatter: () => aggregate.format(value, aggregate),
+      });
+    const value = aggregate.value();
+    const values =
+      tableOptions.customPeriodInline && aggregate.getPeriodValues?.();
+    if (!values) return displayCell(format(value), allowRenderHtml);
+    const change = periodChange(values.percentDifferenceNum);
+    const cellColor = getCellColor(
+      [...rowKey, ...colKey],
+      values.current,
+      tableOptions.cellColorFormatters,
+      tableOptions.cellBackgroundColor,
+    );
+    const temporal = [
+      ...rows.map((name, i) => [name, rowKey[i]]),
+      ...cols.map((name, i) => [name, colKey[i]]),
+    ]
+      .filter(
+        ([name, item]) =>
+          item && tableOptions.customPeriodTemporalDimensions?.includes(name),
+      )
+      .map(([, item]) => item);
+    const total =
+      cols.length === 1 && cols[0] === freezeMetricAxis
+        ? pivotData.getAggregator([], colKey)
+        : undefined;
+    return (
+      <Popover
+        trigger={['hover', 'focus', 'click']}
+        content={
+          <PeriodComparisonDetails
+            aggregate={aggregate}
+            format={format}
+            total={total}
+            dates={periodDates(
+              tableOptions.customPeriod,
+              tableOptions.customPeriodTimeGrain,
+              temporal,
+            )}
+          />
+        }
+      >
+        <span
+          role="button"
+          tabIndex={0}
+          onClick={event => event.stopPropagation()}
+          style={{
+            display: 'inline-flex',
+            flexDirection: 'column',
+            alignItems: 'flex-end',
+          }}
+        >
+          <span>{format(values.current)}</span>
+          {'\n'}
+          <span
+            style={{
+              color: cellColor.backgroundColor ? cellColor.color : change.color,
+              fontSize: 12,
+            }}
+          >
+            {change.text}
+          </span>
+        </span>
+      </Popover>
+    );
+  }
   sortCache: Map<string, string[][]>;
   cachedProps: TableRendererProps | null;
   cachedBasePivotSettings: PivotSettings | null;
@@ -1456,7 +1556,6 @@ export class TableRenderer extends Component<
       cellBackgroundColor = supersetTheme.colorBgBase,
       cellTextColor = supersetTheme.colorPrimaryText,
       activeHeaderBackgroundColor = supersetTheme.colorPrimaryBg,
-      pivotNumberFormatRules,
       customPeriodComparison,
     } = this.props.tableOptions;
     const flatRowKey = flatKey(rowKey);
@@ -1609,20 +1708,7 @@ export class TableRenderer extends Component<
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={style}
         >
-          {displayCell(
-            formatPivotValueWithRules({
-              value: aggValue,
-              rowAttrs,
-              rowKey,
-              colAttrs,
-              colKey,
-              rules: pivotNumberFormatRules,
-              customPeriodComparison,
-              dateFormatters,
-              defaultFormatter: () => agg.format(aggValue, agg),
-            }),
-            allowRenderHtml,
-          )}
+          {this.renderValue(pivotData, agg, rowKey, colKey)}
         </td>
       );
     });
@@ -1653,20 +1739,7 @@ export class TableRenderer extends Component<
           onContextMenu={e => this.props.onContextMenu(e, undefined, rowKey)}
           style={{ backgroundColor, color }}
         >
-          {displayCell(
-            formatPivotValueWithRules({
-              value: aggValue,
-              rowAttrs,
-              rowKey,
-              colAttrs,
-              colKey: [],
-              rules: pivotNumberFormatRules,
-              customPeriodComparison,
-              dateFormatters,
-              defaultFormatter: () => agg.format(aggValue, agg),
-            }),
-            allowRenderHtml,
-          )}
+          {this.renderValue(pivotData, agg, rowKey, [])}
         </td>
       );
     }
@@ -1710,8 +1783,6 @@ export class TableRenderer extends Component<
     const {
       cellColorFormatters,
       cellBackgroundColor = supersetTheme.colorBgBase,
-      dateFormatters,
-      pivotNumberFormatRules,
       customPeriodComparison,
     } = this.props.tableOptions;
 
@@ -1760,20 +1831,7 @@ export class TableRenderer extends Component<
           onContextMenu={e => this.props.onContextMenu(e, colKey, undefined)}
           style={{ padding: '5px', backgroundColor, color }}
         >
-          {displayCell(
-            formatPivotValueWithRules({
-              value: aggValue,
-              rowAttrs,
-              rowKey: [],
-              colAttrs,
-              colKey,
-              rules: pivotNumberFormatRules,
-              customPeriodComparison,
-              dateFormatters,
-              defaultFormatter: () => agg.format(aggValue, agg),
-            }),
-            this.props.allowRenderHtml,
-          )}
+          {this.renderValue(pivotData, agg, [], colKey)}
         </td>
       );
     });
@@ -1796,20 +1854,7 @@ export class TableRenderer extends Component<
           onContextMenu={e => this.props.onContextMenu(e, undefined, undefined)}
           style={{ backgroundColor, color }}
         >
-          {displayCell(
-            formatPivotValueWithRules({
-              value: aggValue,
-              rowAttrs,
-              rowKey: [],
-              colAttrs,
-              colKey: [],
-              rules: pivotNumberFormatRules,
-              customPeriodComparison,
-              dateFormatters,
-              defaultFormatter: () => agg.format(aggValue, agg),
-            }),
-            this.props.allowRenderHtml,
-          )}
+          {this.renderValue(pivotData, agg, [], [])}
         </td>
       );
     }

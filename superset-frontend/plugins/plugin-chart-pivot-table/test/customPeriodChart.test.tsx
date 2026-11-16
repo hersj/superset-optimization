@@ -120,3 +120,25 @@ test('business dimension headers retain their filter and drill-by behavior', () 
     { col: 'shop', op: 'IN', val: ['A'] },
   ]);
 });
+
+test('inline comparison keeps one metric column and reveals the selected period', async () => {
+  render(
+    <PivotTableChart
+      {...props}
+      customPeriodInline
+      customPeriod={{
+        currentTimeRange: '2026-11-01 : 2026-11-15',
+        comparisonTimeRange: '2026-10-18 : 2026-11-01',
+      }}
+    />,
+  );
+  expect(screen.queryByText('当前值')).not.toBeInTheDocument();
+  const row = screen.getByText('A').closest('tr')!;
+  expect(within(row).getByText('20')).toBeInTheDocument();
+  const target = within(row).getByRole('button', { name: /100.00%/ });
+  expect(target).toHaveTextContent('↑ 100.00%');
+  fireEvent.click(target);
+  expect(await screen.findByText('对比期')).toBeInTheDocument();
+  expect(screen.getByText('2026-10-18 ～ 2026-10-31')).toBeInTheDocument();
+  expect(screen.getByText('本期占比')).toBeInTheDocument();
+});

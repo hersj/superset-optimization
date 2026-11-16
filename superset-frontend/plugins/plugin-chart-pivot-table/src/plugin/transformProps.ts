@@ -45,6 +45,8 @@ import {
 import {
   PERIOD_KEY,
   validateCustomPeriodMetrics,
+  PERIOD_PRESENT,
+  type PeriodAggregation,
 } from './customPeriodComparison';
 import {
   buildMetricDescriptors,
@@ -357,6 +359,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
         coltypes[colnames.indexOf(name)] === GenericDataType.Temporal ||
         name === rawFormData.granularity_sqla,
     );
+  let periodAggregation: Record<string, PeriodAggregation> = {};
   if (period) {
     if (
       [...groupbyRows, ...groupbyColumns]
@@ -367,7 +370,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
         '自定义期间对比的维度名称与“期间对比”冲突，请重命名该维度。',
       );
     }
-    validateCustomPeriodMetrics(
+    periodAggregation = validateCustomPeriodMetrics(
       metrics,
       columnConfig,
       chartProps.datasource.metrics || [],
@@ -401,10 +404,19 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   );
   const data = period
     ? mergeCustomPeriodComparisonRows(
-        currentData,
-        queriesData[1].data,
+        currentData.map((row: DataRecord) => ({ ...row, [PERIOD_PRESENT]: 1 })),
+        queriesData[1].data.map((row: DataRecord) => ({
+          ...row,
+          [PERIOD_PRESENT]: 1,
+        })),
         [...new Set([...groupbyRows, ...groupbyColumns].map(getColumnLabel))],
-        [...new Set([...metrics.map(getMetricLabel), ...helperLabels])],
+        [
+          ...new Set([
+            ...metrics.map(getMetricLabel),
+            ...helperLabels,
+            PERIOD_PRESENT,
+          ]),
+        ],
         period,
         granularity,
         temporalDimensions,
@@ -423,7 +435,27 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
         temporalColname: string,
       ) => {
         if (period && temporalDimensions.includes(temporalColname)) {
-          acc[temporalColname] = (value: unknown) => String(value);
+          if (rawFormData.pivot_period_comparison_display !== 'inline') {
+            acc[temporalColname] = (value: unknown) => String(value);
+            return acc;
+          }
+          const formatter = granularity
+            ? getTimeFormatterForGranularity(granularity)
+            : getTimeFormatter(SMART_DATE_ID);
+          const formatDate =
+            dateFormat === PIVOT_CHINESE_WEEKDAY_DATE_FORMAT &&
+            (!granularity || granularity === 'P1D')
+              ? createChineseWeekdayDateFormatter(formatter)
+              : createSafeDateFormatter(formatter);
+          acc[temporalColname] = (value: unknown) => {
+            const match = /当前 (\d{4}-\d{2}-\d{2}|—) \/ 对比 /.exec(
+              String(value),
+            );
+            if (!match) return String(value);
+            return match[1] === '—'
+              ? '-'
+              : formatDate(Date.parse(`${match[1]}T00:00:00Z`));
+          };
           return acc;
         }
         if (dateFormat === PIVOT_CHINESE_WEEKDAY_DATE_FORMAT) {
@@ -503,6 +535,11 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     ...(period
       ? {
           customPeriodComparison: true,
+          customPeriodInline:
+            rawFormData.pivot_period_comparison_display === 'inline',
+          customPeriod: period,
+          customPeriodTimeGrain: granularity,
+          periodAggregation,
           customPeriodComparisonLabel:
             formatCustomPeriodComparisonLabel(period),
           customPeriodTemporalDimensions: temporalDimensions,
