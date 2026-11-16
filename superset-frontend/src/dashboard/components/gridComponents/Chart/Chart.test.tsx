@@ -30,7 +30,10 @@ import type { DataMask, QueryFormData } from '@superset-ui/core';
 import buildMixedQuery from '../../../../../plugins/plugin-chart-echarts/src/MixedTimeseries/buildQuery';
 import { updateDataMask } from 'src/dataMask/actions';
 import * as redux from 'redux';
-import { chartRenderingSucceeded } from 'src/components/Chart/chartAction';
+import {
+  chartRenderingSucceeded,
+  chartUpdateSucceeded,
+} from 'src/components/Chart/chartAction';
 import {
   readPersonalChartViewport,
   updatePersonalChartViewport,
@@ -952,6 +955,52 @@ test('keeps an S2 pivot mounted behind a loading indicator during refresh', () =
   expect(
     screen.getByRole('status', { name: 'Loading...' }),
   ).toBeInTheDocument();
+});
+
+test('waits for replacement S2 dimensions instead of rendering the old period rows', () => {
+  const store = createStore(
+    {
+      ...defaultState,
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: 'pivot_table_v2',
+          },
+        },
+      },
+      charts: {
+        ...chartQueries,
+        [queryId]: {
+          ...chartQueries[queryId],
+          chartStatus: 'rendered',
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            pivot_renderer: 's2',
+            groupbyRows: ['date', 'asin'],
+            groupbyColumns: [],
+          },
+          queriesResponse: [{ colnames: ['date', 'lt'], data: [] }],
+        },
+      },
+    },
+    reducerIndex,
+  );
+  render(<Chart {...props} isComponentVisible />, { store, useRouter: true });
+  expect(capturedChartContainerProps.chartStatus).toBe('loading');
+  expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(false);
+
+  act(() =>
+    store.dispatch(
+      chartUpdateSucceeded(
+        [{ colnames: ['date', 'asin'], data: [] }] as never,
+        queryId,
+      ),
+    ),
+  );
+  expect(capturedChartContainerProps.chartStatus).toBe('success');
+  expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(true);
 });
 
 test('table sort events reset the page once and cannot replay stale selection after refresh', async () => {

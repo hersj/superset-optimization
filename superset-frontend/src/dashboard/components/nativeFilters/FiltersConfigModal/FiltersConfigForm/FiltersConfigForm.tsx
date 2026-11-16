@@ -1538,6 +1538,18 @@ const FiltersConfigForm = (
                             <Input.TextArea onChange={debouncedFormChanged} />
                           </StyledFormItem>
                           <FormItem
+                            name={[
+                              'filters',
+                              filterId,
+                              'controlValues',
+                              'replaceS2Rows',
+                            ]}
+                            hidden
+                            initialValue={
+                              customizationToEdit?.controlValues?.replaceS2Rows
+                            }
+                          />
+                          <FormItem
                             name={['filters', filterId, 'type']}
                             hidden
                             initialValue={

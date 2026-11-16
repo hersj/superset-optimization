@@ -935,8 +935,19 @@ const Chart = (props: ChartProps) => {
     [rememberedTotals, totalsKey],
   );
   const pivotFormData = formData as JsonObject;
-  const keepS2Mounted =
+  const isS2Pivot =
     sliceVizType === 'pivot_table_v2' && pivotFormData.pivot_renderer === 's2';
+  // A replacement dimension cannot render against the previous query's rows.
+  const s2DimensionsPending =
+    isS2Pivot &&
+    [
+      ...((pivotFormData.groupbyRows || []) as QueryFormColumn[]),
+      ...((pivotFormData.groupbyColumns || []) as QueryFormColumn[]),
+    ].some(
+      column =>
+        !queriesResponse?.[0]?.colnames?.includes(getColumnLabel(column)),
+    );
+  const keepS2Mounted = isS2Pivot && !s2DimensionsPending;
   const pivotTotals = useMemo<PivotTotals>(
     () => ({
       rowSubTotals:
@@ -1485,7 +1496,11 @@ const Chart = (props: ChartProps) => {
           annotationData={chart.annotationData ?? undefined}
           chartAlert={chart.chartAlert ?? undefined}
           chartId={props.id}
-          chartStatus={chartStatus ?? undefined}
+          chartStatus={
+            s2DimensionsPending && chartStatus !== 'failed'
+              ? 'loading'
+              : (chartStatus ?? undefined)
+          }
           datasource={datasource}
           dashboardId={props.dashboardId}
           initialValues={EMPTY_OBJECT}
@@ -1516,7 +1531,9 @@ const Chart = (props: ChartProps) => {
           isInView={props.isInView}
           emitCrossFilters={emitCrossFilters}
           onChartStateChange={handleChartStateChange}
-          suppressLoadingSpinner={suppressLoadingSpinner || keepS2Mounted}
+          suppressLoadingSpinner={
+            isS2Pivot ? keepS2Mounted : suppressLoadingSpinner
+          }
           filterState={dataMask[props.id]?.filterState}
           legendState={legendState}
           onLegendStateChanged={rememberLegendState}
