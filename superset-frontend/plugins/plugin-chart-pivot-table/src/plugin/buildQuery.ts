@@ -109,9 +109,14 @@ export default function buildQuery(formData: PivotTableQueryFormData) {
     ) {
       throw new Error('自定义期间对比需要设置正整数行数限制。');
     }
+    // 普通透视表未设置系列维度时，服务端不会应用系列限制。
     if (
       Number(query.row_offset ?? 0) !== 0 ||
-      Number(query.series_limit ?? 0) !== 0
+      (Number(query.series_limit ?? 0) !== 0 &&
+        (query.series_columns?.length ||
+          query.is_timeseries ||
+          (query.is_timeseries !== false &&
+            query.columns?.includes('__timestamp'))))
     ) {
       throw new Error('自定义期间对比不支持分页偏移或排名限制，请关闭后重试。');
     }

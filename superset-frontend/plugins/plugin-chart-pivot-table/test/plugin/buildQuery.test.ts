@@ -336,14 +336,24 @@ test('custom queries request one extra row to detect truncation on either period
 
 test.each([undefined, 0, -1, 1.5])(
   'custom comparison rejects a non-positive integer row limit: %s',
-  row_limit => {
-    expect(() => buildQuery({ ...customPeriodFormData, row_limit })).toThrow(
-      /行数/,
-    );
+  rowLimit => {
+    expect(() =>
+      buildQuery({ ...customPeriodFormData, row_limit: rowLimit }),
+    ).toThrow(/行数/);
   },
 );
 
-test.each([{ row_offset: 1 }, { series_limit: 2 }, { limit: 2 }])(
+test('custom comparison allows a series limit without series columns', () => {
+  const { queries } = buildQuery({ ...customPeriodFormData, series_limit: 50 });
+  expect(queries.map(query => query.series_limit)).toEqual([50, 50]);
+});
+
+test.each([
+  { row_offset: 1 },
+  { series_limit: 2, series_columns: ['row1'] },
+  { limit: 2, series_columns: ['row1'] },
+  { series_limit: 2, groupbyRows: ['__timestamp'] },
+])(
   'custom comparison rejects actual pagination/ranking limits: %s',
   overrides => {
     expect(() => buildQuery({ ...customPeriodFormData, ...overrides })).toThrow(
