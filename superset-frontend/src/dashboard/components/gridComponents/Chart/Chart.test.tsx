@@ -921,6 +921,39 @@ test('persists the personal legend selection across auto-refresh and dashboard r
   localStorage.removeItem(key!);
 });
 
+test('keeps an S2 pivot mounted behind a loading indicator during refresh', () => {
+  setup(
+    { isComponentVisible: true },
+    {
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: 'pivot_table_v2',
+          },
+        },
+      },
+      charts: {
+        ...chartQueries,
+        [queryId]: {
+          ...chartQueries[queryId],
+          chartStatus: 'loading',
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            pivot_renderer: 's2',
+          },
+        },
+      },
+    },
+  );
+
+  expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(true);
+  expect(
+    screen.getByRole('status', { name: 'Loading...' }),
+  ).toBeInTheDocument();
+});
+
 test('table sort events reset the page once and cannot replay stale selection after refresh', async () => {
   const save = jest.spyOn(SupersetClient, 'put').mockResolvedValue({} as never);
   const sort = { mode: 'metric', field: 'sales', direction: 'asc' };

@@ -44,6 +44,7 @@ import type {
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { Loading } from '@superset-ui/core/components';
 import {
   ensureIsArray,
   getColumnLabel,
@@ -175,11 +176,16 @@ const ChartWrapper = styled.div`
   }
 `;
 
-const ChartOverlay = styled.div`
+const ChartOverlay = styled.div<{ $cover?: boolean }>`
   position: absolute;
   top: 0;
   left: 0;
   z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: ${({ $cover, theme }) =>
+    $cover ? theme.colorBgContainer : 'transparent'};
 `;
 
 const SliceContainer = styled.div`
@@ -929,6 +935,8 @@ const Chart = (props: ChartProps) => {
     [rememberedTotals, totalsKey],
   );
   const pivotFormData = formData as JsonObject;
+  const keepS2Mounted =
+    sliceVizType === 'pivot_table_v2' && pivotFormData.pivot_renderer === 's2';
   const pivotTotals = useMemo<PivotTotals>(
     () => ({
       rowSubTotals:
@@ -1453,11 +1461,18 @@ const Chart = (props: ChartProps) => {
       >
         {isLoading && !suppressLoadingSpinner && (
           <ChartOverlay
+            $cover={keepS2Mounted}
+            role={keepS2Mounted ? 'status' : undefined}
+            aria-label={keepS2Mounted ? t('Loading...') : undefined}
             style={{
               width,
               height: getChartHeight(),
             }}
-          />
+          >
+            {keepS2Mounted && (
+              <Loading position="inline-centered" size="s" muted />
+            )}
+          </ChartOverlay>
         )}
 
         <ChartContainer
@@ -1501,7 +1516,7 @@ const Chart = (props: ChartProps) => {
           isInView={props.isInView}
           emitCrossFilters={emitCrossFilters}
           onChartStateChange={handleChartStateChange}
-          suppressLoadingSpinner={suppressLoadingSpinner}
+          suppressLoadingSpinner={suppressLoadingSpinner || keepS2Mounted}
           filterState={dataMask[props.id]?.filterState}
           legendState={legendState}
           onLegendStateChanged={rememberLegendState}
