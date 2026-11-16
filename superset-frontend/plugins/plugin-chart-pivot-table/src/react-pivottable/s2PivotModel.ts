@@ -152,8 +152,10 @@ export function createS2PivotModel(props: TableRendererProps) {
           x,
           y: y + 9,
           text: change.text,
-          fill: cellColor.backgroundColor ? cellColor.color : change.color,
-          fontSize: 11,
+          fill: change.color,
+          stroke: cellColor.backgroundColor ? '#fff' : undefined,
+          lineWidth: cellColor.backgroundColor ? 3 : 0,
+          fontSize: 12,
           wordWrapWidth: this.getMaxTextWidth() + 1,
         },
       });

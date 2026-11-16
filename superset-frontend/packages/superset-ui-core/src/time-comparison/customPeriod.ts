@@ -327,9 +327,9 @@ export function mergeCustomPeriodComparisonRows(
     {
       row: DataRecord;
       keys: unknown[];
-      dates: Record<string, [unknown, unknown]>;
     }
   >();
+  const bucketDates = new Map<string, [unknown, unknown]>();
   [current, comparison].forEach((rows, side) => {
     const seen = new Set<string>();
     rows.forEach(row => {
@@ -358,7 +358,7 @@ export function mergeCustomPeriodComparisonRows(
       seen.add(key);
       let entry = entries.get(key);
       if (!entry) {
-        entry = { row: {}, keys, dates: {} };
+        entry = { row: {}, keys };
         dimensions.forEach(dim => {
           entry!.row[dim] = row[dim];
         });
@@ -373,9 +373,10 @@ export function mergeCustomPeriodComparisonRows(
           row[metric] ?? null;
       });
       temporalDimensions.forEach(dim => {
-        const dates = entry!.dates[dim] || [null, null];
-        dates[side] = row[dim];
-        entry!.dates[dim] = dates;
+        const bucketKey = JSON.stringify([dim, keys[dimensions.indexOf(dim)]]);
+        const shared = bucketDates.get(bucketKey) || [null, null];
+        shared[side] = row[dim];
+        bucketDates.set(bucketKey, shared);
       });
     });
   });
@@ -399,7 +400,10 @@ export function mergeCustomPeriodComparisonRows(
           : '天';
   return result.map(entry => {
     temporalDimensions.forEach(dim => {
-      const [a, b] = entry.dates[dim] || [];
+      const [a, b] =
+        bucketDates.get(
+          JSON.stringify([dim, entry.keys[dimensions.indexOf(dim)]]),
+        ) || [];
       const format = (value: unknown) =>
         value == null ? '—' : normalizeDate(value);
       const position = Number(entry.keys[dimensions.indexOf(dim)]);

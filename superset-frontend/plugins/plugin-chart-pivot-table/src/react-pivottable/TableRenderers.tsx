@@ -619,8 +619,11 @@ export class TableRenderer extends Component<
           {'\n'}
           <span
             style={{
-              color: cellColor.backgroundColor ? cellColor.color : change.color,
+              color: change.color,
+              background: cellColor.backgroundColor ? '#fff' : undefined,
+              borderRadius: 3,
               fontSize: 12,
+              fontWeight: 600,
             }}
           >
             {change.text}
@@ -1979,6 +1982,7 @@ export class TableRenderer extends Component<
           this.tableRef.current,
           this.props.frozenColumnCount || 0,
           this.props.frozenColumnKey,
+          this.props.scrollContainerRef?.current,
         );
         this.lastFrozenCount = this.props.frozenColumnKey
           ? 1

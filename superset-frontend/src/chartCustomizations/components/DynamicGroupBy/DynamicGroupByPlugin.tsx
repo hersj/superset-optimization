@@ -47,7 +47,7 @@ export default function PluginFilterDynamicGroupBy(
     filterState,
     inputRef,
   } = props;
-  const { defaultValue } = formData;
+  const { defaultValue, allowedColumns, canSelectMultiple } = formData;
 
   const [value, setValue] = useState<string[]>(
     ensureIsArray<string>(defaultValue ?? []),
@@ -102,18 +102,27 @@ export default function PluginFilterDynamicGroupBy(
 
   const options = useMemo(
     () =>
-      (data || []).map((row: ColumnOption | ColumnData) => {
-        const columnName = 'column_name' in row ? row.column_name : row.value;
-        const label =
-          ('verbose_name' in row && row.verbose_name) ||
-          ('label' in row && row.label) ||
-          columnName;
-        return {
-          label,
-          value: columnName,
-        };
-      }),
-    [data],
+      (data || [])
+        .filter((row: ColumnOption | ColumnData) => {
+          const columnName = 'column_name' in row ? row.column_name : row.value;
+          return (
+            !allowedColumns?.length ||
+            allowedColumns.includes(columnName) ||
+            value.includes(columnName)
+          );
+        })
+        .map((row: ColumnOption | ColumnData) => {
+          const columnName = 'column_name' in row ? row.column_name : row.value;
+          const label =
+            ('verbose_name' in row && row.verbose_name) ||
+            ('label' in row && row.label) ||
+            columnName;
+          return {
+            label,
+            value: columnName,
+          };
+        }),
+    [data, allowedColumns, value],
   );
 
   return (
@@ -123,8 +132,8 @@ export default function PluginFilterDynamicGroupBy(
           <Select
             name={formData.nativeFilterId}
             allowClear
-            mode="multiple"
-            value={value}
+            mode={canSelectMultiple ? 'multiple' : undefined}
+            value={canSelectMultiple ? value : value[0]}
             placeholder={placeholderText}
             onChange={handleChange}
             onBlur={unsetFocusedFilter}

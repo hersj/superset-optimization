@@ -74,6 +74,7 @@ export function freezePivotColumns(
   table: HTMLTableElement,
   requestedCount: number,
   boundary?: string | null,
+  viewport?: HTMLElement | null,
 ): boolean {
   table.querySelectorAll<HTMLElement>('[data-pivot-frozen]').forEach(cell => {
     cell.style.position = '';
@@ -86,7 +87,7 @@ export function freezePivotColumns(
     ? readPivotFreezeColumns(table).filter(column => column.key === boundary)
     : [];
   // Explicit null disables freezing. Only historical layouts fall back to a count.
-  const count =
+  let count =
     boundary === undefined
       ? Math.max(0, Math.floor(requestedCount) || 0)
       : targets.length === 1
@@ -95,6 +96,25 @@ export function freezePivotColumns(
   const missing = Boolean(boundary) && targets.length !== 1;
   if (!count) return missing;
   const tableLeft = table.getBoundingClientRect().left;
+  if (viewport?.clientWidth && table.scrollWidth > viewport.clientWidth) {
+    const headers = Array.from(
+      table.tHead?.querySelectorAll<HTMLElement>('[data-pivot-freeze-key]') ||
+        [],
+    );
+    const columns = readPivotFreezeColumns(table);
+    count = columns.reduce((last, column) => {
+      if (column.count > count) return last;
+      const header = headers.find(
+        element => element.dataset.pivotFreezeKey === column.key,
+      );
+      const right = header?.getBoundingClientRect().right;
+      return right !== undefined &&
+        right - tableLeft <= viewport.clientWidth - 96
+        ? Math.max(last, column.count)
+        : last;
+    }, 0);
+  }
+  if (!count) return missing;
   const frozen: Array<{
     cell: HTMLTableCellElement;
     left: number;
