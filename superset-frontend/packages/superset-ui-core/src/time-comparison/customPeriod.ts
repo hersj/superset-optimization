@@ -314,6 +314,13 @@ export function mergeCustomPeriodComparisonRows(
     bounds(period.currentTimeRange)[0],
     bounds(period.comparisonTimeRange)[0],
   ];
+  const currentStart = new Date(starts[0]);
+  const comparisonStart = new Date(starts[1]);
+  const alignCalendarYears =
+    timeGrain === 'P1D' &&
+    currentStart.getUTCMonth() === comparisonStart.getUTCMonth() &&
+    currentStart.getUTCDate() === comparisonStart.getUTCDate() &&
+    currentStart.getUTCFullYear() !== comparisonStart.getUTCFullYear();
   const timeDimensions = new Set(temporalDimensions);
   const entries = new Map<
     string,
@@ -326,11 +333,25 @@ export function mergeCustomPeriodComparisonRows(
   [current, comparison].forEach((rows, side) => {
     const seen = new Set<string>();
     rows.forEach(row => {
-      const keys = dimensions.map(dim =>
-        timeDimensions.has(dim)
-          ? bucket(row[dim], starts[side], timeGrain)
-          : row[dim],
-      );
+      const keys = dimensions.map(dim => {
+        if (!timeDimensions.has(dim)) return row[dim];
+        if (!alignCalendarYears || side === 0)
+          return bucket(row[dim], starts[side], timeGrain);
+        const date = new Date(dateValue(normalizeDate(row[dim])));
+        const month = date.getUTCMonth();
+        date.setUTCFullYear(
+          date.getUTCFullYear() +
+            currentStart.getUTCFullYear() -
+            comparisonStart.getUTCFullYear(),
+        );
+        const position = bucket(
+          date.toISOString().slice(0, 10),
+          starts[0],
+          timeGrain,
+        );
+        // Keep an unmatched leap day as its own row so full-period totals retain it.
+        return date.getUTCMonth() === month ? position : position - 0.5;
+      });
       const key = JSON.stringify(keys);
       if (seen.has(key))
         throw new Error('Duplicate dimension key in period query');
@@ -381,8 +402,11 @@ export function mergeCustomPeriodComparisonRows(
       const [a, b] = entry.dates[dim] || [];
       const format = (value: unknown) =>
         value == null ? '—' : normalizeDate(value);
-      entry.row[dim] =
-        `第${Number(entry.keys[dimensions.indexOf(dim)]) + 1}${unit} · 当前 ${format(a)} / 对比 ${format(b)}`;
+      const position = Number(entry.keys[dimensions.indexOf(dim)]);
+      const label = Number.isInteger(position)
+        ? `第${position + 1}${unit}`
+        : '未匹配日期';
+      entry.row[dim] = `${label} · 当前 ${format(a)} / 对比 ${format(b)}`;
     });
     return entry.row;
   });

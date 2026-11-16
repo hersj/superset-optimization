@@ -7,6 +7,7 @@ jest.mock('@superset-ui/core', () => ({
     queries: queryBuilder({
       metrics: [formData.metric],
       time_range: formData.time_range || formData.extraFormData?.time_range,
+      granularity: formData.granularity_sqla,
       filters: formData.filters || [],
     }),
   })),
@@ -81,6 +82,32 @@ describe('BigNumberTotal buildQuery', () => {
 
     expect(queryContext.queries).toHaveLength(1);
     expect(queryContext.queries[0].time_range).toBe('Last 7 days');
+  });
+
+  it('updates only the bound date filter in automatic comparisons', () => {
+    const result = buildQuery({
+      ...baseFormData,
+      granularity_sqla: 'ds',
+      time_range: '2026-06-26 : 2026-07-01',
+      filters: [
+        { col: 'ds', op: 'TEMPORAL_RANGE', val: '2026-06-26 : 2026-07-01' },
+        {
+          col: 'other_date',
+          op: 'TEMPORAL_RANGE',
+          val: '2026-01-01 : 2027-01-01',
+        },
+        { col: 'shop', op: 'IN', val: ['A'] },
+      ],
+    });
+    expect(result.queries.map(query => query.filters?.[0].val)).toEqual([
+      '2026-06-26 : 2026-07-01',
+      '2026-06-21 : 2026-06-26',
+      '2025-06-26 : 2025-07-01',
+    ]);
+    result.queries.forEach(query => {
+      expect(query.filters?.[1].val).toBe('2026-01-01 : 2027-01-01');
+      expect(query.filters?.[2].val).toEqual(['A']);
+    });
   });
 });
 

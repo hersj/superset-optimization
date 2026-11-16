@@ -1557,6 +1557,62 @@ def test_time_predicate_filters_before_window_aggregation(value, expected):
         assert cache.removed_filters == ([] if isinstance(value, list) else ["dt"])
 
 
+def test_time_predicate_uses_executing_comparison_query():
+    from sqlalchemy import text
+
+    current = {
+        "col": "dt",
+        "op": "TEMPORAL_RANGE",
+        "val": "2026-11-01 : 2026-11-15",
+    }
+    comparison = {
+        "col": "dt",
+        "op": "TEMPORAL_RANGE",
+        "val": "2025-10-01 : 2025-10-15",
+    }
+    database = Database(database_name="isolated", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="market",
+        database=database,
+        columns=[TableColumn(column_name="dt", type="DATETIME", is_dttm=True)],
+    )
+    with current_app.test_request_context(
+        json={"queries": [{"filters": [current]}, {"filters": [comparison]}]}
+    ):
+        cache = ExtraCache(database=database, table=table, query_filters=[comparison])
+        predicate = cache.get_time_filter("dt", as_predicate=True)
+        with database.get_sqla_engine() as engine, engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE market (dt DATETIME, department TEXT, sales INTEGER)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO market VALUES ('2026-11-02', 'A', 100), "
+                    "('2025-10-02', 'A', 20), ('2025-10-02', 'B', 500)"
+                )
+            )
+            result = connection.execute(
+                text(
+                    "SELECT SUM(sales) FROM market "  # noqa: S608
+                    f"WHERE {predicate} AND department = 'A'"
+                )
+            ).scalar()
+        assert result == 20
+
+
+def test_query_bounds_preserve_equivalent_time_range_text():
+    with current_app.test_request_context(
+        json={"queries": [{"time_range": "2026-11-01 : 2026-11-15"}]}
+    ):
+        cache = ExtraCache(
+            query_time_column="dt",
+            query_time_bounds=(datetime(2026, 11, 1), datetime(2026, 11, 15)),
+        )
+        assert cache.get_time_filter("dt").time_range == "2026-11-01 : 2026-11-15"
+
+
 @pytest.mark.parametrize("value", [[], ["2026-01-01 : 2026-02-01"], {}, ["bad"]])
 def test_legacy_time_macro_rejects_non_scalar_without_consuming(value):
     with current_app.test_request_context(

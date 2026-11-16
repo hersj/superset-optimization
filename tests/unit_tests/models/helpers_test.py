@@ -2014,6 +2014,240 @@ def test_filter_by_verbose_name_resolves_to_column(
     assert "'US'" in sql, f"Expected filter value 'US', got SQL: {sql}"
 
 
+def test_comparison_virtual_dataset_uses_each_query_period_and_keeps_rls(
+    database: Database,
+):
+    from flask import current_app
+    from sqlalchemy import text
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    current = {
+        "col": "event_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2026-11-01 : 2026-11-15",
+    }
+    comparison = {
+        "col": "event_date",
+        "op": "TEMPORAL_RANGE",
+        "val": "2025-10-01 : 2025-10-15",
+    }
+    with database.get_sqla_engine() as engine:
+        engine.execute(
+            text(
+                "CREATE TABLE comparison_events "
+                "(event_date DATETIME, shop TEXT, sales INTEGER)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO comparison_events VALUES "
+                "('2026-11-02 00:00:00', 'A', 100), "
+                "('2025-10-02 00:00:00', 'A', 20), "
+                "('2025-10-02 00:00:00', 'B', 500)"
+            )
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="comparison_events",
+        sql=(
+            "SELECT * FROM comparison_events WHERE "
+            "{{ get_time_filter('event_date', as_predicate=True) }}"
+        ),
+        columns=[
+            TableColumn(column_name="event_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="shop", type="TEXT"),
+            TableColumn(column_name="sales", type="INTEGER"),
+        ],
+    )
+    with (
+        current_app.test_request_context(
+            json={"queries": [{"filters": [current]}, {"filters": [comparison]}]}
+        ),
+        patch(
+            "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+        patch.object(
+            table, "get_sqla_row_level_filters", return_value=[text("shop = 'A'")]
+        ),
+    ):
+        for filter_, expected in [(current, 100), (comparison, 20)]:
+            query = table.get_sqla_query(
+                columns=[],
+                metrics=[
+                    {
+                        "expressionType": "SQL",
+                        "sqlExpression": "SUM(sales)",
+                        "label": "sales",
+                    }
+                ],
+                is_timeseries=False,
+                filter=[filter_],
+            )
+            with database.get_sqla_engine() as engine:
+                assert engine.execute(query.sqla_query).scalar() == expected
+
+        trend = QueryObject(
+            columns=[
+                {
+                    "sqlExpression": "event_date",
+                    "label": "event_date",
+                    "expressionType": "SQL",
+                    "columnType": "BASE_AXIS",
+                    "timeGrain": "P1D",
+                    "isColumnReference": True,
+                }
+            ],
+            metrics=[
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(sales)",
+                    "label": "sales",
+                }
+            ],
+            granularity="event_date",
+            is_timeseries=False,
+            row_limit=100,
+            filters=[current],
+            time_range=current["val"],
+            time_offsets=[comparison["val"]],
+        )
+        trend.validate()
+        result = table.get_query_result(trend)
+        assert result.df["sales"].tolist() == [100]
+        assert result.df[f"sales__{comparison['val']}"].tolist() == [20]
+
+    with (
+        current_app.test_request_context(
+            json={
+                "queries": [
+                    {"time_range": current["val"]},
+                    {"time_range": comparison["val"]},
+                ]
+            }
+        ),
+        patch(
+            "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+        patch.object(
+            table, "get_sqla_row_level_filters", return_value=[text("shop = 'A'")]
+        ),
+    ):
+        query = table.get_sqla_query(
+            columns=[],
+            metrics=[
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(sales)",
+                    "label": "sales",
+                }
+            ],
+            is_timeseries=False,
+            granularity="event_date",
+            from_dttm=datetime(2025, 10, 1),
+            to_dttm=datetime(2025, 10, 15),
+        )
+        with database.get_sqla_engine() as engine:
+            assert engine.execute(query.sqla_query).scalar() == 20
+
+
+@pytest.mark.parametrize(
+    "granularity,include_event_filter",
+    [(None, True), ("event_date", True), ("event_date", False)],
+)
+def test_comparison_query_factory_preserves_independent_date_filters(
+    database: Database, granularity: str | None, include_event_filter: bool
+):
+    from flask import current_app
+    from sqlalchemy import text
+
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    with database.get_sqla_engine() as engine:
+        engine.execute(
+            text(
+                "CREATE TABLE comparison_cohort "
+                "(event_date DATETIME, cohort_date DATETIME, shop TEXT, sales INTEGER)"
+            )
+        )
+        engine.execute(
+            text(
+                "INSERT INTO comparison_cohort VALUES "
+                "('2026-11-02', '2026-02-01', 'A', 100), "
+                "('2025-10-02', '2026-02-01', 'A', 20), "
+                "('2025-10-02', '2025-02-01', 'A', 900), "
+                "('2025-10-02', '2026-02-01', 'B', 500)"
+            )
+        )
+    table = SqlaTable(
+        database=database,
+        table_name="comparison_cohort",
+        main_dttm_col="cohort_date",
+        sql=(
+            "SELECT * FROM comparison_cohort WHERE "
+            "{{ get_time_filter('event_date', as_predicate=True) }} AND "
+            "{{ get_time_filter('cohort_date', as_predicate=True) }}"
+        ),
+        columns=[
+            TableColumn(column_name="event_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="cohort_date", type="DATETIME", is_dttm=True),
+            TableColumn(column_name="shop", type="TEXT"),
+            TableColumn(column_name="sales", type="INTEGER"),
+        ],
+    )
+    periods = ["2026-11-01 : 2026-11-15", "2025-10-01 : 2025-10-15"]
+    queries = [
+        {
+            "columns": [],
+            "metrics": [
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(sales)",
+                    "label": "sales",
+                }
+            ],
+            "is_timeseries": False,
+            "granularity": granularity,
+            "time_range": period,
+            "filters": [
+                *(
+                    [{"col": "event_date", "op": "TEMPORAL_RANGE", "val": period}]
+                    if include_event_filter
+                    else []
+                ),
+                {
+                    "col": "cohort_date",
+                    "op": "TEMPORAL_RANGE",
+                    "val": "2026-01-01 : 2027-01-01",
+                },
+            ],
+        }
+        for period in periods
+    ]
+    with (
+        current_app.test_request_context(json={"queries": queries}),
+        patch(
+            "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+        ),
+        patch(
+            "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+        patch.object(
+            table, "get_sqla_row_level_filters", return_value=[text("shop = 'A'")]
+        ),
+    ):
+        context = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"}, queries=queries
+        )
+        for query, expected in zip(context.queries, [100, 20]):
+            assert table.get_query_result(query).df["sales"].iloc[0] == expected
+
+
 def test_point_union_executes_without_gaps_and_keeps_rls(database: Database):
     from sqlalchemy import text
 

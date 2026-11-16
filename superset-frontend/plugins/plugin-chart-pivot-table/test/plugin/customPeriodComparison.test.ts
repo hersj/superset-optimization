@@ -1,3 +1,4 @@
+import { mergeCustomPeriodComparisonRows } from '@superset-ui/core';
 import { PivotData, naturalSort } from '../../src/react-pivottable/utilities';
 import {
   createCustomPeriodAggregator,
@@ -182,6 +183,42 @@ test('actual PivotData keeps four subcolumns, correct totals, and numeric period
     '第2天 · x / y',
     '第14天 · x / y',
   ]);
+});
+
+test('year-over-year pivot totals include an unmatched historical leap day', () => {
+  const rows = mergeCustomPeriodComparisonRows(
+    [
+      { day: '2025-02-28', sales: 200 },
+      { day: '2025-03-01', sales: 300 },
+    ],
+    [
+      { day: '2024-02-28', sales: 20 },
+      { day: '2024-02-29', sales: 99 },
+      { day: '2024-03-01', sales: 30 },
+    ],
+    ['day'],
+    ['sales'],
+    {
+      currentTimeRange: '2025-02-27 : 2025-03-02',
+      comparisonTimeRange: '2024-02-27 : 2024-03-02',
+    },
+    'P1D',
+    ['day'],
+  );
+  const pivot = new PivotData({
+    data: unpivotCustomPeriodData(rows, ['sales'], {}, 'Metric'),
+    rows: ['day'],
+    cols: ['Metric', PERIOD_KEY],
+    vals: ['value'],
+    aggregatorName: 'Custom period',
+    aggregatorsFactory: () => ({
+      'Custom period': () => createCustomPeriodAggregator(formatter),
+    }),
+    customAggregatorNames: { Metric: { sales: 'Custom period' } },
+    defaultFormatter: formatter,
+  });
+  expect(pivot.getAggregator([], ['sales', '当前值']).value()).toBe(500);
+  expect(pivot.getAggregator([], ['sales', '对比值']).value()).toBe(149);
 });
 
 test('preserves per-cell AUTO currency tracking for current and difference', () => {

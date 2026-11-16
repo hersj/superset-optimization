@@ -30,7 +30,12 @@ from superset.daos.datasource import DatasourceDAO
 from superset.explorables.base import Explorable
 from superset.models.slice import Slice
 from superset.superset_typing import Column
-from superset.utils.core import DatasourceDict, DatasourceType, is_adhoc_column
+from superset.utils.core import (
+    DatasourceDict,
+    DatasourceType,
+    get_x_axis_label,
+    is_adhoc_column,
+)
 
 
 def create_query_object_factory() -> QueryObjectFactory:
@@ -303,14 +308,9 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                     # Use granularity if it's already in the filters
                     if granularity in temporal_filters:
                         filter_to_remove = granularity
-                    else:
-                        # Use the first temporal filter
-                        filter_to_remove = temporal_filters[0]
 
-            # Removes the temporal filter which may be an x-axis or
-            # another temporal filter. A new filter based on the value of
-            # the granularity will be added later in the code.
-            # In practice, this is replacing the previous default temporal filter.
+            # Replace the bound temporal filter with the granularity filter.
+            # Independent date columns must keep their own constraints.
             if is_adhoc_column(filter_to_remove):  # type: ignore
                 filter_to_remove = filter_to_remove.get("sqlExpression")
 
@@ -328,8 +328,44 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
 
     def _apply_filters(self, query_object: QueryObject) -> None:
         if query_object.time_range and query_object.time_range != NO_TIME_RANGE:
+            temporal_columns = {
+                filter_object["col"]
+                for filter_object in query_object.filter
+                if filter_object["op"] == "TEMPORAL_RANGE"
+                and isinstance(filter_object["col"], str)
+            }
+            if not temporal_columns:
+                return
+            target = query_object.granularity
+            if not target:
+                matching = {
+                    filter_object["col"]
+                    for filter_object in query_object.filter
+                    if filter_object["op"] == "TEMPORAL_RANGE"
+                    and isinstance(filter_object["col"], str)
+                    and filter_object.get("val") == query_object.time_range
+                }
+                if len(matching) > 1:
+                    return
+                target = next(iter(matching), None) or next(
+                    (
+                        column
+                        for column in (
+                            get_x_axis_label(query_object.columns),
+                            getattr(query_object.datasource, "main_dttm_col", None),
+                        )
+                        if column in temporal_columns
+                    ),
+                    (
+                        next(iter(temporal_columns))
+                        if len(temporal_columns) == 1
+                        else None
+                    ),
+                )
             for filter_object in query_object.filter:
-                if filter_object["op"] == "TEMPORAL_RANGE" and not isinstance(
-                    filter_object.get("val"), list
+                if (
+                    filter_object["op"] == "TEMPORAL_RANGE"
+                    and filter_object["col"] == target
+                    and not isinstance(filter_object.get("val"), list)
                 ):
                     filter_object["val"] = query_object.time_range

@@ -144,6 +144,8 @@ class ExtraCache:
         dialect: Dialect | None = None,
         table: SqlaTable | None = None,
         query_filters: list[dict[str, Any]] | None = None,
+        query_time_column: str | None = None,
+        query_time_bounds: tuple[datetime | None, datetime | None] | None = None,
         time_filter_overrides: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ):
         self.extra_cache_keys = extra_cache_keys
@@ -153,6 +155,8 @@ class ExtraCache:
         self.dialect = dialect
         self.table = table
         self.query_filters = query_filters or []
+        self.query_time_column = query_time_column
+        self.query_time_bounds = query_time_bounds
         self.time_filter_overrides = (
             time_filter_overrides if time_filter_overrides is not None else {}
         )
@@ -499,13 +503,16 @@ class ExtraCache:
         merge_extra_filters(form_data)
         time_range = form_data.get("time_range")
         flt = None
+        query_flt = None
         if column:
             flt: AdhocFilterClause | None = next(
                 (
                     flt
                     for flt in sorted(
                         form_data.get("adhoc_filters", []),
-                        key=lambda candidate: candidate.get("comparator") == NO_TIME_RANGE,
+                        key=lambda candidate: (
+                            candidate.get("comparator") == NO_TIME_RANGE
+                        ),
                     )
                     if flt.get("operator") == FilterOperator.TEMPORAL_RANGE
                     and flt["subject"] == column
@@ -517,6 +524,47 @@ class ExtraCache:
                 time_range = flt["comparator"]
                 if not target_type and self.table:
                     target_type = self.table.columns_types.get(column)
+
+            # A request may contain multiple periods; Jinja must use the query
+            # being executed rather than the first query in the request body.
+            query_flt = next(
+                (
+                    candidate
+                    for candidate in sorted(
+                        self.query_filters,
+                        key=lambda candidate: candidate.get("val") == NO_TIME_RANGE,
+                    )
+                    if candidate.get("op") == FilterOperator.TEMPORAL_RANGE
+                    and candidate.get("col") == column
+                    and (not require_bounded or candidate.get("val") != NO_TIME_RANGE)
+                ),
+                None,
+            )
+            if query_flt:
+                time_range = query_flt["val"]
+                if not target_type and self.table:
+                    target_type = self.table.columns_types.get(column)
+
+        if (
+            not query_flt
+            and self.query_time_bounds
+            and (column is None or column == self.query_time_column)
+            and (
+                isinstance(time_range, list)
+                or (
+                    (time_range is None or isinstance(time_range, str))
+                    and get_since_until_from_time_range(time_range)
+                    != self.query_time_bounds
+                )
+            )
+        ):
+            start, end = self.query_time_bounds
+            time_range = (
+                f"{start.isoformat() if start else ''} : "
+                f"{end.isoformat() if end else ''}"
+            )
+            if column and not target_type and self.table:
+                target_type = self.table.columns_types.get(column)
 
         is_point_range = isinstance(time_range, list)
         if is_point_range and not as_predicate:
@@ -566,11 +614,13 @@ class ExtraCache:
                 )
             except ValueError as ex:
                 raise SupersetTemplateException(str(ex)) from ex
-            if require_bounded and any(start is None or end is None for start, end in ranges):
+            if require_bounded and any(
+                start is None or end is None for start, end in ranges
+            ):
                 raise QueryObjectValidationError(
                     _("Please select both a start date and an end date.")
                 )
-            if flt:
+            if flt or query_flt:
                 if column not in self.applied_filters:
                     self.applied_filters.append(column)
                 if (
@@ -586,7 +636,7 @@ class ExtraCache:
             raise QueryObjectValidationError(
                 _("Please select both a start date and an end date.")
             )
-        if flt:
+        if flt or query_flt:
             if remove_filter and column not in self.removed_filters:
                 self.removed_filters.append(column)
             if column not in self.applied_filters:
@@ -952,17 +1002,6 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
 
     def set_context(self, **kwargs: Any) -> None:
         super().set_context(**kwargs)
-        extra_cache = ExtraCache(
-            extra_cache_keys=self._extra_cache_keys,
-            applied_filters=self._applied_filters,
-            removed_filters=self._removed_filters,
-            database=self._database,
-            dialect=self._database.get_dialect(),
-            table=self._table,
-            query_filters=self._context.get("filter"),
-            time_filter_overrides=self._time_filter_overrides,
-        )
-
         from_dttm = (
             self._parse_datetime(dttm)
             if (dttm := self._context.get("from_dttm"))
@@ -972,6 +1011,18 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
             self._parse_datetime(dttm)
             if (dttm := self._context.get("to_dttm"))
             else None
+        )
+        extra_cache = ExtraCache(
+            extra_cache_keys=self._extra_cache_keys,
+            applied_filters=self._applied_filters,
+            removed_filters=self._removed_filters,
+            database=self._database,
+            dialect=self._database.get_dialect(),
+            table=self._table,
+            query_filters=self._context.get("filter"),
+            query_time_column=self._context.get("time_column"),
+            query_time_bounds=(from_dttm, to_dttm) if from_dttm or to_dttm else None,
+            time_filter_overrides=self._time_filter_overrides,
         )
 
         dataset_macro_with_context = partial(

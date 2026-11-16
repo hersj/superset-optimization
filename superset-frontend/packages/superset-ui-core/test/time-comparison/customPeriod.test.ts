@@ -247,6 +247,40 @@ test('daily alignment preserves period positions, missing days and longer compar
   ).toMatchObject({ sales: null, sales__custom_period: 18 });
 });
 
+test('same-date annual comparisons align March after leap day without losing it from totals', () => {
+  const rows = mergeCustomPeriodComparisonRows(
+    [
+      { day: '2025-02-28', sales: 200 },
+      { day: '2025-03-01', sales: 300 },
+    ],
+    [
+      { day: '2024-02-28', sales: 20 },
+      { day: '2024-02-29', sales: 99 },
+      { day: '2024-03-01', sales: 30 },
+    ],
+    ['day'],
+    ['sales'],
+    {
+      currentTimeRange: '2025-02-27 : 2025-03-02',
+      comparisonTimeRange: '2024-02-27 : 2024-03-02',
+    },
+    'P1D',
+    ['day'],
+  );
+  expect(
+    rows.find(row => String(row.day).includes('当前 2025-03-01')),
+  ).toMatchObject({
+    sales: 300,
+    sales__custom_period: 30,
+  });
+  expect(
+    rows.find(row => String(row.day).includes('对比 2024-02-29')),
+  ).toMatchObject({
+    sales: null,
+    sales__custom_period: 99,
+  });
+});
+
 test.each([
   ['P1M', '2026-10-01', '2026-08-01', '第1月'],
   ['P1W_SUN', '2026-09-27', '2026-08-02', '第1周'],

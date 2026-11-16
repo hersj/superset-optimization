@@ -82,23 +82,23 @@ export default function buildQuery(formData: QueryFormData) {
       return [baseQueryObject];
     }
 
+    const comparisonQuery = (timeRange: string) => ({
+      ...baseQueryObject,
+      time_range: timeRange,
+      filters: baseQueryObject.filters?.map(filter =>
+        filter.op === 'TEMPORAL_RANGE' &&
+        filter.col === baseQueryObject.granularity
+          ? { ...filter, val: timeRange }
+          : filter,
+      ),
+    });
     return [
       baseQueryObject,
       ...(comparisonModes.includes('previous')
-        ? [
-            {
-              ...baseQueryObject,
-              time_range: comparisonRanges.previousRange,
-            },
-          ]
+        ? [comparisonQuery(comparisonRanges.previousRange)]
         : []),
       ...(comparisonModes.includes('year')
-        ? [
-            {
-              ...baseQueryObject,
-              time_range: comparisonRanges.yearRange,
-            },
-          ]
+        ? [comparisonQuery(comparisonRanges.yearRange)]
         : []),
     ];
   });

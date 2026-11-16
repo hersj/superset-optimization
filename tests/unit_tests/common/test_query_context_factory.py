@@ -340,8 +340,8 @@ class TestQueryContextFactory:
 
         assert query_object.post_processing[0]["options"]["index"] == ["P1D"]
 
-    def test_apply_granularity_with_temporal_filter(self):
-        """Test _apply_granularity with temporal filter"""
+    def test_apply_granularity_preserves_independent_temporal_filter(self):
+        """A different date column is not the filter being replaced."""
         query_object = Mock(spec=QueryObject)
         query_object.granularity = "P1D"
         query_object.columns = ["other_col"]
@@ -356,7 +356,9 @@ class TestQueryContextFactory:
 
         self.factory._apply_granularity(query_object, form_data, datasource)
 
-        assert len(query_object.filter) == 0
+        assert query_object.filter == [
+            {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2023-01-01 : 2023-01-31"}
+        ]
 
     def test_apply_granularity_with_granularity_in_temporal_filters(self):
         """Test _apply_granularity when granularity is already in temporal filters"""
@@ -412,12 +414,13 @@ class TestQueryContextFactory:
 
     def test_apply_filters_with_time_range(self):
         """Test _apply_filters with time_range"""
-        query_object = Mock(spec=QueryObject)
-        query_object.time_range = "2023-01-01 : 2023-01-31"
-        query_object.filter = [
-            {"col": "ds", "op": "TEMPORAL_RANGE", "val": "old_value"},
-            {"col": "other_col", "op": "==", "val": "value"},
-        ]
+        query_object = QueryObject(
+            time_range="2023-01-01 : 2023-01-31",
+            filters=[
+                {"col": "ds", "op": "TEMPORAL_RANGE", "val": "old_value"},
+                {"col": "other_col", "op": "==", "val": "value"},
+            ],
+        )
 
         self.factory._apply_filters(query_object)
 
