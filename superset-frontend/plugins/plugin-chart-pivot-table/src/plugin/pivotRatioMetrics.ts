@@ -47,7 +47,7 @@ export type PivotRatioConfiguration = {
 
 /**
  * 将查询结果展开成 PivotData 记录，并保证率指标即使当前桶的展示值为 NULL，
- * 分子、分母仍能进入上级小计和总计；普通指标继续过滤 NULL 展示记录。
+ * 分子、分母仍能进入上级小计和总计；配置空值占位文本时也保留普通指标的 NULL。
  */
 export function unpivotPivotTableData(
   data: Record<string, unknown>[],
@@ -57,6 +57,7 @@ export function unpivotPivotTableData(
   currencyCodeColumn?: string,
   calendarTimeColumn?: string,
   dimensionFields?: string[],
+  preserveNulls = false,
 ) {
   const calendarTotalLabel = Object.values(metricRatioComponents).find(
     components => components.totalDenominatorLabel,
@@ -91,6 +92,7 @@ export function unpivotPivotTableData(
       })
       .filter(
         record =>
+          preserveNulls ||
           record.value !== null ||
           metricRatioComponents[record[metricKey] as string] !== undefined,
       );

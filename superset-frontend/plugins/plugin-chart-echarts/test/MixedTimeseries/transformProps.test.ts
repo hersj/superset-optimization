@@ -151,6 +151,61 @@ const defaultQueryRows = [
 ];
 const defaultLabelMap = { ds: ['ds'], boy: ['boy'], girl: ['girl'] };
 
+test('configured mixed charts preserve NULLs on both axes and retain their metric formats', () => {
+  const props = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    formData: {
+      ...formData,
+      x_axis: 'sku',
+      metrics: ['ordered'],
+      metricsB: ['profit'],
+      groupby: [],
+      groupbyB: [],
+      yAxisIndex: 0,
+      yAxisIndexB: 1,
+      richTooltip: true,
+      nullValue: '待更新',
+      yAxisFormat: '.2f',
+      yAxisFormatSecondary: '.1%',
+    },
+    queriesData: [
+      createTestQueryData([
+        { sku: 'A', ordered: 5 },
+        { sku: 'B', ordered: null },
+      ]),
+      createTestQueryData([
+        { sku: 'A', profit: 0 },
+        { sku: 'B', profit: null },
+      ]),
+    ],
+  });
+  const result = transformProps(props);
+  const series = result.echartOptions.series as SeriesOption[];
+  expect(series.find(s => s.name === 'ordered')?.data).toEqual([
+    ['A', 5],
+    ['B', null],
+  ]);
+  expect(series.find(s => s.name === 'profit')?.data).toEqual([
+    ['A', 0],
+    ['B', null],
+  ]);
+  const tooltip = result.echartOptions.tooltip as {
+    formatter: (params: unknown[]) => string;
+  };
+  const missing = tooltip.formatter([
+    { seriesId: 'ordered', value: ['B', null] },
+    { seriesId: 'profit', value: ['B', null] },
+  ]);
+  expect(missing).toContain('待更新');
+  expect(missing).not.toContain('0.0%');
+  expect(
+    tooltip.formatter([{ seriesId: 'profit', value: ['A', 0] }]),
+  ).toContain('0.0%');
+});
+
 test('mixed charts render a secondary axis when custom options use shared axis styles', () => {
   const props = createEchartsTimeseriesTestChartProps<
     EchartsMixedTimeseriesFormData,

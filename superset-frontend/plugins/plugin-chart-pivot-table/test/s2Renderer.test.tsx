@@ -119,6 +119,49 @@ function tableProps(props: Partial<PivotTableProps>): TableRendererProps {
   return jest.mocked(PivotTable).mock.calls.at(-1)![0];
 }
 
+test.each(['table', 's2'] as const)(
+  '%s retains NULL sums for configured placeholders without changing zero or finance totals',
+  pivotRenderer => {
+    const model = createS2PivotModel(
+      tableProps({
+        pivotRenderer,
+        pivotNullValue: '待更新',
+        metrics: ['sales', 'finance'],
+        metricRatioComponents: {},
+        metricAggregateFunctions: {},
+        data: [
+          { day: 'missing', lt: 'A', sales: null, finance: -10 },
+          { day: 'missing', lt: 'B', sales: null, finance: 20 },
+          { day: 'ready', lt: 'A', sales: 0, finance: 0 },
+          { day: 'ready', lt: 'B', sales: 5, finance: -5 },
+        ],
+      }),
+    );
+    const missing = model.pivot.getAggregator(['missing'], ['sales']);
+    expect(missing.value()).toBeNull();
+    expect(missing.format(missing.value(), missing)).toBe('待更新');
+    const zero = model.pivot.getAggregator(['ready', 'A'], ['sales']);
+    expect(zero.value()).toBe(0);
+    expect(zero.format(zero.value(), zero)).toBe('0.00');
+    expect(model.pivot.getAggregator([], ['sales']).value()).toBe(5);
+    expect(model.pivot.getAggregator([], ['finance']).value()).toBe(5);
+    expect(model.exportRows().flat()).toContain('待更新');
+
+    const allMissing = createS2PivotModel(
+      tableProps({
+        pivotRenderer,
+        pivotNullValue: '待更新',
+        metrics: ['sales'],
+        metricRatioComponents: {},
+        metricAggregateFunctions: {},
+        data: [{ day: 'missing', lt: 'A', sales: null }],
+      }),
+    );
+    expect(allMissing.pivot.getAggregator([], []).value()).toBeNull();
+    expect(allMissing.pivot.getRowKeys()).toContainEqual(['missing', 'A']);
+  },
+);
+
 test('S2 shares exact leaf/subtotal/grand-total values and formats while compacting source records', () => {
   const native = tableProps({ pivotRenderer: 'table' });
   const compact = tableProps({ pivotRenderer: 's2' });

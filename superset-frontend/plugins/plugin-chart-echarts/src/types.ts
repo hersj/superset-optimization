@@ -92,7 +92,7 @@ export enum LegendType {
 
 export type ForecastValue = {
   marker: TooltipMarker;
-  observation?: number;
+  observation?: number | null;
   forecastTrend?: number;
   forecastLower?: number;
   forecastUpper?: number;

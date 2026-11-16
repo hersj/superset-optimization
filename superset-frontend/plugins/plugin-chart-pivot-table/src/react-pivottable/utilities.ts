@@ -295,13 +295,16 @@ const baseAggregatorTemplates = {
     };
   },
 
-  sum(formatter = usFmt) {
+  sum(formatter = usFmt, preserveNulls = false) {
     return function ([attr]: string[]) {
       return function () {
         return {
           sum: 0 as any,
+          hasValue: false,
           currencySet: new Set<string>(),
           push(record: PivotRecord) {
+            if (preserveNulls && record[attr] == null) return;
+            this.hasValue = true;
             if (Number.isNaN(Number(record[attr]))) {
               this.sum = record[attr];
             } else {
@@ -317,7 +320,7 @@ const baseAggregatorTemplates = {
             }
           },
           value() {
-            return this.sum;
+            return preserveNulls && !this.hasValue ? null : this.sum;
           },
           getCurrencies() {
             return Array.from(this.currencySet);

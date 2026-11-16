@@ -198,11 +198,14 @@ const createCurrencyAwareFormatter = (
   };
 };
 
-const aggregatorsFactory = (formatter: NumberFormatter) => ({
+const aggregatorsFactory = (
+  formatter: NumberFormatter,
+  preserveNulls = false,
+) => ({
   Count: aggregatorTemplates.count(formatter),
   'Count Unique Values': aggregatorTemplates.countUnique(formatter),
   'List Unique Values': aggregatorTemplates.listUnique(', ', formatter),
-  Sum: aggregatorTemplates.sum(formatter),
+  Sum: aggregatorTemplates.sum(formatter, preserveNulls),
   Average: aggregatorTemplates.average(formatter),
   [PIVOT_RATIO_AGGREGATE_FUNCTION]: () =>
     aggregatorTemplates.sumOverSum(formatter)([
@@ -440,7 +443,7 @@ export default function PivotTableChart(props: PivotTableProps) {
 
   const comparisonAggregatorsFactory = useMemo(
     () => (formatter: NumberFormatter) => ({
-      ...aggregatorsFactory(formatter),
+      ...aggregatorsFactory(formatter, pivotNullValue !== undefined),
       'Custom period': () => createCustomPeriodAggregator(formatter),
       ...Object.fromEntries(
         metricNames.map(name => [
@@ -457,6 +460,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       ),
     }),
     [
+      pivotNullValue,
       metricNames,
       metricRatioComponents,
       metricAggregateFunctions,
@@ -481,9 +485,11 @@ export default function PivotTableChart(props: PivotTableProps) {
               .map(getColumnLabel)
               .concat(currencyCodeColumn ? [currencyCodeColumn] : [])
           : undefined,
+        pivotNullValue !== undefined,
       ),
     [
       data,
+      pivotNullValue,
       metricNames,
       pivotRenderer,
       groupbyRowsRaw,
@@ -945,7 +951,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           rows={rows}
           cols={cols}
           aggregatorsFactory={
-            customPeriodComparison
+            customPeriodComparison || pivotNullValue !== undefined
               ? comparisonAggregatorsFactory
               : aggregatorsFactory
           }

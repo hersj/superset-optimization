@@ -57,13 +57,19 @@ export const extractForecastSeriesContexts = (
 export const extractForecastValuesFromTooltipParams = (
   params: any[],
   isHorizontal = false,
+  includeNulls = false,
 ): Record<string, ForecastValue> => {
   const values: Record<string, ForecastValue> = {};
   params.forEach(param => {
     const { marker, seriesId, value, color } = param;
     const context = extractForecastSeriesContext(seriesId);
     const numericValue = isHorizontal ? value[0] : value[1];
-    if (typeof numericValue === 'number') {
+    if (
+      typeof numericValue === 'number' ||
+      (includeNulls &&
+        numericValue == null &&
+        context.type === ForecastSeriesEnum.Observation)
+    ) {
       if (!(context.name in values))
         values[context.name] = {
           marker: marker || '',
@@ -71,7 +77,7 @@ export const extractForecastValuesFromTooltipParams = (
       const forecastValues = values[context.name];
       forecastValues.color = color;
       if (context.type === ForecastSeriesEnum.Observation)
-        forecastValues.observation = numericValue;
+        forecastValues.observation = numericValue ?? null;
       if (context.type === ForecastSeriesEnum.ForecastTrend)
         forecastValues.forecastTrend = numericValue;
       if (context.type === ForecastSeriesEnum.ForecastLower)
@@ -91,13 +97,20 @@ export const formatForecastTooltipSeries = ({
   forecastUpper,
   marker,
   formatter,
+  nullValue,
 }: ForecastValue & {
   seriesName: string;
   marker: TooltipMarker;
   formatter: ValueFormatter;
+  nullValue?: string;
 }): string[] => {
   const name = `${marker}${sanitizeHtml(seriesName)}`;
-  let value = typeof observation === 'number' ? formatter(observation) : '';
+  let value =
+    typeof observation === 'number'
+      ? formatter(observation)
+      : observation === null
+        ? sanitizeHtml(nullValue ?? '')
+        : '';
   if (forecastTrend || forecastLower || forecastUpper) {
     // forecast values take the form of "20, y = 30 (10, 40)"
     // where the first part is the observation, the second part is the forecast trend

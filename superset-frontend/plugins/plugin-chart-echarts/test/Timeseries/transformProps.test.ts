@@ -133,6 +133,65 @@ function createTestChartProps(config: {
   });
 }
 
+test.each([false, StackControlsValue.Stack])(
+  'configured NULL text keeps missing values distinct from zero (stack=%s)',
+  stack => {
+    const props = createTestChartProps({
+      formData: {
+        x_axis: 'sku',
+        metrics: ['ordered', 'profit'],
+        groupby: [],
+        stack,
+        nullValue: '待更新',
+        richTooltip: true,
+        showTooltipTotal: true,
+        yAxisFormat: '.2f',
+      },
+      queriesData: [
+        createTestQueryData([
+          { sku: 'old', ordered: 5, profit: 4 },
+          { sku: 'zero', ordered: 0, profit: 0 },
+          { sku: 'pending', ordered: null, profit: -2 },
+          { sku: 'all-null', ordered: null, profit: null },
+        ]),
+      ],
+    });
+    const result = transformProps(props);
+    const series = result.echartOptions.series as SeriesOption[];
+    expect(series.find(s => s.name === 'ordered')?.data).toEqual([
+      ['old', 5],
+      ['zero', 0],
+      ['pending', null],
+      ['all-null', null],
+    ]);
+    expect(series.find(s => s.name === 'profit')?.data).toEqual([
+      ['old', 4],
+      ['zero', 0],
+      ['pending', -2],
+      ['all-null', null],
+    ]);
+    const tooltip = result.echartOptions.tooltip as {
+      formatter: (params: unknown[]) => string;
+    };
+    const params = (
+      sku: string,
+      ordered: number | null,
+      profit: number | null,
+    ) => [
+      { seriesId: 'ordered', seriesName: 'ordered', value: [sku, ordered] },
+      { seriesId: 'profit', seriesName: 'profit', value: [sku, profit] },
+    ];
+    expect(tooltip.formatter(params('pending', null, -2))).toContain('待更新');
+    expect(tooltip.formatter(params('pending', null, -2))).toContain('-2.00');
+    const missing = tooltip.formatter(params('all-null', null, null));
+    expect(missing).toContain('待更新');
+    expect(missing).not.toContain('0.00');
+    const zero = tooltip.formatter(params('zero', 0, 0));
+    expect(zero).toContain('0.00');
+    expect(zero).not.toContain('待更新');
+  },
+);
+
 const formData: SqlaFormData = {
   colorScheme: 'bnbColors',
   datasource: '3__table',

@@ -62,11 +62,13 @@ viewport. Aggregation, sorting, subtotals, and totals still use the complete que
 result. Merged row labels repeat at the rendered window boundary. This reduces
 DOM work; it does not reduce the query payload or the aggregation input.
 
-Set the optional saved `form_data.pivot_null_value` to `"—"` to display null and
-undefined metric values as an em dash. It becomes `pivotNullValue` in chart props.
-Omitting it preserves the existing display. This only changes formatting; numeric
-values, per-metric aggregation, number format rules, and currency formats remain
-unchanged.
+Set the optional saved `form_data.pivot_null_value` to `"待更新"` (or `"—"`) to
+display null and undefined metric values with that text. It becomes `pivotNullValue`
+in chart props. Configured charts retain NULL metric records so rows, columns and
+totals remain visible in both table and S2. Their Sum ignores NULL inputs and returns
+NULL when all inputs are missing, matching SQL SUM; real zero remains zero. Numeric
+formats, currency formats and ratio aggregation are unchanged. Omitting the setting
+preserves the existing behavior.
 
 ### File structure generated
 

@@ -288,7 +288,15 @@ export default function transformProps(
 
   const dataTypes = getColtypesMapping(queriesData[0]);
   const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
-  const xAxisType = getAxisType(stack, xAxisForceCategorical, xAxisDataType, seriesType === EchartsTimeseriesSeriesType.Bar || seriesTypeB === EchartsTimeseriesSeriesType.Bar ? EchartsTimeseriesSeriesType.Bar : seriesType);
+  const xAxisType = getAxisType(
+    stack,
+    xAxisForceCategorical,
+    xAxisDataType,
+    seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar
+      ? EchartsTimeseriesSeriesType.Bar
+      : seriesType,
+  );
   const nativeTimeCompare =
     chartProps.rawFormData?.extra_form_data?.time_compare;
   const array = ensureIsArray(
@@ -504,7 +512,10 @@ export default function transformProps(
   };
 
   const [rawSeriesA, sortedTotalValuesA] = extractSeries(rebasedDataA, {
-    fillNeighborValue: stack && !customPeriod ? 0 : undefined,
+    fillNeighborValue:
+      stack && !customPeriod && formData.nullValue === undefined
+        ? 0
+        : undefined,
     xAxis: xAxisLabel,
     sortSeriesType,
     sortSeriesAscending,
@@ -528,7 +539,10 @@ export default function transformProps(
     legendState: stackLegendStateB,
   });
   const [rawSeriesB, sortedTotalValuesB] = extractSeries(rebasedDataB, {
-    fillNeighborValue: stackB && !customPeriod ? 0 : undefined,
+    fillNeighborValue:
+      stackB && !customPeriod && formData.nullValue === undefined
+        ? 0
+        : undefined,
     xAxis: xAxisLabel,
     sortSeriesType: sortSeriesTypeB,
     sortSeriesAscending: sortSeriesAscendingB,
@@ -907,29 +921,30 @@ export default function transformProps(
     convertInteger(yAxisTitleMargin),
     convertInteger(xAxisTitleMargin),
   );
-  const legendData = (hasTimeCompare
-        ? Object.keys(legendGroups.groups).filter(
-            name =>
-              extractForecastSeriesContext(name).type ===
-              ForecastSeriesEnum.Observation,
+  const legendData = (
+    hasTimeCompare
+      ? Object.keys(legendGroups.groups).filter(
+          name =>
+            extractForecastSeriesContext(name).type ===
+            ForecastSeriesEnum.Observation,
+        )
+      : series
+          .filter(
+            entry =>
+              extractForecastSeriesContext((entry.name || '') as string)
+                .type === ForecastSeriesEnum.Observation,
           )
-        : series
-            .filter(
-              entry =>
-                extractForecastSeriesContext((entry.name || '') as string)
-                  .type === ForecastSeriesEnum.Observation,
-            )
-            .map(entry => entry.name || '')
-            .filter(Boolean)
-            .concat(extractAnnotationLabels(annotationLayers))
-      ).sort((a: string, b: string) => {
-        if (!legendSort) return 0;
-        const left = legendGroups.labels[a] ?? a;
-        const right = legendGroups.labels[b] ?? b;
-        return legendSort === 'asc'
-          ? left.localeCompare(right)
-          : right.localeCompare(left);
-      });
+          .map(entry => entry.name || '')
+          .filter(Boolean)
+          .concat(extractAnnotationLabels(annotationLayers))
+  ).sort((a: string, b: string) => {
+    if (!legendSort) return 0;
+    const left = legendGroups.labels[a] ?? a;
+    const right = legendGroups.labels[b] ?? b;
+    return legendSort === 'asc'
+      ? left.localeCompare(right)
+      : right.localeCompare(left);
+  });
   const { effectiveLegendMargin, effectiveLegendType } = resolveLegendLayout({
     availableWidth:
       legendOrientation === LegendOrientation.Top ||
@@ -1129,8 +1144,11 @@ export default function transformProps(
         );
 
         const rows: string[][] = [];
-        const forecastValues =
-          extractForecastValuesFromTooltipParams(forecastValue);
+        const forecastValues = extractForecastValuesFromTooltipParams(
+          forecastValue,
+          false,
+          formData.nullValue !== undefined,
+        );
 
         if (
           customPeriod &&
@@ -1222,6 +1240,7 @@ export default function transformProps(
             const row = formatForecastTooltipSeries({
               ...value,
               seriesName: key,
+              nullValue: formData.nullValue,
               formatter: primarySeries.has(key)
                 ? tooltipFormatter
                 : tooltipFormatterSecondary,

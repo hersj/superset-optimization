@@ -208,7 +208,6 @@ function getSymbolMarker(symbol: string, color: string) {
   }
 }
 
-
 /*
  * 功能审计（可重写规格）：折线图点击聚焦富提示框系列
  * - 功能目的与触发方式：用户点击标准时序图系列时，为开启该开关的富提示框提供单系列聚焦。
@@ -281,6 +280,7 @@ export default function transformProps(
     groupby,
     hideZeroRows,
     hideNullRows,
+    nullValue,
     legendOrientation,
     legendType,
     legendMargin,
@@ -372,7 +372,12 @@ export default function transformProps(
     xAxisLabel = verboseMap[xAxisLabel];
   }
   const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
-  const xAxisType = getAxisType(stack, xAxisForceCategorical, xAxisDataType, seriesType);
+  const xAxisType = getAxisType(
+    stack,
+    xAxisForceCategorical,
+    xAxisDataType,
+    seriesType,
+  );
   const personalSort = getChartPersonalSort(chartProps.rawFormData);
   const array = ensureIsArray(
     chartProps.rawFormData?.extra_form_data?.time_compare ??
@@ -574,7 +579,9 @@ export default function transformProps(
     rebasedData,
     {
       fillNeighborValue:
-        stack && !forecastEnabled && !customPeriod ? 0 : undefined,
+        stack && !forecastEnabled && !customPeriod && nullValue === undefined
+          ? 0
+          : undefined,
       xAxis: xAxisLabel,
       extraMetricLabels,
       stack,
@@ -1028,7 +1035,6 @@ export default function transformProps(
         ? true
         : showLegend;
 
-
   /*
    * 功能审计（可重写规格）：标准时序图逻辑图例
    * - 功能目的与触发方式：标准 bar、line、smooth、scatter、step 时序图完成系列转换后调用，统一处理维度合并、时间对比和用户图例状态。
@@ -1481,12 +1487,17 @@ export default function transformProps(
             ),
         );
         const forecastValues: Record<string, ForecastValue> =
-          extractForecastValuesFromTooltipParams(forecastValue, isHorizontal);
+          extractForecastValuesFromTooltipParams(
+            forecastValue,
+            isHorizontal,
+            nullValue !== undefined,
+          );
 
         const filteredForecastValues: Record<string, ForecastValue> =
           extractForecastValuesFromTooltipParams(
             filteredForecastValue,
             isHorizontal,
+            nullValue !== undefined,
           );
 
         const isForecast = Object.values(forecastValues).some(
@@ -1501,7 +1512,9 @@ export default function transformProps(
         const rows: string[][] = [];
         const total = Object.values(filteredForecastValues).reduce(
           (acc, value) =>
-            value.observation !== undefined ? acc + value.observation : acc,
+            typeof value.observation === 'number'
+              ? acc + value.observation
+              : acc,
           0,
         );
         const allowTotal = Boolean(isMultiSeries) && richTooltip && !isForecast;
@@ -1555,7 +1568,7 @@ export default function transformProps(
           )
           .forEach(key => {
             const value = forecastValues[key];
-            if (value.observation === 0 && stack) {
+            if (value.observation === 0 && stack && nullValue === undefined) {
               return;
             }
             const seriesForKey = series.find(s => s.name === key);
@@ -1568,6 +1581,7 @@ export default function transformProps(
               seriesName: key,
               formatter,
               marker,
+              nullValue,
             });
 
             const annotationRow = annotationLayers.some(
@@ -1576,7 +1590,7 @@ export default function transformProps(
 
             if (
               showPercentage &&
-              value.observation !== undefined &&
+              typeof value.observation === 'number' &&
               !annotationRow
             ) {
               row.push(
@@ -1595,7 +1609,15 @@ export default function transformProps(
           }
         }
         if (allowTotal && showTooltipTotal) {
-          const totalRow = ['Total', formatter.format(total)];
+          const hasValues = Object.values(filteredForecastValues).some(
+            value => typeof value.observation === 'number',
+          );
+          const totalRow = [
+            'Total',
+            nullValue !== undefined && !hasValues
+              ? escape(nullValue)
+              : formatter.format(total),
+          ];
           if (showPercentage) {
             totalRow.push(percentFormatter.format(1));
           }

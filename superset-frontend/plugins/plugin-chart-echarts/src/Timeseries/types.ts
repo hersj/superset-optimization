@@ -64,6 +64,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   forecastEnabled: boolean;
   hideZeroRows?: boolean;
   hideNullRows?: boolean;
+  nullValue?: string;
   forecastPeriods: number;
   forecastInterval: number;
   forecastSeasonalityDaily: null;

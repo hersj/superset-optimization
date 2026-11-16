@@ -85,6 +85,15 @@ preserves valid 0%. These become `hideZeroRows` and `hideNullRows` in chart prop
 Filtering runs after backend comparison data is merged and does not change SQL
 or query results. With neither flag set, rendering is unchanged.
 
+### Optional missing-value display
+
+For Timeseries and Mixed Timeseries, saved `form_data.null_value: "待更新"`
+(`nullValue` in chart props) keeps missing metric values as gaps instead of filling
+stack neighbors with zero. Tooltips display the text for missing observations and
+an all-missing total; numeric zero, negative values and metric formats are preserved.
+Only configure charts where NULL means pending data. Without the setting, existing
+charts keep their behavior. Stream stacking retains its existing ECharts workaround.
+
 ### Custom ECharts options
 
 For Timeseries and Mixed Timeseries, object overrides such as
