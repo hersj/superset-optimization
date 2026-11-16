@@ -68,8 +68,9 @@ export function createS2PivotModel(props: TableRendererProps) {
     const rowKey = keys(rows, record);
     const colKey = keys(cols, record);
     const agg = pivot.getAggregator(rowKey, colKey);
-    return formatPivotValueWithRules({
-      value: agg.value(),
+    const value = agg.value();
+    const formatted = formatPivotValueWithRules({
+      value,
       rowAttrs: rows,
       rowKey,
       colAttrs: cols,
@@ -77,17 +78,26 @@ export function createS2PivotModel(props: TableRendererProps) {
       rules: tableOptions.pivotNumberFormatRules,
       customPeriodComparison: tableOptions.customPeriodComparison,
       dateFormatters: tableOptions.dateFormatters,
-      defaultFormatter: () => agg.format(agg.value(), agg),
+      defaultFormatter: () => agg.format(value, agg),
     });
+    return value == null && (formatted === 'null' || formatted === 'undefined')
+      ? '-'
+      : formatted;
   };
   const label = (field: string, value: string) =>
     tableOptions.dateFormatters?.[field]?.(value) ??
     namesMapping[value] ??
     value;
+  const colors = new WeakMap<
+    Record<string, unknown>,
+    ReturnType<typeof getCellColor>
+  >();
   const color = (record: Record<string, unknown>) => {
+    const cached = colors.get(record);
+    if (cached) return cached;
     const rowKey = keys(rows, record);
     const colKey = keys(cols, record);
-    return getCellColor(
+    const result = getCellColor(
       [...rowKey, ...colKey],
       aggregator(record).value(),
       tableOptions.cellColorFormatters,
@@ -96,6 +106,8 @@ export function createS2PivotModel(props: TableRendererProps) {
         ? getPeriodOperation(rows, rowKey, cols, colKey)
         : undefined,
     );
+    colors.set(record, result);
+    return result;
   };
   const sortParams: SortParams = [];
   for (const [attrs, paths] of [
@@ -181,37 +193,56 @@ export function createS2PivotModel(props: TableRendererProps) {
         ],
     })),
   ];
-  const requestedFrozenCount =
-    props.frozenColumnKey === undefined
-      ? props.frozenColumnCount || 0
-      : freezeColumns.find(col => col.key === props.frozenColumnKey)?.count ||
-        0;
-  const cellWidth = 128;
-  const rowWidths = Object.fromEntries(
-    rows.map(field => [
-      field,
-      tableOptions.dateFormatters?.[field] ? 188 : cellWidth,
+  const columnWidth = (
+    key: string,
+    measure: (text: string) => number,
+    allRows = true,
+  ) => {
+    const index = freezeColumns.findIndex(column => column.key === key);
+    if (index < 0) return 96;
+    const column = freezeColumns[index];
+    let width = measure(column.label);
+    const paths = allRows
+      ? tableOptions.rowSubTotals
+        ? rowKeys
+        : leafRows
+      : leafRows.slice(0, 20);
+    if (index < rows.length) {
+      const values = new Set(
+        paths
+          .filter(row => row.length > index)
+          .map(row => label(rows[index], row[index])),
+      );
+      values.forEach(value => {
+        width = Math.max(width, measure(String(value)));
+      });
+    } else {
+      const col = leafCols[index - rows.length];
+      for (const row of [...paths, ...(tableOptions.colTotals ? [[]] : [])]) {
+        const record = Object.fromEntries([
+          ...row.map((value, i) => [rows[i], value]),
+          ...col.map((value, i) => [cols[i], value]),
+        ]);
+        width = Math.max(width, measure(String(format(record))));
+      }
+    }
+    return Math.max(64, Math.min(600, Math.ceil(width + 28)));
+  };
+  // shortcut: Initial widths sample 20 rows; double-click measures the entire column.
+  const defaultWidths = Object.fromEntries(
+    freezeColumns.map(column => [
+      column.key,
+      columnWidth(
+        column.key,
+        text =>
+          Array.from(text).reduce(
+            (width, char) => width + (char.charCodeAt(0) > 255 ? 13 : 7),
+            0,
+          ),
+        false,
+      ),
     ]),
   );
-  const rowHeaderWidth = Object.values(rowWidths).reduce((a, b) => a + b, 0);
-  const viewportWidth =
-    props.viewportWidth || props.scrollContainerRef?.current?.clientWidth || 1000;
-  let frozenCount = requestedFrozenCount;
-  if (
-    requestedFrozenCount > 0 &&
-    requestedFrozenCount >= rows.length &&
-    rowHeaderWidth + leafCols.length * cellWidth > viewportWidth
-  ) {
-    // Leave one full data column scrollable without rewriting the saved boundary.
-    const availableWidth = viewportWidth - rowHeaderWidth - cellWidth;
-    frozenCount =
-      availableWidth < 0
-        ? 0
-        : Math.min(
-            requestedFrozenCount,
-            rows.length + Math.floor(availableWidth / cellWidth),
-          );
-  }
   // S2's types omit nullable totals; keep the existing aggregator's NULL values.
   const calcFunc = (query: Record<string, unknown>) =>
     aggregator(query).value() as number;
@@ -223,10 +254,6 @@ export function createS2PivotModel(props: TableRendererProps) {
       );
   const options: Partial<S2Options> = {
     hierarchyType: tableOptions.rowSubTotals ? 'grid-tree' : 'grid',
-    frozen: {
-      rowHeader: frozenCount >= rows.length && rows.length > 0,
-      colCount: Math.max(0, frozenCount - rows.length),
-    },
     totals: {
       row: {
         showGrandTotals: Boolean(tableOptions.colTotals),
@@ -249,15 +276,6 @@ export function createS2PivotModel(props: TableRendererProps) {
         calcSubTotals: { calcFunc },
       },
     },
-    style: {
-      layoutWidthType: 'compact',
-      rowCell: {
-        widthByField: rowWidths,
-        height: 32,
-      },
-      colCell: { hideValue: true, width: cellWidth, height: 40 },
-      dataCell: { width: cellWidth, height: 32 },
-    },
     conditions: {
       background: [
         {
@@ -278,6 +296,97 @@ export function createS2PivotModel(props: TableRendererProps) {
         },
       ],
     },
+  };
+  const layout = ({
+    viewportWidth = 1000,
+    columnWidths = {},
+    frozenColumnCount = 0,
+    frozenColumnKey,
+  }: Pick<
+    TableRendererProps,
+    'viewportWidth' | 'columnWidths' | 'frozenColumnCount' | 'frozenColumnKey'
+  >) => {
+    const widths = freezeColumns.map(
+      column => columnWidths[column.key] ?? defaultWidths[column.key],
+    );
+    const requestedFrozenCount =
+      frozenColumnKey === undefined
+        ? frozenColumnCount
+        : freezeColumns.find(column => column.key === frozenColumnKey)?.count ||
+          0;
+    let frozenCount = requestedFrozenCount;
+    const totalWidth = widths.reduce((sum, width) => sum + width, 0);
+    if (
+      requestedFrozenCount >= rows.length &&
+      requestedFrozenCount > 0 &&
+      totalWidth > viewportWidth
+    ) {
+      let used = widths
+        .slice(0, rows.length)
+        .reduce((sum, width) => sum + width, 0);
+      frozenCount =
+        used + (widths[rows.length] || 96) > viewportWidth - 12
+          ? 0
+          : rows.length;
+      if (frozenCount) {
+        for (
+          let i = rows.length;
+          i < Math.min(requestedFrozenCount, widths.length);
+          i += 1
+        ) {
+          if (used + widths[i] + (widths[i + 1] || 96) > viewportWidth - 12)
+            break;
+          used += widths[i];
+          frozenCount += 1;
+        }
+      }
+    }
+    const rowWidths = Object.fromEntries(
+      rows.map((field, i) => [field, widths[i]]),
+    );
+    const leafWidths = new Map(
+      freezeColumns
+        .slice(rows.length)
+        .map((column, i) => [column.key, widths[rows.length + i]]),
+    );
+    const result: Partial<S2Options> = {
+      ...options,
+      frozen: {
+        rowHeader: frozenCount >= rows.length && rows.length > 0,
+        colCount: Math.max(0, frozenCount - rows.length),
+      },
+      interaction: {
+        overscrollBehavior: 'contain',
+        resize: {
+          colCellHorizontal: true,
+          cornerCellHorizontal: true,
+          colResizeType: 'current',
+          minCellWidth: 48,
+        },
+      },
+      style: {
+        layoutWidthType: 'compact',
+        rowCell: { widthByField: rowWidths, height: 32 },
+        colCell: {
+          hideValue: true,
+          widthByField: null,
+          width: node =>
+            node
+              ? (leafWidths.get(
+                  pivotFreezeKey(
+                    cols,
+                    keys(cols, node.query || {}),
+                    props.freezeMetricAxis || t('Metric'),
+                    props.freezeMetricIds || {},
+                  ),
+                ) ?? 96)
+              : 96,
+          height: 40,
+        },
+        dataCell: { height: 32 },
+      },
+    };
+    return { options: result, frozenCount, requestedFrozenCount };
   };
   const exportRows = () => {
     const result: (string | number | null)[][] = [
@@ -322,10 +431,10 @@ export function createS2PivotModel(props: TableRendererProps) {
     keys,
     format,
     dataConfig,
-    options,
+    ...layout(props),
+    layout,
+    columnWidth,
     freezeColumns,
-    frozenCount,
-    requestedFrozenCount,
     exportRows,
   };
 }

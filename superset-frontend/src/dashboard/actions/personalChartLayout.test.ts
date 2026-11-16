@@ -138,6 +138,7 @@ test('remembered chart layout is sent to and reloaded from the personal library'
     ordered_metric_ids: ['profit', 'sales'],
     hidden_metric_ids: ['sales'],
     frozen_column_key: 'profit',
+    column_widths: { '["dimension","date"]': 146, '["metric","profit"]': 88 },
   };
   const library = {
     version: 2,

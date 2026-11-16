@@ -123,6 +123,8 @@ export interface TableRendererProps {
   allowRenderHtml?: boolean;
   frozenColumnCount?: number;
   frozenColumnKey?: string | null;
+  columnWidths?: Record<string, number>;
+  onColumnWidthsChange?: (widths: Record<string, number>) => void;
   freezeMetricIds?: Record<string, string>;
   freezeMetricAxis?: string;
   personalSort?: PersonalChartSort | null;

@@ -349,6 +349,10 @@ def test_apply_commits_and_reloads_real_user_scoped_snapshots(
                 "ordered_metric_ids": ["profit", "sales"],
                 "hidden_metric_ids": ["sales"],
                 "frozen_column_key": "profit",
+                "column_widths": {
+                    '["dimension","day"]': 144,
+                    '["metric","profit"]': 92,
+                },
             }
             command.edit_library({"action": "apply", "chart_id": 1, "layout": layout})
             session.expire_all()
@@ -439,3 +443,26 @@ def test_system_default_choice_survives_reload(
         },
     )
     assert command.get_library()["selections"]["1"] == "system-default"
+
+
+def test_column_width_schema_preserves_finite_bounded_widths():
+    from superset.dashboards.schemas import DashboardChartLayoutSchema
+
+    schema = DashboardChartLayoutSchema()
+    base = {"version": 1, "ordered_metric_ids": ["sales"], "hidden_metric_ids": []}
+    widths = {'["dimension","day"]': 144, '["metric","sales"]': 92.5}
+    assert schema.load({**base, "column_widths": widths})["column_widths"] == widths
+    assert "column_widths" not in schema.load(base)
+    for invalid in (
+        None,
+        [],
+        {"sales": 47},
+        {"sales": 601},
+        {"sales": float("nan")},
+        {"sales": float("inf")},
+        {"": 80},
+        {"x" * 4097: 80},
+        {str(i): 80 for i in range(2001)},
+    ):
+        with pytest.raises(ValidationError):
+            schema.load({**base, "column_widths": invalid})

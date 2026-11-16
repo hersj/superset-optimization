@@ -605,6 +605,7 @@ function setupPivot(
   userId?: number,
   overrideProps: Record<string, unknown> = {},
   extraFormData: Record<string, unknown> = {},
+  extraState: Record<string, unknown> = {},
 ) {
   return setup(overrideProps, {
     user: { userId },
@@ -651,6 +652,7 @@ function setupPivot(
         legacy_layout: null,
       },
     },
+    ...extraState,
   });
 }
 
@@ -1594,7 +1596,6 @@ test('default indicator uses the current chart selection from the library respon
   ).toBeInTheDocument();
 });
 
-
 test.each(['loading', 'success', 'rendered'])(
   'exposes render completion only in the rendered state (%s)',
   status => {
@@ -1620,3 +1621,56 @@ test.each(['loading', 'success', 'rendered'])(
     }
   },
 );
+
+test('column resize saves a user layout snapshot without overwriting its template', async () => {
+  const columnWidths = {
+    '["dimension","date"]': 144,
+    '["metric","sales"]': 88,
+  };
+  const layout = { ...previousLayout, column_widths: columnWidths };
+  const put = jest.spyOn(SupersetClient, 'put').mockResolvedValueOnce({
+    json: {
+      result: {
+        version: 2,
+        templates: [],
+        defaults: { [queryId]: layout },
+        legacy_layout: null,
+      },
+    },
+  } as never);
+  setupPivot(
+    1,
+    {},
+    {},
+    {
+      dataMask: {
+        [queryId]: {
+          ownState: { pivotColumnWidths: columnWidths, otherSelection: ['A'] },
+        },
+      },
+    },
+  );
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith({
+      endpoint: '/api/v1/dashboard/111/pivot_templates',
+      jsonPayload: {
+        action: 'apply',
+        chart_id: queryId,
+        layout,
+        selection: null,
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(capturedChartContainerProps.ownState).toEqual(
+      expect.objectContaining({
+        pivot_table_metric_layout: layout,
+        otherSelection: ['A'],
+      }),
+    ),
+  );
+  expect(capturedChartContainerProps.ownState).not.toHaveProperty(
+    'pivotColumnWidths',
+  );
+  expect(put).toHaveBeenCalledTimes(1);
+});

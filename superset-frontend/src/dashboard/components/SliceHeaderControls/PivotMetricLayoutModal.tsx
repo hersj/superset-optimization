@@ -411,6 +411,9 @@ export default function PivotMetricLayoutModal({
     ...(frozenColumnKey !== undefined
       ? { frozen_column_key: frozenColumnKey }
       : {}),
+    ...(initialLayout?.column_widths
+      ? { column_widths: initialLayout.column_widths }
+      : {}),
     version: PIVOT_METRIC_LAYOUT_VERSION,
   });
 

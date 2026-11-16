@@ -26,6 +26,7 @@ import {
 import { useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import '@antv/s2/dist/s2.min.css';
+import AccumulatingPivotFacet from './AccumulatingPivotFacet';
 
 export default function AntvS2Chart({
   width,
@@ -40,17 +41,43 @@ export default function AntvS2Chart({
   dataConfig: S2DataConfig;
   tree: boolean;
   options?: Partial<S2Options>;
-  onReady?: (sheet: PivotSheet) => void;
+  onReady?: (sheet: PivotSheet) => void | (() => void);
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const initial = useRef({ width, height, dataConfig });
+  const sheet = useRef<PivotSheet>();
+  const previousData = useRef<S2DataConfig>();
   const theme = useTheme();
   const [error, setError] = useState<Error>();
+  const mounted = useRef(false);
   useEffect(() => {
     if (!container.current) return undefined;
     setLang('zh_CN');
-    const sheet = new PivotSheet(container.current, dataConfig, {
-      width,
-      height,
+    const first = initial.current;
+    sheet.current = new PivotSheet(container.current, first.dataConfig, {
+      width: first.width,
+      height: first.height,
+    });
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      sheet.current?.destroy();
+      sheet.current = undefined;
+      previousData.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    if (!sheet.current) return undefined;
+    return onReady?.(sheet.current);
+  }, [onReady]);
+  useEffect(() => {
+    const instance = sheet.current;
+    if (!instance) return;
+    const reloadData = previousData.current !== dataConfig;
+    if (reloadData) instance.setDataCfg(dataConfig, true);
+    previousData.current = dataConfig;
+    // Merge into the same sheet to retain scroll offsets and collapsed tree nodes.
+    instance.setOptions({
       hierarchyType: tree ? 'tree' : 'grid',
       // SQL already aggregated each cell; summing rates or distinct counts again changes their meaning.
       totals: {
@@ -59,9 +86,11 @@ export default function AntvS2Chart({
       },
       interaction: { copy: { enable: true } },
       style: { layoutWidthType: 'adaptive' },
+      facet: spreadsheet => new AccumulatingPivotFacet(spreadsheet),
       ...options,
     });
-    sheet.setThemeCfg({
+    instance.changeSheetSize(width, height);
+    instance.setThemeCfg({
       name: 'default',
       theme: {
         background: { color: theme.colorBgContainer },
@@ -83,16 +112,10 @@ export default function AntvS2Chart({
         },
       },
     });
-    onReady?.(sheet);
-    let mounted = true;
-    sheet.render().catch(renderError => {
-      if (mounted) setError(renderError);
+    instance.render({ reloadData }).catch(renderError => {
+      if (mounted.current) setError(renderError);
     });
-    return () => {
-      mounted = false;
-      sheet.destroy();
-    };
-  }, [width, height, dataConfig, tree, theme, options, onReady]);
+  }, [width, height, dataConfig, tree, theme, options]);
   if (error) throw error;
   return (
     <div

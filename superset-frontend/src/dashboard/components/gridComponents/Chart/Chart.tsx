@@ -24,7 +24,15 @@ import {
   updatePersonalChartViewport,
   usePersonalChartViewport,
 } from 'src/dashboard/util/personalChartViewport';
-import { useCallback, useEffect, useRef, useMemo, useState, memo, RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useMemo,
+  useState,
+  memo,
+  RefObject,
+} from 'react';
 import type {
   ChartCustomization,
   JsonObject,
@@ -1141,6 +1149,9 @@ const Chart = (props: ChartProps) => {
         ...(layout.frozen_column_key !== undefined
           ? { frozen_column_key: layout.frozen_column_key }
           : {}),
+        ...(layout.column_widths
+          ? { column_widths: layout.column_widths }
+          : {}),
         version: PIVOT_METRIC_LAYOUT_VERSION,
       };
     },
@@ -1177,6 +1188,48 @@ const Chart = (props: ChartProps) => {
       props.id,
     ],
   );
+
+  const ownColumnWidthsEvent = dataMask[props.id]?.ownState?.pivotColumnWidths;
+  const lastColumnWidthsEvent = useRef<unknown>();
+  const columnWidthSaves = useRef(Promise.resolve());
+  useEffect(() => {
+    if (ownColumnWidthsEvent === undefined)
+      lastColumnWidthsEvent.current = undefined;
+    if (
+      ownColumnWidthsEvent === undefined ||
+      ownColumnWidthsEvent === lastColumnWidthsEvent.current
+    )
+      return;
+    lastColumnWidthsEvent.current = ownColumnWidthsEvent;
+    const ownState = { ...dataMask[props.id]?.ownState };
+    delete ownState.pivotColumnWidths;
+    dispatch(updateDataMask(props.id, { ownState }));
+    const layout =
+      personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
+    // Resize emits once at the boundary; serialize saves so a slower response cannot restore an older width.
+    columnWidthSaves.current = columnWidthSaves.current
+      .then(() =>
+        applyPersonalChartLayout(
+          {
+            ...layout,
+            column_widths: ownColumnWidthsEvent as Record<string, number>,
+          },
+          null,
+        ),
+      )
+      .catch(() => {
+        // The existing layout save handler displays the failure and retains the saved layout.
+      });
+  }, [
+    ownColumnWidthsEvent,
+    dataMask,
+    props.id,
+    dispatch,
+    personalChartLayout,
+    dashboardPivotLayout,
+    systemDefaultLayout,
+    applyPersonalChartLayout,
+  ]);
 
   const savePersonalChartTemplate = useCallback(
     async (slot: 1 | 2 | 3, name: string, layout: PersonalChartLayout) => {

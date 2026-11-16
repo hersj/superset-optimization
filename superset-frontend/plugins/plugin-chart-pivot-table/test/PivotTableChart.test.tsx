@@ -59,7 +59,7 @@ const currencyModes = [
 ];
 
 test.each(currencyModes)(
-  '$name preserves numbers and only replaces NULL when configured',
+  '$name shows a neutral NULL placeholder while preserving numbers and custom labels',
   ({ currencyFormat, currencies, detectedCurrency }) => {
     const chartProps = new ChartProps<QueryFormData>({
       width: 800,
@@ -92,7 +92,12 @@ test.each(currencyModes)(
       datasource: {},
       theme: supersetTheme,
     });
-    const props = transformProps(chartProps) as PivotTableProps;
+    const props = {
+      ...transformProps(chartProps),
+      margin: 0,
+      legacy_order_by: null,
+      order_desc: false,
+    } as PivotTableProps;
     const { rerender } = render(<PivotTableChart {...props} />);
     const legacy = jest.mocked(PivotTable).mock.calls.at(-1)![0];
     const legacyDefault = legacy.defaultFormatter as Formatter;
@@ -107,6 +112,16 @@ test.each(currencyModes)(
       legacyDefault(value, aggregator),
     );
     const previousMetric = values.map(value => legacyMetric(value, aggregator));
+    expect(previousDefault.slice(0, 2)).toEqual(['-', '-']);
+    expect(previousMetric.slice(0, 2)).toEqual(['-', '-']);
+    rerender(<PivotTableChart {...props} pivotNullValue="待更新" />);
+    const pending = jest.mocked(PivotTable).mock.calls.at(-1)![0];
+    expect((pending.defaultFormatter as Formatter)(null, aggregator)).toBe('-');
+    expect(
+      (
+        pending.customFormatters as Record<string, Record<string, Formatter>>
+      ).Metric.rate(undefined, aggregator),
+    ).toBe('-');
 
     rerender(<PivotTableChart {...props} pivotNullValue="—" />);
     const configured = jest.mocked(PivotTable).mock.calls.at(-1)![0];

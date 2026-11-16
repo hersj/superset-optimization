@@ -20,18 +20,60 @@
 import {
   useEffect,
   useMemo,
+  useLayoutEffect,
+  useState,
   useRef,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { S2Event, type PivotSheet } from '@antv/s2';
+import {
+  S2Event,
+  type PivotSheet,
+  type EmitterType,
+  type ResizeInfo,
+} from '@antv/s2';
 import { t } from '@apache-superset/core/translation';
 import AntvS2Chart from '../../../plugin-chart-antv-s2/src/AntvS2Chart';
 import { TableRenderer, type TableRendererProps } from './TableRenderers';
 import { createS2PivotModel } from './s2PivotModel';
-import { PERIOD_KEY } from '../plugin/customPeriodComparison';
+import { pivotFreezeKey } from './freezePivotColumns';
 
 export default function S2TableRenderer(props: TableRendererProps) {
   const host = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const resizeTarget = useRef<ResizeInfo>();
+  const boundaryPressed = useRef(false);
+  const [columnWidths, setColumnWidths] = useState(props.columnWidths || {});
+  const [viewport, setViewport] = useState({
+    width: props.viewportWidth || 1000,
+    height: Math.max(1, (props.viewportHeight || 600) - 32),
+  });
+  useEffect(
+    () => setColumnWidths(props.columnWidths || {}),
+    [props.columnWidths],
+  );
+  useLayoutEffect(() => {
+    const node = slot.current;
+    if (!node) return undefined;
+    const resize = () => {
+      const { width, height } = node.getBoundingClientRect();
+      if (width > 0 && height > 0)
+        setViewport(previous =>
+          previous.width === width && previous.height === height
+            ? previous
+            : { width, height },
+        );
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [
+    props.allowRenderHtml,
+    props.frozenColumnKey,
+    props.frozenColumnCount,
+    props.rows,
+    props.cols,
+  ]);
   const model = useMemo(
     () => createS2PivotModel(props),
     [
@@ -52,11 +94,24 @@ export default function S2TableRenderer(props: TableRendererProps) {
       props.namesMapping,
       props.personalSort,
       props.personalSortOrder,
-      props.frozenColumnCount,
-      props.frozenColumnKey,
       props.freezeMetricAxis,
       props.freezeMetricIds,
-      props.viewportWidth,
+    ],
+  );
+  const layout = useMemo(
+    () =>
+      model.layout({
+        viewportWidth: viewport.width,
+        columnWidths,
+        frozenColumnCount: props.frozenColumnCount,
+        frozenColumnKey: props.frozenColumnKey,
+      }),
+    [
+      model,
+      viewport.width,
+      columnWidths,
+      props.frozenColumnCount,
+      props.frozenColumnKey,
     ],
   );
   useEffect(() => {
@@ -71,7 +126,7 @@ export default function S2TableRenderer(props: TableRendererProps) {
   }, [model]);
   const onReady = useMemo(
     () => (sheet: PivotSheet) => {
-      sheet.on(S2Event.ROW_CELL_CLICK, event => {
+      const onRowClick: EmitterType[S2Event.ROW_CELL_CLICK] = event => {
         const target = event.target as unknown as {
           getAttribute?: (name: string) => unknown;
         };
@@ -91,82 +146,98 @@ export default function S2TableRenderer(props: TableRendererProps) {
             false,
             false,
           );
-      });
-      sheet.on(S2Event.COL_CELL_CLICK, event => {
-        const meta = sheet.getCell(event.target)?.getMeta();
-        if (!meta || meta.isTotals) return;
-        const query = meta.query || {};
-        const col = model.keys(props.cols, query);
-        const label = String(
-          query[props.freezeMetricAxis || t('Metric')] || '',
-        );
-        if (label && props.onPersonalSortChange) {
-          const field = props.freezeMetricIds?.[label] || label;
-          const columnValues = col.filter(
-            (_, i) =>
-              props.cols[i] !== props.freezeMetricAxis &&
-              props.cols[i] !== PERIOD_KEY,
-          );
-          props.onPersonalSortChange({
-            mode: 'metric',
-            field,
-            columnValues,
-            direction:
-              props.personalSort?.mode === 'metric' &&
-              props.personalSort.field === field &&
-              props.personalSort.direction === 'asc'
-                ? 'desc'
-                : 'asc',
-          });
-        } else if (col.length)
-          props.tableOptions.clickColumnHeaderCallback?.(
-            event.originalEvent as unknown as ReactMouseEvent,
-            col[col.length - 1],
-            Object.fromEntries(col.map((value, i) => [props.cols[i], value])),
-            model.pivot,
-            false,
-            false,
-          );
-      });
-      sheet.on(S2Event.CORNER_CELL_CLICK, event => {
-        const meta = sheet.getCell(event.target)?.getMeta();
-        const field = meta?.field;
+      };
+      const columnKey = (meta: ResizeInfo['meta']) =>
+        typeof meta.field === 'string' && props.rows.includes(meta.field)
+          ? JSON.stringify(['dimension', meta.field])
+          : pivotFreezeKey(
+              props.cols,
+              model.keys(props.cols, meta.query || {}),
+              props.freezeMetricAxis || t('Metric'),
+              props.freezeMetricIds || {},
+            );
+      const saveWidth = (meta: ResizeInfo['meta'], width: number) => {
+        const widths = {
+          ...columnWidths,
+          [columnKey(meta)]: Math.max(48, Math.min(600, Math.round(width))),
+        };
+        setColumnWidths(widths);
+        props.onColumnWidthsChange?.(widths);
+      };
+      const onResize: EmitterType[S2Event.LAYOUT_RESIZE] = ({ info }) => {
         if (
-          typeof field === 'string' &&
-          props.rows.includes(field) &&
-          field !== props.freezeMetricAxis &&
-          field !== PERIOD_KEY
+          info.type === 'col' &&
+          info.resizedWidth !== undefined &&
+          info.resizedWidth !== info.width
         )
-          props.onPersonalSortChange?.({
-            mode: 'name',
-            field,
-            direction:
-              props.personalSort?.mode === 'name' &&
-              props.personalSort.field === field &&
-              props.personalSort.direction === 'desc'
-                ? 'asc'
-                : 'desc',
-          });
-      });
-      sheet.on(S2Event.DATA_CELL_CONTEXT_MENU, event => {
-        const meta = sheet.getCell(event.target)?.getMeta();
-        if (!meta) return;
-        const query = meta.query || {};
-        props.onContextMenu(
-          event.originalEvent as unknown as ReactMouseEvent,
-          model.keys(props.cols, query),
-          model.keys(props.rows, query),
+          saveWidth(info.meta, info.resizedWidth);
+      };
+      const canvas = sheet.getCanvasElement();
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.target === canvas) boundaryPressed.current = false;
+      };
+      const onMouseDown = (event: MouseEvent) => {
+        if (event.detail === 1 && !boundaryPressed.current)
+          resizeTarget.current = undefined;
+      };
+      const onResizeStart: EmitterType[S2Event.LAYOUT_RESIZE_MOUSE_DOWN] =
+        event => {
+          boundaryPressed.current = true;
+          resizeTarget.current = (
+            event.target as unknown as { appendInfo?: ResizeInfo }
+          ).appendInfo;
+        };
+      // S2 resize events omit click counts; use the canvas dblclick after capturing its boundary target.
+      const onAutoFit = () => {
+        const info = resizeTarget.current;
+        if (!info?.isResizeArea || info.type !== 'col') return;
+        const key = columnKey(info.meta);
+        const font =
+          typeof info.meta.field === 'string' &&
+          props.rows.includes(info.meta.field)
+            ? sheet.theme.rowCell.text
+            : sheet.theme.dataCell.text;
+        saveWidth(
+          info.meta,
+          model.columnWidth(key, text => sheet.measureTextWidth(text, font)),
         );
-      });
+      };
+      const onContextMenu: EmitterType[S2Event.DATA_CELL_CONTEXT_MENU] =
+        event => {
+          const meta = sheet.getCell(event.target)?.getMeta();
+          if (!meta) return;
+          const query = meta.query || {};
+          props.onContextMenu(
+            event.originalEvent as unknown as ReactMouseEvent,
+            model.keys(props.cols, query),
+            model.keys(props.rows, query),
+          );
+        };
+      sheet.on(S2Event.ROW_CELL_CLICK, onRowClick);
+      sheet.on(S2Event.DATA_CELL_CONTEXT_MENU, onContextMenu);
+      sheet.on(S2Event.LAYOUT_RESIZE, onResize);
+      sheet.on(S2Event.LAYOUT_RESIZE_MOUSE_DOWN, onResizeStart);
+      window.addEventListener('pointerdown', onPointerDown, true);
+      canvas.addEventListener('mousedown', onMouseDown, true);
+      canvas.addEventListener('dblclick', onAutoFit);
+      return () => {
+        sheet.off(S2Event.ROW_CELL_CLICK, onRowClick);
+        sheet.off(S2Event.DATA_CELL_CONTEXT_MENU, onContextMenu);
+        sheet.off(S2Event.LAYOUT_RESIZE, onResize);
+        sheet.off(S2Event.LAYOUT_RESIZE_MOUSE_DOWN, onResizeStart);
+        window.removeEventListener('pointerdown', onPointerDown, true);
+        canvas.removeEventListener('mousedown', onMouseDown, true);
+        canvas.removeEventListener('dblclick', onAutoFit);
+      };
     },
     [
       model,
+      columnWidths,
+      props.onColumnWidthsChange,
       props.rows,
       props.cols,
       props.tableOptions,
       props.onContextMenu,
-      props.onPersonalSortChange,
-      props.personalSort,
       props.freezeMetricAxis,
       props.freezeMetricIds,
     ],
@@ -174,35 +245,40 @@ export default function S2TableRenderer(props: TableRendererProps) {
   // shortcut: S2 cannot pin a subset of row-header fields or render HTML; retain native rendering for those layouts.
   if (
     props.allowRenderHtml ||
-    (model.requestedFrozenCount > 0 &&
-      model.requestedFrozenCount < props.rows.length)
+    (layout.requestedFrozenCount > 0 &&
+      layout.requestedFrozenCount < props.rows.length)
   )
     return <TableRenderer {...props} />;
-  const width =
-    props.viewportWidth ||
-    props.scrollContainerRef?.current?.clientWidth ||
-    1000;
   return (
     <div
       ref={host}
       data-pivot-s2="true"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        minHeight: 0,
+        overflow: 'hidden',
+      }}
       data-pivot-freeze-columns={JSON.stringify(model.freezeColumns)}
     >
-      {model.frozenCount < model.requestedFrozenCount && (
-        <div role="status">
+      {layout.frozenCount < layout.requestedFrozenCount && (
+        <div role="status" style={{ flexShrink: 0 }}>
           {t('冻结区过宽：当前冻结 %(count)s 列，原设置保留。', {
-            count: model.frozenCount,
+            count: layout.frozenCount,
           })}
         </div>
       )}
-      <AntvS2Chart
-        width={width}
-        height={Math.max(200, (props.viewportHeight || 600) - 40)}
-        tree={false}
-        dataConfig={model.dataConfig}
-        options={model.options}
-        onReady={onReady}
-      />
+      <div ref={slot} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <AntvS2Chart
+          width={viewport.width}
+          height={viewport.height}
+          tree={false}
+          dataConfig={model.dataConfig}
+          options={layout.options}
+          onReady={onReady}
+        />
+      </div>
     </div>
   );
 }

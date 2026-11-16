@@ -76,6 +76,9 @@ test('should transform chart props for viz', () => {
     height: 600,
     frozenColumnCount: 0,
     frozenColumnKey: undefined,
+    columnWidths: undefined,
+    pivotRenderer: 'table',
+    calendarTimeColumn: undefined,
     freezeMetricIds: { metric1: 'metric1', metric2: 'metric2' },
     groupbyRows: ['row1', 'row2'],
     groupbyColumns: ['col1', 'col2'],
@@ -710,6 +713,7 @@ test('applies personal metric layout from ownState', () => {
     datasource: { verboseMap: {}, columnFormats: {} },
     ownState: {
       pivot_table_metric_layout: {
+        column_widths: { sales: 84 },
         ordered_metric_ids: [descriptors[1].id, descriptors[0].id],
         hidden_metric_ids: [descriptors[0].id],
         version: 1,
@@ -721,6 +725,7 @@ test('applies personal metric layout from ownState', () => {
   const result = transformProps(chartPropsWithLayout) as any;
 
   expect(result.metrics).toEqual(['metric2']);
+  expect(result.columnWidths).toEqual({ sales: 84 });
   expect(result.metricLayoutState).toEqual({
     ordered_metric_ids: [descriptors[1].id, descriptors[0].id],
     hidden_metric_ids: [descriptors[0].id],

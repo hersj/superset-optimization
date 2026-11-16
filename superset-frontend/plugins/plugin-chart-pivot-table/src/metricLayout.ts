@@ -31,6 +31,7 @@ export interface PivotMetricLayout {
   hidden_metric_ids: string[];
   frozen_column_count?: number;
   frozen_column_key?: string | null;
+  column_widths?: Record<string, number>;
   version: number;
 }
 

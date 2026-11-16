@@ -86,6 +86,14 @@ const PivotTableWrapper = styled.div`
     max-width: inherit;
     overflow: auto;
 
+    &:has(> [data-pivot-s2]) {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    > [role="note"] { flex-shrink: 0; }
+
     /* Chrome/Safari/Edge webkit scrollbar styling */
     &::-webkit-scrollbar {
       width: 8px;
@@ -146,8 +154,9 @@ const createCurrencyAwareFormatter = (
   const isAutoMode = currencyConfig?.symbol === 'AUTO';
 
   return (value: number, aggregator?: CurrencyTrackingAggregator): string => {
-    if ((value === null || value === undefined) && nullValue !== undefined) {
-      return nullValue;
+    if (value === null || value === undefined) {
+      // Saved progress labels describe missing values, not a running update.
+      return !nullValue || nullValue === '待更新' ? '-' : nullValue;
     }
 
     // If not AUTO mode, use base formatter directly
@@ -320,6 +329,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     dimensionLabelOverrides = {},
     frozenColumnCount = 0,
     frozenColumnKey,
+    columnWidths,
     freezeMetricIds = {},
     personalSort,
     personalSortEnabled = false,
@@ -945,6 +955,12 @@ export default function PivotTableChart(props: PivotTableProps) {
           }
           frozenColumnCount={frozenColumnCount}
           frozenColumnKey={frozenColumnKey}
+          columnWidths={columnWidths}
+          onColumnWidthsChange={widths =>
+            setDataMask({
+              ownState: { ...ownState, pivotColumnWidths: widths },
+            })
+          }
           freezeMetricIds={freezeMetricIds}
           freezeMetricAxis={METRIC_KEY}
           data={unpivotedData}

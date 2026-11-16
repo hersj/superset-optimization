@@ -21,8 +21,15 @@ import { ChartProps, type QueryFormData } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { supersetTheme } from '@apache-superset/core/theme';
 import transformProps from '../src/plugin/transformProps';
-import { render } from 'spec/helpers/testing-library';
-import type { SpreadSheet } from '@antv/s2';
+import { act, render } from 'spec/helpers/testing-library';
+import {
+  S2Event,
+  type SpreadSheet,
+  type PivotSheet,
+  type ResizeInfo,
+} from '@antv/s2';
+import S2TableRenderer from '../src/react-pivottable/S2TableRenderer';
+import AntvS2Chart from '../../plugin-chart-antv-s2/src/AntvS2Chart';
 import PivotTableChart from '../src/PivotTableChart';
 import PivotTable from '../src/react-pivottable/PivotTable';
 import { createS2PivotModel } from '../src/react-pivottable/s2PivotModel';
@@ -34,6 +41,10 @@ import {
 } from '../src/plugin/pivotRatioMetrics';
 
 jest.mock('../src/react-pivottable/PivotTable', () => ({
+  __esModule: true,
+  default: jest.fn(() => null),
+}));
+jest.mock('../../plugin-chart-antv-s2/src/AntvS2Chart', () => ({
   __esModule: true,
   default: jest.fn(() => null),
 }));
@@ -237,7 +248,13 @@ test('S2 replays saved sort order, physical freeze boundary and both remembered 
 test('S2 keeps an over-wide saved freeze boundary from covering the scrollable columns', () => {
   const props = tableProps({ pivotRenderer: 's2' });
   const boundary = createS2PivotModel(props).freezeColumns.at(-1)!.key;
-  const saved = { ...props, frozenColumnKey: boundary };
+  const saved = {
+    ...props,
+    frozenColumnKey: boundary,
+    columnWidths: Object.fromEntries(
+      createS2PivotModel(props).freezeColumns.map(column => [column.key, 128]),
+    ),
+  };
   const narrow = createS2PivotModel({ ...saved, viewportWidth: 500 });
   expect(narrow.options.frozen).toEqual({ rowHeader: true, colCount: 0 });
   expect(narrow.frozenCount).toBe(2);
@@ -310,4 +327,105 @@ test('S2 renderer is opt-in without changing pivot type or metric layout identit
   expect(result.pivotRenderer).toBe('s2');
   expect(result.metrics).toEqual(['sales']);
   expect(props.rawFormData.viz_type).toBe('pivot_table_v2');
+});
+
+test('S2 auto-fit uses formatted content and preserves NULL versus zero', () => {
+  const props = tableProps({ pivotRenderer: 's2' });
+  const model = createS2PivotModel(props);
+  expect(model.format({ day: 'D2', lt: 'A', [props.cols[0]]: 'rate' })).toBe(
+    '-',
+  );
+  expect(model.format({ day: 'D1', lt: 'B', [props.cols[0]]: 'rate' })).toBe(
+    '0.0%',
+  );
+  const measure = jest.fn((text: string) => text.length * 10);
+  const sales = model.freezeColumns.find(column => column.label === 'sales')!;
+  const fitted = model.columnWidth(sales.key, measure);
+  expect(measure).toHaveBeenCalledWith('1000.00');
+  expect(fitted).toBe(98);
+  const grouped = createS2PivotModel(
+    tableProps({
+      pivotRenderer: 's2',
+      metrics: ['sales'],
+      metricRatioComponents: {},
+      metricAggregateFunctions: {},
+      data: [
+        { day: 'D1', lt: 'A', sales: 600 },
+        { day: 'D1', lt: 'B', sales: 600 },
+        { day: 'D2', lt: 'A', sales: -600 },
+        { day: 'D2', lt: 'B', sales: -600 },
+      ],
+    }),
+  );
+  const measured = jest.fn((text: string) => text.length * 10);
+  grouped.columnWidth(sales.key, measured);
+  expect(measured).toHaveBeenCalledWith('-1200.00');
+  const wide = model.layout({
+    viewportWidth: 500,
+    frozenColumnCount: 5,
+    columnWidths: { [sales.key]: 400 },
+  });
+  expect(wide.frozenCount).toBeLessThan(5);
+  expect(wide.options.style?.colCell?.widthByField).toBeNull();
+});
+
+test('S2 headers do not sort; resizing and boundary double-click persist stable column IDs', () => {
+  const onPersonalSortChange = jest.fn();
+  const onColumnWidthsChange = jest.fn();
+  const props = {
+    ...tableProps({ pivotRenderer: 's2' }),
+    onPersonalSortChange,
+    onColumnWidthsChange,
+  };
+  const view = render(<S2TableRenderer {...props} />);
+  const events = new Map<string, (...args: unknown[]) => void>();
+  const canvas = document.createElement('canvas');
+  document.body.appendChild(canvas);
+  const sheet = {
+    getCanvasElement: () => canvas,
+    on: jest.fn((name, callback) => events.set(name, callback)),
+    off: jest.fn(name => events.delete(name)),
+    theme: { rowCell: { text: {} }, dataCell: { text: {} } },
+    measureTextWidth: (text: string) => text.length * 10,
+  } as unknown as PivotSheet;
+  const onReady = jest.mocked(AntvS2Chart).mock.calls.at(-1)![0].onReady!;
+  const cleanup = onReady(sheet);
+  expect(events.has(S2Event.COL_CELL_CLICK)).toBe(false);
+  expect(events.has(S2Event.CORNER_CELL_CLICK)).toBe(false);
+  expect(onPersonalSortChange).not.toHaveBeenCalled();
+  const meta = {
+    field: props.cols[0],
+    query: { [props.cols[0]]: 'sales' },
+  } as ResizeInfo['meta'];
+  act(() =>
+    events.get(S2Event.LAYOUT_RESIZE)!({
+      info: { type: 'col', meta, resizedWidth: 300 },
+    }),
+  );
+  const { key } = createS2PivotModel(props).freezeColumns.find(
+    column => column.label === 'sales',
+  )!;
+  expect(onColumnWidthsChange).toHaveBeenLastCalledWith({ [key]: 300 });
+  act(() =>
+    events.get(S2Event.LAYOUT_RESIZE_MOUSE_DOWN)!({
+      target: { appendInfo: { isResizeArea: true, type: 'col', meta } },
+    }),
+  );
+  canvas.dispatchEvent(new Event('pointerdown'));
+  canvas.dispatchEvent(new MouseEvent('mousedown', { detail: 2 }));
+  act(() => {
+    canvas.dispatchEvent(new MouseEvent('dblclick', { detail: 2 }));
+  });
+  expect(onColumnWidthsChange).toHaveBeenLastCalledWith({ [key]: 98 });
+  onColumnWidthsChange.mockClear();
+  canvas.dispatchEvent(new Event('pointerdown'));
+  canvas.dispatchEvent(new MouseEvent('mousedown', { detail: 1 }));
+  act(() => {
+    canvas.dispatchEvent(new MouseEvent('dblclick', { detail: 2 }));
+  });
+  expect(onColumnWidthsChange).not.toHaveBeenCalled();
+  if (typeof cleanup === 'function') cleanup();
+  expect(events.size).toBe(0);
+  view.unmount();
+  canvas.remove();
 });

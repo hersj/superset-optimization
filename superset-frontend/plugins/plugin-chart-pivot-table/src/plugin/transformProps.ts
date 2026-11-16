@@ -510,6 +510,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       : {}),
     frozenColumnCount: savedMetricLayout?.frozen_column_count || 0,
     frozenColumnKey: savedMetricLayout?.frozen_column_key,
+    columnWidths: savedMetricLayout?.column_widths,
     freezeMetricIds: Object.fromEntries(
       buildMetricDescriptors(metrics).map(metric => [metric.label, metric.id]),
     ),

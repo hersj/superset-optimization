@@ -103,6 +103,7 @@ interface PivotTableCustomizeProps {
   dimensionLabelOverrides?: Record<string, string>;
   frozenColumnCount?: number;
   frozenColumnKey?: string | null;
+  columnWidths?: Record<string, number>;
   personalSort?: PersonalChartSort | null;
   personalSortEnabled?: boolean;
   personalSortOrder?: PersonalSortOrder;

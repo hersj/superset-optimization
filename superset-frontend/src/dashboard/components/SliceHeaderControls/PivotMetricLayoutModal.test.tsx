@@ -224,3 +224,22 @@ test('a deleted selection cannot preselect its reused slot when reopening', asyn
     expect.any(Object),
   );
 });
+
+test('saving reordered columns retains stable width IDs including hidden columns', async () => {
+  const widths = { '["dimension","date"]': 144, '["metric","sales"]': 92 };
+  const callbacks = setup({
+    initialLayout: { ...layout, column_widths: widths },
+  });
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'Move metric to first' })[1],
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(callbacks.onSaveTemplate).toHaveBeenCalledWith(
+    1,
+    '利润布局',
+    expect.objectContaining({
+      ordered_metric_ids: ['profit', 'sales'],
+      column_widths: widths,
+    }),
+  );
+});

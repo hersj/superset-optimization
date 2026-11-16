@@ -29,3 +29,23 @@ the frozen area to leave a full data column scrollable. The saved boundary is ke
 and is restored as space becomes available on resize.
 The separate `antv_s2_pivot` type remains the basic, independent renderer described
 above.
+
+The compatible renderer selects column headers without changing the active sort;
+use the dashboard sort menu for ascending, descending or default order. Drag a
+column boundary to resize it, or double-click the boundary to fit formatted
+content. Initial widths sample up to 20 rows; double-click checks the whole
+column and totals. Widths are saved by stable column identity in the existing
+personal layout JSON and are retained when saving a template, hiding columns or
+reordering them. Adjusting a width creates a custom layout; it does not overwrite
+a saved template slot. The freeze budget uses these actual widths.
+
+Canvas updates retain the sheet, scroll offsets and expanded tree state. The
+Canvas takes the space remaining after comparison notes and freeze warnings,
+without a second outer scroll area. A custom facet accumulates desktop wheel
+distance once per animation frame rather than dropping earlier events. Mobile
+scrolling uses the SDK's existing touch behavior.
+
+Missing numeric cells display `-` by default. The legacy saved NULL label
+`待更新` also renders as `-`; it does not represent an active refresh. True zero
+values retain their number/currency/percentage formatting. This is presentation
+only: the original NULL and total/ratio aggregation semantics remain intact.
