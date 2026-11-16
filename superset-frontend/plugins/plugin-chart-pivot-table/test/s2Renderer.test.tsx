@@ -150,13 +150,13 @@ test.each(['table', 's2'] as const)(
     );
     const missing = model.pivot.getAggregator(['missing'], ['sales']);
     expect(missing.value()).toBeNull();
-    expect(missing.format(missing.value(), missing)).toBe('待更新');
+    expect(missing.format(missing.value(), missing)).toBe('-');
     const zero = model.pivot.getAggregator(['ready', 'A'], ['sales']);
     expect(zero.value()).toBe(0);
     expect(zero.format(zero.value(), zero)).toBe('0.00');
     expect(model.pivot.getAggregator([], ['sales']).value()).toBe(5);
     expect(model.pivot.getAggregator([], ['finance']).value()).toBe(5);
-    expect(model.exportRows().flat()).toContain('待更新');
+    expect(model.exportRows().flat()).toContain('-');
 
     const allMissing = createS2PivotModel(
       tableProps({
