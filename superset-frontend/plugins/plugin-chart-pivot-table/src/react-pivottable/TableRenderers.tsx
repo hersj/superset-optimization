@@ -1979,6 +1979,7 @@ export class TableRenderer extends Component<
           this.tableRef.current,
           this.props.frozenColumnCount || 0,
           this.props.frozenColumnKey,
+          this.props.scrollContainerRef?.current,
         );
         this.lastFrozenCount = this.props.frozenColumnKey
           ? 1
