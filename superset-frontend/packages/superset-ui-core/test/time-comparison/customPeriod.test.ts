@@ -218,6 +218,35 @@ test('dimension union retains comparison-only rows and NULL rather than zero', (
   ]);
 });
 
+test('monthly date keys stay shared when business groups are missing either period', () => {
+  const rows = mergeCustomPeriodComparisonRows(
+    [
+      { biz_date: '2026-11-01', product: 'both', sales: 29 },
+      { biz_date: '2026-11-01', product: 'current-only', sales: 982 },
+    ],
+    [
+      { biz_date: '2026-07-01', product: 'both', sales: 48 },
+      { biz_date: '2026-07-01', product: 'comparison-only', sales: 38 },
+    ],
+    ['biz_date', 'product'],
+    ['sales'],
+    {
+      currentTimeRange: '2026-11-01 : 2026-12-01',
+      comparisonTimeRange: '2026-07-01 : 2026-08-01',
+    },
+    'P1M',
+    ['biz_date'],
+  );
+  expect(new Set(rows.map(row => row.biz_date))).toEqual(
+    new Set(['第1月 · 当前 2026-11-01 / 对比 2026-07-01']),
+  );
+  expect(rows).toMatchObject([
+    { product: 'both', sales: 29, sales__custom_period: 48 },
+    { product: 'current-only', sales: 982, sales__custom_period: null },
+    { product: 'comparison-only', sales: null, sales__custom_period: 38 },
+  ]);
+});
+
 test('daily alignment preserves period positions, missing days and longer comparison', () => {
   const rows = mergeCustomPeriodComparisonRows(
     [

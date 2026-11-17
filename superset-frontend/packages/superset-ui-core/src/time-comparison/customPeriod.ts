@@ -322,6 +322,7 @@ export function mergeCustomPeriodComparisonRows(
     currentStart.getUTCDate() === comparisonStart.getUTCDate() &&
     currentStart.getUTCFullYear() !== comparisonStart.getUTCFullYear();
   const timeDimensions = new Set(temporalDimensions);
+  const datesByBucket = new Map<string, [unknown, unknown]>();
   const entries = new Map<
     string,
     {
@@ -373,8 +374,11 @@ export function mergeCustomPeriodComparisonRows(
           row[metric] ?? null;
       });
       temporalDimensions.forEach(dim => {
-        const dates = entry!.dates[dim] || [null, null];
+        // Missing business groups must not split a shared temporal bucket.
+        const dateKey = JSON.stringify([dim, keys[dimensions.indexOf(dim)]]);
+        const dates = datesByBucket.get(dateKey) || [null, null];
         dates[side] = row[dim];
+        datesByBucket.set(dateKey, dates);
         entry!.dates[dim] = dates;
       });
     });
