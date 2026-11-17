@@ -36,6 +36,12 @@
         <link rel="preload" as="fetch" crossorigin="anonymous" href="{{ language_pack_url }}">
       {% endif %}
       {% if dashboard_charts_url %}
+        {% for asset in js_preload_manifest(entry) if '/vendors.' in asset %}
+          <link rel="preload" as="script" fetchpriority="high" href="{{ assets_prefix }}{{ asset }}">
+        {% endfor %}
+        {% for asset in js_preload_manifest('dashboard') %}
+          <link rel="preload" as="script" fetchpriority="low" href="{{ assets_prefix }}{{ asset }}">
+        {% endfor %}
         <link rel="preload" as="fetch" crossorigin="anonymous" href="{{ dashboard_charts_url }}">
       {% endif %}
       {% if dashboard_datasets_url %}

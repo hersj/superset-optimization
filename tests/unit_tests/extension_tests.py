@@ -68,3 +68,16 @@ def test_spa_template_includes_css_bundles():
         "spa.html must call css_bundle for the page entry to load "
         "entry-specific extracted CSS in production builds"
     )
+
+
+def test_script_preloads_do_not_consume_script_tags():
+    app = Mock(
+        config={"STATIC_ASSETS_PREFIX": ""}, template_context_processors={None: []}
+    )
+    processor = UIManifestProcessor(APP_DIR)
+    processor.init_app(app)
+    manifest = processor.get_manifest()
+    assert manifest["js_preload_manifest"]("main") == ["/static/dist/main-js.js"]
+    assert manifest["js_manifest"]("main") == ["/static/dist/main-js.js"]
+    assert manifest["js_manifest"]("main") == []
+    assert manifest["js_preload_manifest"]("missing") == []

@@ -16,7 +16,7 @@
 # under the License.
 """Compile only validated original columns and bound category values."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -95,52 +95,67 @@ def _cohort_column_type(sqltype: Any, values: list[Any]) -> Any:
     return sqltype
 
 
-def _monthly_date_cohort(
+def _date_bucket_cohort(
     cols: list[Any], columns: list[Any], values: list[list[Any]]
 ) -> Any:
-    # A month expression paired with a category hides the DATE statistics from
-    # PostgreSQL. Group each month's own categories under its half-open range.
-    if len(cols) == 2 and values:
-        from superset.db_engine_specs.base import TimestampExpression
+    # Raw DATE ranges retain PostgreSQL statistics; tuple IN on DATE_TRUNC can
+    # misestimate thousands of rows as a handful and repeatedly run joined views.
+    units = {
+        "P1D": "day",
+        "P1W": "week",
+        "P1M": "month",
+        "P3M": "quarter",
+        "P1Y": "year",
+    }
+    if len(cols) < 2 or not values:
+        return None
+    from superset.db_engine_specs.base import TimestampExpression
 
-        for axis, original in enumerate(columns):
-            if (
-                not isinstance(original, dict)
-                or original.get("columnType") != "BASE_AXIS"
-                or original.get("timeGrain") != "P1M"
-            ):
-                continue
-            other = 1 - axis
-            bucket = cols[axis]
-            if isinstance(bucket, sa.sql.elements.Label):
-                bucket = bucket.element
-            if not (
-                isinstance(bucket, TimestampExpression)
-                and bucket.name.lower() == "date_trunc('month', {col})"
-                and isinstance(bucket.col.type, sa.Date)
-                and not isinstance(bucket.col.type, sa.DateTime)
-                and all(
-                    type(row[axis]) is date
-                    and row[axis].day == 1
-                    and row[axis].year < 9999
-                    and isinstance(row[other], str)
-                    for row in values
-                )
-            ):
-                continue
-            by_month: dict[date, list[str]] = {}
-            for row in values:
-                by_month.setdefault(row[axis], []).append(row[other])
-            day = sa.type_coerce(bucket.col, _CohortTemporalType(sa.Date()))
-            ranges = []
-            for month, categories in by_month.items():
-                following = date(
-                    month.year + month.month // 12, month.month % 12 + 1, 1
-                )
-                ranges.append(
-                    sa.and_(day >= month, day < following, cols[other].in_(categories))
-                )
-            return sa.or_(*ranges)
+    for axis, original in enumerate(columns):
+        if not isinstance(original, dict) or original.get("columnType") != "BASE_AXIS":
+            continue
+        grain = original.get("timeGrain")
+        if grain not in units:
+            continue
+        others = [i for i in range(len(cols)) if i != axis]
+        bucket = cols[axis]
+        if isinstance(bucket, sa.sql.elements.Label):
+            bucket = bucket.element
+        if not (
+            isinstance(bucket, TimestampExpression)
+            and bucket.name.lower() == f"date_trunc('{units[grain]}', {{col}})"
+            and isinstance(bucket.col.type, sa.Date)
+            and not isinstance(bucket.col.type, sa.DateTime)
+            and all(
+                type(row[axis]) is date
+                and row[axis].year < 9999
+                and (grain not in {"P1M", "P3M", "P1Y"} or row[axis].day == 1)
+                and (grain != "P3M" or row[axis].month in {1, 4, 7, 10})
+                and (grain != "P1Y" or row[axis].month == 1)
+                and (grain != "P1W" or row[axis].weekday() == 0)
+                and all(isinstance(row[i], str) for i in others)
+                for row in values
+            )
+        ):
+            continue
+        by_bucket: dict[date, list[tuple[str, ...]]] = {}
+        for row in values:
+            by_bucket.setdefault(row[axis], []).append(tuple(row[i] for i in others))
+        day = sa.type_coerce(bucket.col, _CohortTemporalType(sa.Date()))
+        ranges = []
+        for start, categories in by_bucket.items():
+            if grain in {"P1D", "P1W"}:
+                following = start + timedelta(days=1 if grain == "P1D" else 7)
+            else:
+                month = start.month - 1 + {"P1M": 1, "P3M": 3, "P1Y": 12}[grain]
+                following = date(start.year + month // 12, month % 12 + 1, 1)
+            category = (
+                cols[others[0]].in_([row[0] for row in categories])
+                if len(others) == 1
+                else sa.tuple_(*(cols[i] for i in others)).in_(categories)
+            )
+            ranges.append(sa.and_(day >= start, day < following, category))
+        return sa.or_(*ranges)
     return None
 
 
@@ -168,9 +183,9 @@ def apply_sort_predicate(
         for row in sort["cohort_values"]
     ]
     if engine == "postgresql":
-        month_predicate = _monthly_date_cohort(cols, columns, values)
-        if month_predicate is not None:
-            return query.where(month_predicate)
+        date_predicate = _date_bucket_cohort(cols, columns, values)
+        if date_predicate is not None:
+            return query.where(date_predicate)
     cols = [
         sa.type_coerce(
             col,

@@ -719,3 +719,49 @@ def test_postgres_month_date_cohort_keeps_pairs_and_exposes_column_ranges():
     assert "lt IS NULL" in with_null
     assert "lt IN (" not in with_null
     assert "biz_day >=" not in compiled({**cohort, "cohort_values": [[None, "B"]]})
+
+
+@pytest.mark.parametrize(
+    "grain,start,end",
+    [
+        ("P1D", "2026-12-31", "2027-01-01"),
+        ("P1W", "2026-12-28", "2027-01-04"),
+        ("P3M", "2026-10-01", "2027-01-01"),
+        ("P1Y", "2026-01-01", "2027-01-01"),
+    ],
+)
+def test_postgres_date_cohort_uses_ranges_without_crossing_category_pairs(
+    grain, start, end
+):
+    from datetime import date
+
+    from sqlalchemy.dialects import postgresql
+
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    day = sa.column("biz_day", sa.Date())
+    bucket = PostgresEngineSpec.get_timestamp_expr(day, None, grain).label("biz_day")
+    shop, lt = sa.column("shop", sa.String()), sa.column("lt", sa.String())
+    cohort = {
+        "cohort_columns": [
+            {"columnType": "BASE_AXIS", "timeGrain": grain, "label": "biz_day"},
+            "shop",
+            "lt",
+        ],
+        "cohort_values": [
+            [date.fromisoformat(start), "S1", "A"],
+            [date.fromisoformat(start), "S2", "B"],
+        ],
+    }
+    statement = str(
+        apply_sort_predicate(
+            sa.select([bucket, shop, lt]),
+            cohort,
+            {"biz_day": bucket, "shop": shop, "lt": lt},
+            engine="postgresql",
+        ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert f"biz_day >= CAST('{start}' AS DATE)" in statement
+    assert f"biz_day < CAST('{end}' AS DATE)" in statement
+    assert "(shop, lt) IN (('S1', 'A'), ('S2', 'B'))" in statement
+    assert "(DATE_TRUNC(" not in statement.split("WHERE")[1]

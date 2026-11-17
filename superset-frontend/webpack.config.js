@@ -120,6 +120,13 @@ const plugins = [
       //   }
       // }
       const entryFiles = {};
+      const dashboard = files.find(
+        file => file.chunk?.name === 'Dashboard',
+      )?.chunk;
+      const dashboardGroup =
+        dashboard &&
+        [...dashboard.groupsIterable].find(group => group.name === 'Dashboard');
+      if (dashboardGroup) entrypoints.dashboard = dashboardGroup.getFiles();
       Object.entries(entrypoints).forEach(([entry, chunks]) => {
         entryFiles[entry] = {
           css: chunks
