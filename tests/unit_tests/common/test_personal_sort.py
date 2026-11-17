@@ -232,8 +232,9 @@ def test_no_sort_preserves_query():
 
 @pytest.mark.parametrize("direction", ["asc", "desc"])
 @pytest.mark.parametrize("row_limit", [2, 3])
+@pytest.mark.parametrize("series_limit", [0, 50])
 def test_name_sorted_pivot_reuses_current_aggregate_and_period_cache(
-    app, monkeypatch, direction, row_limit
+    app, monkeypatch, direction, row_limit, series_limit
 ):
     from flask_caching import Cache
 
@@ -320,6 +321,7 @@ def test_name_sorted_pivot_reuses_current_aggregate_and_period_cache(
             columns=["sku"],
             metrics=["sales"],
             row_limit=row_limit + 1,
+            series_limit=series_limit,
             time_range="2026-10-01 : 2026-11-01",
             extras={"having": "SUM(sales) <> 0"},
             filters=[{"col": "country", "op": "==", "val": "US"}],

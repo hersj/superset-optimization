@@ -321,7 +321,7 @@ def prepare_personal_sort(
         and not source.time_offsets
         and not source.post_processing
         and not source.annotation_layers
-        and not source.series_limit
+        and not (source.series_limit and source.series_columns)
     )
     source.columns = dimensions
     source.metrics = (
