@@ -89,6 +89,8 @@ class QueryContextProcessor:
     ) -> dict[str, Any]:
         """Handles caching around the df payload retrieval"""
         personal_sort_order = prepare_personal_sort(self, query_obj, force_cached)
+        if payload := getattr(query_obj, "_personal_sort_payload", None):
+            return {**payload, "personal_sort_order": personal_sort_order}
         if query_obj:
             # Always validate the query object before generating cache key
             # This ensures sanitize_clause() is called and extras are normalized

@@ -312,8 +312,25 @@ def prepare_personal_sort(
     query._personal_sort_prepared = True
     if not complex_query:
         return None
+    reuse_current_payload = (
+        viz == "pivot_table_v2"
+        and sort["mode"] == "name"
+        and dimensions == source.columns
+        and "columnValues" not in sort
+        and not source.is_timeseries
+        and not source.time_offsets
+        and not source.post_processing
+        and not source.annotation_layers
+        and not source.series_limit
+    )
     source.columns = dimensions
-    source.metrics = [deepcopy(option["metric"])] if sort["mode"] == "metric" else []
+    source.metrics = (
+        source.metrics
+        if reuse_current_payload
+        else [deepcopy(option["metric"])]
+        if sort["mode"] == "metric"
+        else []
+    )
     source.is_timeseries = False
     source.time_offsets = []
     source.post_processing = []
@@ -351,6 +368,11 @@ def prepare_personal_sort(
             .where(frame[names].notna(), None)
             .values.tolist(),
         }
+        # One row per ranking key: the bounded aggregate is also the complete
+        # current-period result. Its normal cache retains filters and RLS.
+        processor._query_context.queries[0]._personal_sort_payload = (
+            result if reuse_current_payload else None
+        )
     order = cache[key]
     query.personal_sort.update(cohort_columns=dimensions, cohort_values=order["values"])
     _remap_period_sort(processor, query, source)

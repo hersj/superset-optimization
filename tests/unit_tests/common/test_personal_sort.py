@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from copy import copy
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pandas as pd
@@ -227,6 +228,142 @@ def test_no_sort_preserves_query():
     )
     assert prepare_personal_sort(processor, query, False) is None
     assert query.to_dict() == baseline
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+@pytest.mark.parametrize("row_limit", [2, 3])
+def test_name_sorted_pivot_reuses_current_aggregate_and_period_cache(
+    app, monkeypatch, direction, row_limit
+):
+    from flask_caching import Cache
+
+    from superset.common.query_context_processor import QueryContextProcessor
+    from superset.common.utils import query_cache_manager
+    from superset.constants import CacheRegion
+    from superset.models.helpers import QueryResult
+
+    cache = Cache(app, config={"CACHE_TYPE": "SimpleCache"})
+    monkeypatch.setitem(query_cache_manager._cache, CacheRegion.DATA, cache)
+    monkeypatch.setitem(app.config, "STORE_CACHE_KEYS_IN_METADATA_DB", False)
+    engine = sa.create_engine("sqlite://")
+    items = sa.Table(
+        "pivot_items",
+        sa.MetaData(),
+        sa.Column("sku", sa.String),
+        sa.Column("period", sa.String),
+        sa.Column("country", sa.String),
+        sa.Column("sales", sa.Integer),
+    )
+    items.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            items.insert(),
+            [
+                {"sku": sku, "period": period, "country": country, "sales": sales}
+                for sku, period, country, sales in [
+                    ("a", "2026-10-01 : 2026-11-01", "US", 10),
+                    ("b", "2026-10-01 : 2026-11-01", "US", -5),
+                    ("c", "2026-10-01 : 2026-11-01", "US", 0),
+                    (None, "2026-10-01 : 2026-11-01", "US", 7),
+                    ("a", "2026-10-01 : 2026-11-01", "CA", 999),
+                    ("a", "2026-07-01 : 2026-08-01", "US", 20),
+                    ("b", "2026-07-01 : 2026-08-01", "US", 0),
+                    ("z", "2026-07-01 : 2026-08-01", "US", 100),
+                ]
+            ],
+        )
+    executions = []
+
+    def execute(query):
+        executions.append(query.to_dict())
+        columns = [items.c[name] for name in query.columns]
+        statement = (
+            sa.select(
+                columns
+                + [sa.func.sum(items.c[name]).label(name) for name in query.metrics]
+            )
+            .where(items.c.period == query.time_range, items.c.country == "US")
+            .group_by(*columns)
+            .having(sa.text(query.extras["having"]))
+        )
+        statement = apply_sort_predicate(statement, query.personal_sort, dict(items.c))
+        for column, ascending in query.orderby:
+            expression = items.c[column]
+            statement = statement.order_by(
+                (expression.asc() if ascending else expression.desc()).nullslast()
+            )
+        with engine.connect() as conn:
+            result = conn.execute(
+                statement.limit(query.row_limit).offset(query.row_offset)
+            )
+            frame = pd.DataFrame(result.fetchall(), columns=result.keys())
+        return QueryResult(
+            df=frame,
+            query=str(statement),
+            duration=timedelta(),
+            applied_filter_columns=["country"],
+        )
+
+    datasource = SimpleNamespace(
+        uid="name-sort-reuse",
+        column_names=["sku", "sales"],
+        get_query_result=execute,
+        _get_temporal_column_for_filter=lambda *_: None,
+        get_time_grain=lambda *_: None,
+    )
+    for force, force_cached, expected_executions in [
+        (False, False, 2),
+        (False, True, 0),
+        (True, False, 2),
+    ]:
+        current = QueryObject(
+            columns=["sku"],
+            metrics=["sales"],
+            row_limit=row_limit + 1,
+            time_range="2026-10-01 : 2026-11-01",
+            extras={"having": "SUM(sales) <> 0"},
+            filters=[{"col": "country", "op": "==", "val": "US"}],
+        )
+        history = copy(current)
+        history.time_range = "2026-07-01 : 2026-08-01"
+        context = SimpleNamespace(
+            datasource=datasource,
+            queries=[current, history],
+            force=force,
+            get_cache_timeout=lambda: 300,
+            form_data={
+                "viz_type": "pivot_table_v2",
+                "groupbyRows": ["sku"],
+                "groupbyColumns": [],
+                "metrics": ["sales"],
+                "row_limit": row_limit,
+                "personal_sort": spec("name", "sku", direction=direction),
+            },
+        )
+        processor = QueryContextProcessor(context)
+        monkeypatch.setattr(
+            processor, "query_cache_key", lambda query: query.cache_key()
+        )
+        before = len(executions)
+        current_payload = processor.get_df_payload(current, force_cached)
+        history_payload = processor.get_df_payload(history, force_cached)
+        expected: dict[str | None, int] = {"a": 10, "b": -5}
+        if row_limit == 3:
+            expected[None] = 7
+        assert dict(current_payload["df"].values) == expected
+        assert dict(history_payload["df"].values) == {"a": 20}
+        expected_order: list[list[str | None]] = (
+            [["a"], ["b"]] if direction == "asc" else [["b"], ["a"]]
+        )
+        if row_limit == 3:
+            expected_order.append([None])
+        assert current_payload["personal_sort_order"]["values"] == expected_order
+        assert history_payload["personal_sort_order"]["values"] == expected_order
+        assert current_payload["applied_filter_columns"] == ["country"]
+        if force_cached:
+            assert current_payload["is_cached"] is True
+            assert history_payload["is_cached"] is True
+        assert len(executions) - before == expected_executions
 
 
 def test_explicit_default_clears_stale_internal_sort():
