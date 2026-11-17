@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { createRef } from 'react';
 import { ChartProps, type QueryFormData } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { supersetTheme } from '@apache-superset/core/theme';
@@ -33,7 +34,10 @@ import AntvS2Chart from '../../plugin-chart-antv-s2/src/AntvS2Chart';
 import PivotTableChart from '../src/PivotTableChart';
 import PivotTable from '../src/react-pivottable/PivotTable';
 import { createS2PivotModel } from '../src/react-pivottable/s2PivotModel';
-import type { TableRendererProps } from '../src/react-pivottable/TableRenderers';
+import {
+  TableRenderer,
+  type TableRendererProps,
+} from '../src/react-pivottable/TableRenderers';
 import { MetricsLayoutEnum, type PivotTableProps } from '../src/types';
 import {
   PIVOT_RATIO_AGGREGATE_FUNCTION,
@@ -484,4 +488,80 @@ test('S2 headers do not sort; resizing and boundary double-click persist stable 
   expect(events.size).toBe(0);
   view.unmount();
   canvas.remove();
+});
+
+test('partial row-header freeze uses HTML and restores S2 export after switching back', () => {
+  const props = tableProps({ pivotRenderer: 's2' });
+  const date = JSON.stringify(['dimension', 'day']);
+  const lt = JSON.stringify(['dimension', 'lt']);
+  const view = render(<S2TableRenderer {...props} frozenColumnKey={date} />);
+  expect(view.container.querySelector('.pvtTable')).not.toBeNull();
+  expect(view.container.querySelector('[data-pivot-s2]')).toBeNull();
+
+  view.rerender(<S2TableRenderer {...props} frozenColumnKey={lt} />);
+  const host = view.container.querySelector('[data-pivot-s2]')!;
+  const detail: { data?: unknown } = {};
+  host.dispatchEvent(new CustomEvent('superset:pivot-export', { detail }));
+  expect(detail.data).toEqual(createS2PivotModel(props).exportRows());
+
+  view.rerender(<S2TableRenderer {...props} frozenColumnKey={date} />);
+  const detached: { data?: unknown } = {};
+  host.dispatchEvent(
+    new CustomEvent('superset:pivot-export', { detail: detached }),
+  );
+  expect(detached.data).toBeUndefined();
+  expect(view.container.querySelector('.pvtTable')).not.toBeNull();
+});
+
+test('HTML sorting survives layout re-transforms but resets for a new query or metric order', () => {
+  const queryData = new ChartProps({ queriesData: [{ data: source }] })
+    .queriesData;
+  const props = tableProps({ queryData });
+  const ref = createRef<TableRenderer>();
+  const view = render(<TableRenderer {...props} ref={ref} />);
+  act(() =>
+    ref.current!.sortRowDimension(
+      0,
+      ref.current!.cachedBasePivotSettings!.rowKeys,
+    ),
+  );
+  const sorted = ref.current!.cachedBasePivotSettings!.rowKeys;
+  expect(ref.current!.state.rowSortingOrder).toEqual(['desc']);
+
+  const resized = tableProps({
+    queryData,
+    data: source.map(row => ({ ...row })),
+    metrics: [...base.metrics],
+    groupbyRows: [...base.groupbyRows],
+    height: 300,
+    width: 500,
+    frozenColumnCount: 2,
+    columnWidths: { [JSON.stringify(['dimension', 'day'])]: 120 },
+  });
+  expect(resized.data).not.toBe(props.data);
+  view.rerender(<TableRenderer {...resized} ref={ref} />);
+  expect(ref.current!.state.activeSortRowDimension).toBe(0);
+  expect(ref.current!.state.rowSortingOrder).toEqual(['desc']);
+  expect(ref.current!.cachedBasePivotSettings!.rowKeys).toEqual(sorted);
+
+  const nextQuery = [...queryData];
+  view.rerender(<TableRenderer {...resized} sortData={nextQuery} ref={ref} />);
+  expect(ref.current!.state.activeSortRowDimension).toBeNull();
+  expect(ref.current!.state.rowSortingOrder).toEqual([]);
+  act(() =>
+    ref.current!.sortData(
+      0,
+      ref.current!.cachedBasePivotSettings!.colKeys,
+      ref.current!.cachedBasePivotSettings!.pivotData,
+      1,
+    ),
+  );
+  expect(ref.current!.state.activeSortColumn).toBe(0);
+  const reordered = tableProps({
+    queryData: nextQuery,
+    metrics: [...base.metrics].reverse(),
+  });
+  view.rerender(<TableRenderer {...reordered} ref={ref} />);
+  expect(ref.current!.state.activeSortColumn).toBeNull();
+  expect(ref.current!.state.sortingOrder).toEqual([]);
 });

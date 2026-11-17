@@ -554,6 +554,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     width,
     height,
     data,
+    queryData: queriesData,
     groupbyRows,
     groupbyColumns,
     metrics: reconciledMetricLayout.visibleMetrics.map(metric => metric.metric),

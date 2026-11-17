@@ -114,6 +114,12 @@ export default function S2TableRenderer(props: TableRendererProps) {
       props.frozenColumnKey,
     ],
   );
+  // S2 freezes row headers as a group; partial row-header freezing uses HTML.
+  const useHtmlRenderer = Boolean(
+    props.allowRenderHtml ||
+    (layout.requestedFrozenCount > 0 &&
+      layout.requestedFrozenCount < props.rows.length),
+  );
   useEffect(() => {
     const node = host.current;
     const listener = (event: Event) => {
@@ -123,7 +129,7 @@ export default function S2TableRenderer(props: TableRendererProps) {
     };
     node?.addEventListener('superset:pivot-export', listener);
     return () => node?.removeEventListener('superset:pivot-export', listener);
-  }, [model]);
+  }, [model, useHtmlRenderer]);
   const onReady = useMemo(
     () => (sheet: PivotSheet) => {
       const onRowClick: EmitterType[S2Event.ROW_CELL_CLICK] = event => {
@@ -242,13 +248,7 @@ export default function S2TableRenderer(props: TableRendererProps) {
       props.freezeMetricIds,
     ],
   );
-  // shortcut: S2 cannot pin a subset of row-header fields or render HTML; retain native rendering for those layouts.
-  if (
-    props.allowRenderHtml ||
-    (layout.requestedFrozenCount > 0 &&
-      layout.requestedFrozenCount < props.rows.length)
-  )
-    return <TableRenderer {...props} />;
+  if (useHtmlRenderer) return <TableRenderer {...props} />;
   return (
     <div
       ref={host}
@@ -262,13 +262,6 @@ export default function S2TableRenderer(props: TableRendererProps) {
       }}
       data-pivot-freeze-columns={JSON.stringify(model.freezeColumns)}
     >
-      {layout.frozenCount < layout.requestedFrozenCount && (
-        <div role="status" style={{ flexShrink: 0 }}>
-          {t('冻结区过宽：当前冻结 %(count)s 列，原设置保留。', {
-            count: layout.frozenCount,
-          })}
-        </div>
-      )}
       <div ref={slot} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         <AntvS2Chart
           width={viewport.width}

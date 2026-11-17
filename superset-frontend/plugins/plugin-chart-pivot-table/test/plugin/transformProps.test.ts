@@ -68,6 +68,7 @@ const chartProps = new ChartProps<QueryFormData>({
 
 test('should transform chart props for viz', () => {
   expect(transformProps(chartProps)).toEqual({
+    queryData: chartProps.queriesData,
     ownState: {},
     personalSort: null,
     personalSortEnabled: false,

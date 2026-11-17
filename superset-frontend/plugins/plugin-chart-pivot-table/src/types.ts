@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  ChartProps,
   QueryFormData,
   PersonalChartSort,
   PersonalSortOrder,
@@ -129,4 +130,5 @@ export type PivotTotals = Pick<
 export type PivotTableProps = PivotTableStylesProps &
   PivotTableCustomizeProps & {
     data: DataRecord[];
+    queryData?: ChartProps['queriesData'];
   };

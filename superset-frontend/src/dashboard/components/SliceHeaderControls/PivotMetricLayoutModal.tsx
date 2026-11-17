@@ -511,11 +511,6 @@ export default function PivotMetricLayoutModal({
         </>
       }
     >
-      <Description>
-        {t(
-          '拖动或使用置顶、上移、下移、置底可调整指标顺序；取消勾选可隐藏指标。修改内容仅是草稿；保存会同步更新已使用该模板的图表；点击使用会记住当前图表的选择，刷新后自动恢复。',
-        )}
-      </Description>
       <label>
         {t('冻结到哪一列')}
         <select
@@ -547,11 +542,6 @@ export default function PivotMetricLayoutModal({
             )}
         </select>
       </label>
-      <Description>
-        {t(
-          '冻结所选列及其左侧可见列；排序和模板切换后跟随该列。隐藏或缺少边界列时不冻结。',
-        )}
-      </Description>
       {!canPersistTemplate && (
         <Description>
           {t(
@@ -562,10 +552,6 @@ export default function PivotMetricLayoutModal({
       <TemplateSection>
         <Description>
           <strong>{t('本看板个人模板库（最多3个）')}</strong>
-          <br />
-          {t(
-            '同看板透视图共用，仅本人可见。保存会同步更新已使用该模板的图表；系统默认和独立自定义布局保持原样。使用和设为默认仅改变当前图表的选择。',
-          )}
         </Description>
         {([1, 2, 3] as const).map(slot => {
           const template = templates.find(item => item.slot === slot);

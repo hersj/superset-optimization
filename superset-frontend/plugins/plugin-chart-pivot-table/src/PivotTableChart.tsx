@@ -285,6 +285,7 @@ export default function PivotTableChart(props: PivotTableProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const {
     data,
+    queryData,
     pivotRenderer,
     height,
     width,
@@ -970,7 +971,6 @@ export default function PivotTableChart(props: PivotTableProps) {
             {customPeriodComparisonLabel && (
               <div>{customPeriodComparisonLabel}</div>
             )}
-            超过行数限制时不计算对比；四类对比值不互相求和。对齐日期仅用于展示，不参与日期筛选或钻取。
           </div>
         )}
         <PivotTable
@@ -999,6 +999,23 @@ export default function PivotTableChart(props: PivotTableProps) {
           freezeMetricIds={freezeMetricIds}
           freezeMetricAxis={METRIC_KEY}
           data={unpivotedData}
+          sortData={queryData || data}
+          sortKey={JSON.stringify([
+            rows,
+            cols,
+            metricNames,
+            rowOrder,
+            colOrder,
+            aggregateFunction,
+            customPeriod,
+            customPeriodTimeGrain,
+            rowTotals,
+            colTotals,
+            rowSubTotals,
+            colSubTotals,
+            rowSubtotalPosition,
+            colSubtotalPosition,
+          ])}
           rows={rows}
           cols={cols}
           aggregatorsFactory={

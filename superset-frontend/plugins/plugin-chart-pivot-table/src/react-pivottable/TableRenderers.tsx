@@ -119,6 +119,8 @@ export interface TableRendererProps {
   scrollContainerRef?: RefObject<HTMLDivElement>;
   viewportHeight?: number;
   viewportWidth?: number;
+  sortData?: object;
+  sortKey?: string;
   cols: string[];
   rows: string[];
   aggregatorName: string;
@@ -145,6 +147,8 @@ export interface TableRendererProps {
 }
 
 interface TableRendererState {
+  sortData?: unknown;
+  sortKey?: string;
   scrollTop: number;
   viewportHeight: number;
   heightVersion: number;
@@ -665,6 +669,25 @@ export class TableRenderer extends Component<
     this.cachedBasePivotSettings = null;
     this.clickHeaderHandler = this.clickHeaderHandler.bind(this);
     this.clickHandler = this.clickHandler.bind(this);
+  }
+
+  static getDerivedStateFromProps(
+    props: TableRendererProps,
+    state: TableRendererState,
+  ): Partial<TableRendererState> | null {
+    // Query identity survives layout-only re-transforms of the unpivoted data.
+    const sortData = props.sortData || props.data;
+    const sortKey =
+      props.sortKey || JSON.stringify([props.rows, props.cols, props.vals]);
+    if (state.sortData === sortData && state.sortKey === sortKey) return null;
+    return {
+      sortData,
+      sortKey,
+      sortingOrder: [],
+      activeSortColumn: null,
+      rowSortingOrder: [],
+      activeSortRowDimension: null,
+    };
   }
 
   applyPersonalSort(rowKeys: string[][], partialOnTop: boolean) {
@@ -2006,14 +2029,15 @@ export class TableRenderer extends Component<
       )
         this.rowHeights.clear();
       this.sortCache.clear();
-      // 新查询属性会生成一套新的行键，渲染前同步清空两类排序状态，
-      // 避免旧图表的列索引或日期方向作用到新结果上。
-      (this.state as TableRendererState).sortingOrder = [];
-      (this.state as TableRendererState).activeSortColumn = null;
-      (this.state as TableRendererState).rowSortingOrder = [];
-      (this.state as TableRendererState).activeSortRowDimension = null;
+      const previous = this.cachedBasePivotSettings;
       this.cachedProps = this.props;
       this.cachedBasePivotSettings = this.getBasePivotSettings();
+      if (
+        previous &&
+        (this.state.activeSortColumn != null ||
+          this.state.activeSortRowDimension != null)
+      )
+        this.cachedBasePivotSettings.rowKeys = previous.rowKeys;
     }
     const basePivotSettings = this.cachedBasePivotSettings!;
     const {
@@ -2082,9 +2106,7 @@ export class TableRenderer extends Component<
     return (
       <Styles isDashboardEditMode={this.isDashboardEditMode()}>
         {this.state.freezeMissing && (
-          <div role="status">
-            {t('冻结边界列已隐藏或不存在，当前图表未冻结。请重新选择冻结列。')}
-          </div>
+          <div role="status">{t('冻结边界不可用，当前未冻结。')}</div>
         )}
         <table
           className="pvtTable"
