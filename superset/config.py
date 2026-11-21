@@ -301,6 +301,10 @@ SQLGLOT_DIALECTS_EXTENSIONS: DialectExtensions | Callable[[], DialectExtensions]
 # The limit of queries fetched for query search
 QUERY_SEARCH_LIMIT = 1000
 
+# Enable personal MCP connection management in the web app and MCP server.
+MCP_SELF_SERVICE_ENABLED = os.getenv("SUPERSET_MCP_SELF_SERVICE_ENABLED") == "1"
+MCP_AUTH_ENABLED = MCP_SELF_SERVICE_ENABLED
+
 # Flask-WTF flag for CSRF
 WTF_CSRF_ENABLED = True
 
