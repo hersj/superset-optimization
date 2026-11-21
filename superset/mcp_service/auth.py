@@ -348,6 +348,7 @@ def _setup_user_context() -> User | None:
             raise
 
     g.user = user
+    g.is_mcp_request = True
     return user
 
 
