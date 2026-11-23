@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import {
   DTTM_ALIAS,
@@ -39,7 +39,14 @@ import { ExtraControls } from '../components/ExtraControls';
 import { useLegendDoubleClick } from '../components/useLegendDoubleClick';
 import LegendSelector from '../components/LegendSelector';
 import { Button, Typography, Popover } from '@superset-ui/core/components';
-import { styled } from '@apache-superset/core/theme';
+import { styled, useTheme } from '@apache-superset/core/theme';
+import { MATRIX_SCROLL_GUTTER } from '../utils/matrixViewport';
+import {
+  applyMonthShareOrder,
+  MatrixMonthHeader,
+  MONTH_HEADER_HEIGHT,
+  MATRIX_MONTH_RIGHT,
+} from './MatrixMonthHeader';
 
 const TIMER_DURATION = 300;
 
@@ -86,10 +93,49 @@ export default function EchartsTimeseries({
   onLegendScroll,
   matrixDimensions,
   matrixTimeGrain,
+  matrixShareMonths,
   skuSelection,
   minCategoryHeight,
 }: TimeseriesChartTransformedProps) {
   const { stack, richTooltip, clickToFocusTooltipSeries } = formData;
+  const theme = useTheme();
+  const [monthSort, setMonthSort] = useState<{
+    key: string;
+    direction: 'asc' | 'desc';
+  }>();
+  const activeMonth = matrixShareMonths?.find(
+    month => month.key === monthSort?.key && month.shares.size,
+  );
+  useEffect(() => {
+    if (monthSort && matrixShareMonths && !activeMonth) setMonthSort(undefined);
+  }, [activeMonth, matrixShareMonths, monthSort]);
+
+  const matrixLeft = Math.min(210, Math.max(72, Math.round(width * 0.24)));
+  const matrixRight = MATRIX_MONTH_RIGHT + MATRIX_SCROLL_GUTTER;
+  const matrixWidth = matrixShareMonths
+    ? Math.max(width, matrixLeft + matrixRight + matrixShareMonths.length * 92)
+    : width;
+  const monthOptions = useMemo(
+    () =>
+      matrixShareMonths
+        ? applyMonthShareOrder(
+            echartOptions,
+            matrixShareMonths,
+            activeMonth,
+            monthSort?.direction,
+            matrixLeft,
+            theme.colorPrimaryBg,
+          )
+        : echartOptions,
+    [
+      echartOptions,
+      matrixShareMonths,
+      activeMonth,
+      monthSort?.direction,
+      matrixLeft,
+      theme.colorPrimaryBg,
+    ],
+  );
   const dataZoomStorageKey =
     (matrixDimensions ||
       ((minCategoryHeight || skuSelection) &&
@@ -500,6 +546,28 @@ export default function EchartsTimeseries({
       legendSelection[name] !== false,
   );
 
+  const chart = (
+    <Echart
+      ref={echartRef}
+      refs={refs}
+      height={
+        height -
+        extraControlHeight -
+        (matrixShareMonths ? MONTH_HEADER_HEIGHT : 0) -
+        (matrixWidth > width ? MATRIX_SCROLL_GUTTER : 0)
+      }
+      width={matrixWidth}
+      echartOptions={monthOptions}
+      eventHandlers={eventHandlers}
+      zrEventHandlers={zrEventHandlers}
+      selectedValues={selectedValues}
+      vizType={formData.vizType}
+      dataZoomStorageKey={activeMonth ? undefined : dataZoomStorageKey}
+      minCategoryHeight={minCategoryHeight}
+      comparisonGroups={comparisonGroups ?? legendGroups}
+    />
+  );
+
   return (
     <>
       <div
@@ -634,6 +702,15 @@ export default function EchartsTimeseries({
             </Button>
           </Popover>
         )}
+        {activeMonth && (
+          <Button
+            buttonStyle="link"
+            buttonSize="small"
+            onClick={() => setMonthSort(undefined)}
+          >
+            {t('恢复默认排序')}
+          </Button>
+        )}
         <ExtraControls formData={formData} setControlValue={setControlValue} />
         {skuDetail && (
           <SkuDetail aria-label={t('SKU完整名称')}>
@@ -644,20 +721,30 @@ export default function EchartsTimeseries({
           </SkuDetail>
         )}
       </div>
-      <Echart
-        ref={echartRef}
-        refs={refs}
-        height={height - extraControlHeight}
-        width={width}
-        echartOptions={echartOptions}
-        eventHandlers={eventHandlers}
-        zrEventHandlers={zrEventHandlers}
-        selectedValues={selectedValues}
-        vizType={formData.vizType}
-        dataZoomStorageKey={dataZoomStorageKey}
-        minCategoryHeight={minCategoryHeight}
-        comparisonGroups={comparisonGroups ?? legendGroups}
-      />
+      {matrixShareMonths ? (
+        <div style={{ overflowX: 'auto', width }}>
+          <MatrixMonthHeader
+            months={matrixShareMonths}
+            activeMonth={activeMonth}
+            direction={monthSort?.direction}
+            left={matrixLeft}
+            right={matrixRight}
+            width={matrixWidth}
+            onSort={key =>
+              setMonthSort(current => ({
+                key,
+                direction:
+                  current?.key === key && current.direction === 'desc'
+                    ? 'asc'
+                    : 'desc',
+              }))
+            }
+          />
+          {chart}
+        </div>
+      ) : (
+        chart
+      )}
     </>
   );
 }

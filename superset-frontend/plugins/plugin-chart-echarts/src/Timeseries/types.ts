@@ -133,7 +133,14 @@ export type TimeseriesChartTransformedProps =
       onTooltipSeriesClick: (series: string) => void;
       matrixDimensions?: [QueryFormColumn, QueryFormColumn];
       matrixTimeGrain?: TimeGranularity;
+      matrixShareMonths?: MatrixShareMonth[];
     };
+
+export interface MatrixShareMonth {
+  key: string;
+  label: string;
+  shares: ReadonlyMap<number, number>;
+}
 
 export interface MatrixBarDatum {
   value: [number, number, number];

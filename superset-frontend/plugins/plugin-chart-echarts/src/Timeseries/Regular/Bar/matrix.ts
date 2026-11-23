@@ -36,6 +36,7 @@ import {
   ensureIsArray,
   getColumnLabel,
   getMetricLabel,
+  getPersonalSortMetricId,
   getNumberFormatter,
   getValueFormatter,
   getXAxisColumn,
@@ -169,6 +170,7 @@ export function transformBarMatrix(
       name,
       domainKey,
       comparison: Boolean(offset),
+      metric,
       points,
       formatter,
     };
@@ -348,8 +350,36 @@ export function transformBarMatrix(
         ? base.xValueFormatter(Number(value))
         : String(value)
       : label(value);
+  // Chart 726 ranks only the current market share series, regardless of the other visible indicators.
+  const shareMonths =
+    chartProps.rawFormData.slice_id === 726 &&
+    base.xAxis.type === AxisType.Time &&
+    formData.timeGrainSqla === 'P1M'
+      ? xValues.map(value => ({
+          key: String(value),
+          label: xLabel(value),
+          shares: new Map<number, number>(),
+        }))
+      : undefined;
+  if (shareMonths) {
+    for (const entry of entries) {
+      if (
+        !entry.comparison &&
+        getPersonalSortMetricId(entry.metric) ===
+          'metric_brand_share_726_20261020'
+      ) {
+        entry.points.forEach(({ value: [x, y, share] }) =>
+          shareMonths[x].shares.set(y, share),
+        );
+      }
+    }
+  }
+
   return {
     ...base,
+    matrixShareMonths: shareMonths?.some(month => month.shares.size)
+      ? shareMonths
+      : undefined,
     formData: {
       ...base.formData,
       orientation: formData.orientation,

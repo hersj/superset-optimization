@@ -31,6 +31,7 @@ import {
 import { GenericDataType } from '@apache-superset/core/common';
 import { barTransformProps } from '../../../src/Timeseries/Regular/Bar';
 import { buildBarQuery } from '../../../src/Timeseries/Regular/Bar/matrix';
+import { applyMonthShareOrder } from '../../../src/Timeseries/MatrixMonthHeader';
 import buildQuery from '../../../src/Timeseries/buildQuery';
 import { DEFAULT_FORM_DATA } from '../../../src/Timeseries/constants';
 import {
@@ -535,4 +536,54 @@ test('personal matrix ranking is shared across months and remaps every cell', ()
       { value: [1, 1, 200], dimensionValues: ['Oct', 'A'] },
     ]),
   );
+});
+
+test('month share sorting moves every matrix cell with its competitor while keeping missing shares last', () => {
+  const result = barTransformProps(
+    props({}, [
+      { month: 'Sep', 'sales, A': 0, 'sales, B': null },
+      { month: 'Oct', 'sales, A': 80, 'sales, B': 40 },
+    ]),
+  );
+  const option = result.echartOptions;
+  const labels: string[] = option.yAxis.data;
+  const a = labels.indexOf('A');
+  const b = labels.indexOf('B');
+  const months = [
+    { key: 'Sep', label: 'Sep', shares: new Map([[a, 0]]) },
+    {
+      key: 'Oct',
+      label: 'Oct',
+      shares: new Map([
+        [a, 80],
+        [b, 40],
+      ]),
+    },
+  ];
+  const ordered = applyMonthShareOrder(
+    option,
+    months,
+    months[1],
+    'asc',
+    160,
+    '#eef',
+  );
+  expect(ordered.yAxis.data).toEqual(['B', 'A']);
+  expect(ordered.xAxis.data).toEqual(option.xAxis.data);
+  for (const entry of ordered.series) {
+    for (const point of entry.data as MatrixBarDatum[]) {
+      expect(ordered.yAxis.data[point.value[1]]).toBe(point.dimensionValues[1]);
+    }
+  }
+  for (const direction of ['asc', 'desc'] as const) {
+    expect(
+      applyMonthShareOrder(option, months, months[0], direction, 160, '#eef')
+        .yAxis.data,
+    ).toEqual(['A', 'B']);
+  }
+  expect(
+    applyMonthShareOrder(option, months, undefined, undefined, 160, '#eef')
+      .series,
+  ).toBe(option.series);
+  expect(result.matrixShareMonths).toBeUndefined();
 });

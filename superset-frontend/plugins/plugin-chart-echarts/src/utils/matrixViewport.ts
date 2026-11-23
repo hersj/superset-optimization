@@ -200,3 +200,5 @@ export function restoreSkuScroll(
   }
   return Math.max(0, Math.min(target, height - viewportHeight));
 }
+
+export const MATRIX_SCROLL_GUTTER = 16;

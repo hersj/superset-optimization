@@ -80,6 +80,7 @@ import {
   restoreSkuScroll,
   persistMatrixViewport,
   restoreMatrixViewport,
+  MATRIX_SCROLL_GUTTER,
 } from '../utils/matrixViewport';
 
 // Define this interface here to avoid creating a dependency back to superset-frontend,
@@ -167,7 +168,9 @@ function Echart(
   const chartHeight = minCategoryHeight
     ? Math.max(height, contentHeight)
     : height;
-  const chartWidth = minCategoryHeight ? Math.max(1, width - 16) : width;
+  const chartWidth = minCategoryHeight
+    ? Math.max(1, width - MATRIX_SCROLL_GUTTER)
+    : width;
   if (refs) {
     // eslint-disable-next-line no-param-reassign
     refs.divRef = divRef;
