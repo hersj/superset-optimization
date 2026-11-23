@@ -103,6 +103,7 @@ export function getCustomPeriodComparison(
 
 export function formatCustomPeriodComparisonLabel(
   period: CustomPeriodComparison,
+  { compact = false }: { compact?: boolean } = {},
 ): string {
   const format = (range: string) => {
     const [start, end] = bounds(range);
@@ -111,7 +112,9 @@ export function formatCustomPeriodComparisonLabel(
   const unequal =
     getPeriodDayCount(period.currentTimeRange) !==
     getPeriodDayCount(period.comparisonTimeRange);
-  return `当前：${format(period.currentTimeRange)}；对比：${format(period.comparisonTimeRange)}；按完整期间总量比较${unequal ? '（期间长度不同，总量变化受天数影响）' : ''}`;
+  const ranges = `当前：${format(period.currentTimeRange)}；对比：${format(period.comparisonTimeRange)}`;
+  if (compact) return unequal ? `${ranges} · 天数不同` : ranges;
+  return `${ranges}；按完整期间总量比较${unequal ? '（期间长度不同，总量变化受天数影响）' : ''}`;
 }
 
 export function buildCustomPeriodComparisonQuery(

@@ -39,6 +39,7 @@ import type { SelectFilterMatchMode } from '../../utils';
 import type { SelectValue } from './types';
 
 type Option = { value: string | number | null; label: ReactNode };
+const MAX_LIST_HEIGHT = 252;
 type OptionRows = {
   options: Option[];
   selected: Set<Option['value']>;
@@ -144,22 +145,53 @@ const Options = styled.div`
   .match-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
     flex-wrap: wrap;
-    padding-block: 4px;
+    gap: 4px;
+    padding: 3px 5px 6px;
+    border-bottom: 1px solid ${({ theme }) => theme.colorBorderSecondary};
   }
-  .match-actions span {
-    margin-left: auto;
+  .match-count {
+    margin-inline-start: auto;
+    padding-inline: 6px;
     white-space: nowrap;
+    color: ${({ theme }) => theme.colorTextSecondary};
+    font-size: ${({ theme }) => theme.fontSizeSM}px;
+    font-variant-numeric: tabular-nums;
   }
   .match-options {
-    max-height: 280px;
+    max-height: ${MAX_LIST_HEIGHT}px;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-inline: 3px;
+    margin-top: 4px;
+  }
+  .match-options [role='status'] {
+    color: ${({ theme }) => theme.colorTextSecondary};
+    padding: 8px;
   }
   .match-option {
+    box-sizing: border-box;
     display: flex;
-    padding: 6px 0;
+    align-items: center;
+    min-height: 34px;
+    width: 100%;
+    margin-inline-start: 0;
+    padding: 6px 8px;
     overflow-wrap: anywhere;
+    border-radius: ${({ theme }) => theme.borderRadiusSM}px;
+  }
+  .match-option:not(.ant-checkbox-wrapper-disabled):hover {
+    background: ${({ theme }) => theme.colorFillQuaternary};
+  }
+  .match-option.ant-checkbox-wrapper-checked,
+  .match-option.ant-checkbox-wrapper-checked:not(
+      .ant-checkbox-wrapper-disabled
+    ):hover {
+    background: ${({ theme }) => theme.colorPrimaryBg};
+  }
+  .match-option:has(input:focus-visible) {
+    outline: 2px solid ${({ theme }) => theme.colorPrimary};
+    outline-offset: -2px;
   }
 `;
 
@@ -187,26 +219,36 @@ export default function InlineMatchSelect({
   const [isComposing, setIsComposing] = useState(false);
   const [open, setOpen] = useState(false);
   const [popupWidth, setPopupWidth] = useState(220);
+  const [pinnedOnOpen, setPinnedOnOpen] = useState(
+    () => new Set<Option['value']>(),
+  );
   const selected = value ?? [];
   const selectedSet = useMemo(() => new Set(value ?? []), [value]);
-  const visible = useMemo(
+  const displayOptions = useMemo(
     () =>
-      options
-        .filter(option =>
-          String(option.label ?? option.value ?? '')
-            .toLocaleLowerCase()
-            .includes(keyword.trim().toLocaleLowerCase()),
-        )
-        .sort(
-          (a, b) =>
-            Number(selectedSet.has(b.value)) - Number(selectedSet.has(a.value)),
-        ),
-    [options, keyword, selectedSet],
+      options.map(option =>
+        option.value === '' ? { ...option, label: t('空字符串') } : option,
+      ),
+    [options],
   );
+  const visible = useMemo(() => {
+    const search = keyword.trim().toLocaleLowerCase();
+    const matches = displayOptions.filter(option =>
+      String(option.label ?? option.value ?? '')
+        .toLocaleLowerCase()
+        .includes(search),
+    );
+    if (!pinnedOnOpen.size) return matches;
+    return [
+      ...matches.filter(option => pinnedOnOpen.has(option.value)),
+      ...matches.filter(option => !pinnedOnOpen.has(option.value)),
+    ];
+  }, [displayOptions, keyword, pinnedOnOpen]);
   const visibleSet = useMemo(
     () => new Set(visible.map(option => option.value)),
     [visible],
   );
+  const scrollContainer = useRef<HTMLDivElement>(null);
   const list = useRef<VariableSizeList>(null);
   const heights = useRef(new Map<number, number>());
   const measure = useCallback((index: number, height: number) => {
@@ -219,17 +261,23 @@ export default function InlineMatchSelect({
     heights.current.clear();
     list.current?.resetAfterIndex(0);
   }, [visible, popupWidth]);
-  useEffect(() => list.current?.scrollTo(0), [keyword]);
+  useEffect(() => {
+    if (!open) return;
+    list.current?.scrollTo(0);
+    if (scrollContainer.current) scrollContainer.current.scrollTop = 0;
+  }, [open, keyword]);
   const busy = loading || isComposing;
   const active = (next: boolean) => {
     setOpen(next);
-    if (next)
+    if (next) {
+      setPinnedOnOpen(selectedSet);
       setPopupWidth(
         Math.max(
           180,
           (field.current?.getBoundingClientRect().width ?? 244) - 24,
         ),
       );
+    }
     onActiveChange(next);
   };
   const change = (next: SelectValue) => onChange(next?.length ? next : null);
@@ -242,7 +290,7 @@ export default function InlineMatchSelect({
         : selected.filter(value => value !== option.value),
     );
     if (!multiple) active(false);
-    else field.current?.querySelector('input')?.focus();
+    else field.current?.querySelector('input')?.focus({ preventScroll: true });
   };
   const selectedVisible = visible.filter(option =>
     selectedSet.has(option.value),
@@ -288,7 +336,7 @@ export default function InlineMatchSelect({
         aria-label={`${t('搜索选项')}：${column}`}
         mode={multiple ? 'multiple' : undefined}
         value={multiple ? selected : selected[0]}
-        options={options}
+        options={displayOptions}
         disabled={disabled}
         showSearch
         showAction={['focus']}
@@ -373,18 +421,18 @@ export default function InlineMatchSelect({
                 >
                   {t('取消全选')}
                 </Button>
-                <span>
+                <span className="match-count" aria-live="polite">
                   {selectedVisible.length}/{visible.length}
                 </span>
               </div>
             )}
-            <div className="match-options">
+            <div className="match-options" ref={scrollContainer}>
               {busy ? (
                 <div role="status">{t('正在加载…')}</div>
               ) : visible.length > 100 ? (
                 <VariableSizeList<OptionRows>
                   ref={list}
-                  height={280}
+                  height={MAX_LIST_HEIGHT}
                   width="100%"
                   itemCount={visible.length}
                   itemSize={index => heights.current.get(index) ?? 36}
@@ -398,6 +446,7 @@ export default function InlineMatchSelect({
                   itemKey={(index, data) =>
                     JSON.stringify(data.options[index].value)
                   }
+                  style={{ overscrollBehavior: 'contain' }}
                   overscanCount={4}
                 >
                   {OptionRow}

@@ -540,8 +540,10 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
           customPeriod: period,
           customPeriodTimeGrain: granularity,
           periodAggregation,
-          customPeriodComparisonLabel:
-            formatCustomPeriodComparisonLabel(period),
+          customPeriodComparisonLabel: formatCustomPeriodComparisonLabel(
+            period,
+            { compact: true },
+          ),
           customPeriodTemporalDimensions: temporalDimensions,
         }
       : {}),

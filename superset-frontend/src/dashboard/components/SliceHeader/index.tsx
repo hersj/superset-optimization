@@ -31,6 +31,7 @@ import {
   QueryData,
   PersonalChartSort,
   QueryFormData,
+  QueryFormMetric,
   DataRecord,
 } from '@superset-ui/core';
 import ChartSortControl from './ChartSortControl';
@@ -63,6 +64,7 @@ type SliceHeaderProps = SliceHeaderControlsProps & {
   pivotTotals?: PivotTotals;
   onPivotTotalsChange?: (totals: PivotTotals) => void;
   personalSort?: PersonalChartSort | null;
+  pivotSortMetrics?: QueryFormMetric[];
   sortData?: DataRecord[];
   onSortChange?: (sort: PersonalChartSort | null) => void;
   isSortDisabled?: boolean;
@@ -209,6 +211,7 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
       onDeletePersonalChartTemplate,
       isSavingPersonalChartLayout,
       personalSort,
+      pivotSortMetrics,
       sortData,
       onSortChange,
       isSortDisabled,
@@ -388,6 +391,7 @@ const SliceHeader = forwardRef<HTMLDivElement, SliceHeaderProps>(
               {!uiConfig.hideChartControls && onSortChange && (
                 <ChartSortControl
                   value={personalSort}
+                  pivotSortMetrics={pivotSortMetrics}
                   formData={formData as QueryFormData}
                   data={sortData}
                   onChange={onSortChange}

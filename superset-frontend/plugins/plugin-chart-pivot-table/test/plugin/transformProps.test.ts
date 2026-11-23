@@ -779,8 +779,9 @@ test('custom period merges both result sets and preserves metric layout identity
   });
   const transformed = transformProps(props);
   expect(transformed.customPeriodComparison).toBe(true);
-  expect(transformed.customPeriodComparisonLabel).toContain('2026-10-01');
-  expect(transformed.customPeriodComparisonLabel).toContain('2026-08-05');
+  expect(transformed.customPeriodComparisonLabel).toBe(
+    '当前：2026-10-01 ～ 2026-10-02，2 天；对比：2026-08-05 ～ 2026-08-06，2 天',
+  );
   expect(transformed.metrics).toEqual(['sales']);
   expect(transformed.data).toHaveLength(2);
   expect(transformed.data[0].sales__custom_period).toBe(10);

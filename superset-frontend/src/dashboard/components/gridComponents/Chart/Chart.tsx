@@ -996,6 +996,22 @@ const Chart = (props: ChartProps) => {
     [pivotFormData.metrics, pivotFormData.pivot_default_hidden_metric_ids],
   );
 
+  const activePivotLayout =
+    personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
+  const pivotSortMetrics = useMemo(
+    () =>
+      slice.viz_type === 'pivot_table_v2'
+        ? reconcileMetricLayout(
+            buildMetricDescriptors(
+              (pivotFormData.metrics || []) as QueryFormMetric[],
+            ),
+            activePivotLayout,
+            { includeMissingMetricsVisible: true },
+          ).visibleMetrics.map(({ metric }) => metric)
+        : undefined,
+    [activePivotLayout, pivotFormData.metrics, slice.viz_type],
+  );
+
   const chartOwnState = useMemo(() => {
     const baseOwnState =
       (dataMask[props.id]?.ownState as JsonObject) || EMPTY_OBJECT;
@@ -1016,22 +1032,18 @@ const Chart = (props: ChartProps) => {
       slice.viz_type === 'pivot_table_v2'
         ? { ...ownStateWithChartState, pivot_table_totals: pivotTotals }
         : ownStateWithChartState;
-    const activeLayout =
-      personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
-    return activeLayout && slice.viz_type === 'pivot_table_v2'
+    return slice.viz_type === 'pivot_table_v2'
       ? {
           ...ownStateWithTotals,
-          pivot_table_metric_layout: activeLayout,
+          pivot_table_metric_layout: activePivotLayout,
           pivot_table_metric_layout_scope: 'dashboard',
         }
       : ownStateWithTotals;
   }, [
+    activePivotLayout,
     chartState,
     dataMask,
-    dashboardPivotLayout,
     formData,
-    personalChartLayout,
-    systemDefaultLayout,
     pivotTotals,
     props.id,
     slice.viz_type,
@@ -1415,6 +1427,7 @@ const Chart = (props: ChartProps) => {
         chartHolderRef={props.chartHolderRef}
         defaultRowLimit={Number(chart?.form_data?.row_limit ?? 10000)}
         personalSort={personalSort}
+        pivotSortMetrics={pivotSortMetrics}
         sortData={
           (queriesResponse?.flatMap(
             (response: { data?: DataRecord[] }) => response.data ?? [],
@@ -1437,9 +1450,7 @@ const Chart = (props: ChartProps) => {
             : undefined
         }
         isRowLimitDisabled={chartRowLimits == null || isSavingRowLimit}
-        personalChartLayout={
-          personalChartLayout || dashboardPivotLayout || systemDefaultLayout
-        }
+        personalChartLayout={activePivotLayout}
         legacyChartTemplates={legacyChartTemplates}
         personalChartTemplates={personalChartTemplates}
         personalChartTemplateActiveSlot={

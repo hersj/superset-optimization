@@ -342,3 +342,39 @@ test('direct field keeps native focus and options open after multiple choice', a
   fireEvent.change(input, { target: { value: '华南-UK' } });
   expect(searched).toHaveBeenLastCalledWith('华南-UK', true);
 });
+
+test('keeps rows fixed until reopening, then puts selected options first', async () => {
+  const { panel } = await open();
+  const choices = within(panel).getAllByRole('checkbox');
+  const last = within(panel).getByRole('checkbox', { name: '华南-UK' });
+  await userEvent.click(last);
+  expect(last).toBeChecked();
+  expect(within(panel).getAllByRole('checkbox')).toEqual(choices);
+  expect(
+    screen.getByRole('combobox', { name: '搜索选项：shop' }),
+  ).toHaveAttribute('aria-expanded', 'true');
+  await userEvent.click(last);
+  expect(last).not.toBeChecked();
+  expect(within(panel).getAllByRole('checkbox')).toEqual(choices);
+
+  await userEvent.click(last);
+  await userEvent.click(document.body);
+  const field = screen.getByRole('combobox', { name: '搜索选项：shop' });
+  await waitFor(() => expect(field).toHaveAttribute('aria-expanded', 'false'));
+  await userEvent.click(field);
+  const reopened = await screen.findByLabelText('匹配选项：shop');
+  const pinned = within(reopened).getAllByRole('checkbox');
+  expect(pinned[0]).toHaveAccessibleName('华南-UK');
+  expect(pinned[0]).toBeChecked();
+
+  await userEvent.click(pinned[0]);
+  expect(within(reopened).getAllByRole('checkbox')).toEqual(pinned);
+  await userEvent.click(document.body);
+  await waitFor(() => expect(field).toHaveAttribute('aria-expanded', 'false'));
+  await userEvent.click(field);
+  expect(
+    within(await screen.findByLabelText('匹配选项：shop')).getAllByRole(
+      'checkbox',
+    )[0],
+  ).toHaveAccessibleName('华南-US');
+});

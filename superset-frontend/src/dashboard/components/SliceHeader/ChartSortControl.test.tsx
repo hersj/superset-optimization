@@ -23,6 +23,7 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import ChartSortControl, { getSortCategoryValues } from './ChartSortControl';
 const formData = {
@@ -45,7 +46,7 @@ test('changes order immediately and restores the chart default', async () => {
     />,
   );
   await userEvent.click(screen.getByRole('button', { name: '排序：sales' }));
-  await userEvent.click(screen.getByText('↑ 升序'));
+  await userEvent.click(screen.getByRole('radio', { name: '升序' }));
   expect(onChange).toHaveBeenLastCalledWith({
     mode: 'metric',
     field: 'sales',
@@ -108,4 +109,46 @@ test('controlled custom mode renders real drag handles and reorders immediately'
   await userEvent.click(screen.getByRole('button', { name: '上移 SKU-b' }));
   expect(screen.getByRole('button', { name: '上移 SKU-b' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '下移 SKU-a' })).toBeDisabled();
+});
+
+test('keeps sort metrics in visible template order before and after a template change', async () => {
+  const onChange = jest.fn();
+  const element = (pivotSortMetrics: string[]) => (
+    <ChartSortControl
+      formData={{
+        ...formData,
+        viz_type: 'pivot_table_v2',
+        metrics: ['毛利润', '配送销售额', '订购销售额', '采购成本'],
+        groupbyRows: ['LT'],
+      }}
+      value={{ mode: 'metric', field: '毛利润', direction: 'desc' }}
+      pivotSortMetrics={pivotSortMetrics}
+      onChange={onChange}
+    />
+  );
+  const { rerender } = render(element(['订购销售额', '配送销售额', '毛利润']));
+  await userEvent.click(screen.getByRole('button', { name: '排序：毛利润' }));
+  const metrics = screen.getByRole('radiogroup', { name: '排序指标' });
+  const labels = () =>
+    within(metrics)
+      .getAllByRole('radio')
+      .map(radio => radio.closest('label')?.textContent);
+  expect(labels()).toEqual(['订购销售额', '配送销售额', '毛利润']);
+  expect(within(metrics).getByRole('radio', { name: '毛利润' })).toBeChecked();
+
+  rerender(element(['配送销售额', '订购销售额']));
+  expect(labels()).toEqual(['配送销售额', '订购销售额']);
+  await userEvent.type(
+    screen.getByRole('textbox', { name: '搜索指标' }),
+    '销售额',
+  );
+  expect(labels()).toEqual(['配送销售额', '订购销售额']);
+  await userEvent.click(
+    within(metrics).getByRole('radio', { name: '订购销售额' }),
+  );
+  expect(onChange).toHaveBeenLastCalledWith({
+    mode: 'metric',
+    field: '订购销售额',
+    direction: 'desc',
+  });
 });
