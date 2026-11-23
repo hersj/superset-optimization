@@ -81,6 +81,11 @@ export function transformBarMatrix(
   const yLabel = getColumnLabel(yColumn);
   const xColumn = getXAxisColumn(chartProps.rawFormData)!;
   const { metrics } = formData;
+  const showMonthShareSort =
+    chartProps.rawFormData.slice_id === 726 &&
+    yLabel === 'competitor' &&
+    base.xAxis.type === AxisType.Time &&
+    formData.timeGrainSqla === 'P1M';
   const offsets = ensureIsArray(
     chartProps.rawFormData.extra_form_data?.time_compare ??
       chartProps.rawFormData.time_compare,
@@ -229,10 +234,11 @@ export function transformBarMatrix(
           18,
           (horizontal ? slotHeight : slotWidth) * 0.7,
         );
+        const labelWidth = showMonthShareSort
+          ? Math.min(66, slotWidth * 0.6)
+          : Math.min(56, slotWidth * 0.35);
         const barLength =
-          horizontal && formData.showValue
-            ? slotWidth - Math.min(56, slotWidth * 0.35)
-            : slotWidth;
+          horizontal && formData.showValue ? slotWidth - labelWidth : slotWidth;
         const zero = horizontal
           ? x + (-lower / divisor) * barLength
           : y + (upper / divisor) * slotHeight;
@@ -309,9 +315,7 @@ export function transformBarMatrix(
                       verticalAlign: horizontal
                         ? ('middle' as const)
                         : ('top' as const),
-                      width: horizontal
-                        ? Math.min(56, slotWidth * 0.35) - 2
-                        : slotWidth - 4,
+                      width: horizontal ? labelWidth - 2 : slotWidth - 4,
                       overflow: 'truncate' as const,
                     },
                   },
@@ -351,17 +355,13 @@ export function transformBarMatrix(
         : String(value)
       : label(value);
   // Chart 726 ranks only the current market share series, regardless of the other visible indicators.
-  const shareMonths =
-    chartProps.rawFormData.slice_id === 726 &&
-    yLabel === 'competitor' &&
-    base.xAxis.type === AxisType.Time &&
-    formData.timeGrainSqla === 'P1M'
-      ? xValues.map(value => ({
-          key: String(value),
-          label: xLabel(value),
-          shares: new Map<number, number>(),
-        }))
-      : undefined;
+  const shareMonths = showMonthShareSort
+    ? xValues.map(value => ({
+        key: String(value),
+        label: xLabel(value),
+        shares: new Map<number, number>(),
+      }))
+    : undefined;
   if (shareMonths) {
     for (const entry of entries) {
       if (
