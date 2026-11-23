@@ -353,6 +353,7 @@ export function transformBarMatrix(
   // Chart 726 ranks only the current market share series, regardless of the other visible indicators.
   const shareMonths =
     chartProps.rawFormData.slice_id === 726 &&
+    yLabel === 'competitor' &&
     base.xAxis.type === AxisType.Time &&
     formData.timeGrainSqla === 'P1M'
       ? xValues.map(value => ({

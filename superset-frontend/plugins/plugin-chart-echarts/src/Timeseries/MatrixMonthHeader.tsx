@@ -19,7 +19,11 @@
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components';
-import type { CustomSeriesOption } from 'echarts';
+import type {
+  CustomSeriesOption,
+  XAXisComponentOption,
+  YAXisComponentOption,
+} from 'echarts';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { MatrixBarDatum, MatrixShareMonth } from './types';
 
@@ -150,6 +154,12 @@ export function MatrixMonthHeader({
   );
 }
 
+type MatrixChartOptions = EChartsCoreOption & {
+  xAxis: Omit<XAXisComponentOption, 'data'> & { data: string[] };
+  yAxis: Omit<YAXisComponentOption, 'data'> & { data: string[] };
+  series: (Omit<CustomSeriesOption, 'data'> & { data: MatrixBarDatum[] })[];
+};
+
 export function applyMonthShareOrder(
   options: EChartsCoreOption,
   months: MatrixShareMonth[],
@@ -157,9 +167,11 @@ export function applyMonthShareOrder(
   direction: 'asc' | 'desc' | undefined,
   left: number,
   highlight: string,
-): EChartsCoreOption {
-  const yLabels: string[] = options.yAxis.data;
-  const series = options.series as CustomSeriesOption[];
+): MatrixChartOptions {
+  // The matrix transform emits a single category axis per dimension.
+  const matrix = options as MatrixChartOptions;
+  const yLabels = matrix.yAxis.data;
+  const { series } = matrix;
   const positions = yLabels.map((_, index) => index);
 
   if (month) {
@@ -178,7 +190,7 @@ export function applyMonthShareOrder(
   );
 
   return {
-    ...options,
+    ...matrix,
     // The month controls and the canvas use the same fixed grid insets.
     grid: {
       top: 0,
@@ -188,7 +200,7 @@ export function applyMonthShareOrder(
       containLabel: false,
     },
     xAxis: {
-      ...options.xAxis,
+      ...matrix.xAxis,
       name: '',
       axisLabel: { show: false },
       splitArea: {
@@ -201,11 +213,11 @@ export function applyMonthShareOrder(
       },
     },
     yAxis: {
-      ...options.yAxis,
+      ...matrix.yAxis,
       name: '',
       data: positions.map(index => yLabels[index]),
       axisLabel: {
-        ...options.yAxis.axisLabel,
+        ...matrix.yAxis.axisLabel,
         width: left - 16,
       },
     },
@@ -213,7 +225,7 @@ export function applyMonthShareOrder(
     series: month
       ? series.map(entry => ({
           ...entry,
-          data: (entry.data as unknown as MatrixBarDatum[]).map(point => {
+          data: entry.data.map(point => {
             const [x, y, value] = point.value;
             return { ...point, value: [x, rowIndexes.get(y)!, value] };
           }),

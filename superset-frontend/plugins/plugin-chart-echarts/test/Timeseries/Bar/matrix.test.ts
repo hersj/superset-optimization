@@ -546,7 +546,7 @@ test('month share sorting moves every matrix cell with its competitor while keep
     ]),
   );
   const option = result.echartOptions;
-  const labels: string[] = option.yAxis.data;
+  const { data: labels } = option.yAxis as { data: string[] };
   const a = labels.indexOf('A');
   const b = labels.indexOf('B');
   const months = [
@@ -569,7 +569,7 @@ test('month share sorting moves every matrix cell with its competitor while keep
     '#eef',
   );
   expect(ordered.yAxis.data).toEqual(['B', 'A']);
-  expect(ordered.xAxis.data).toEqual(option.xAxis.data);
+  expect(ordered.xAxis.data).toEqual((option.xAxis as { data: string[] }).data);
   for (const entry of ordered.series) {
     for (const point of entry.data as MatrixBarDatum[]) {
       expect(ordered.yAxis.data[point.value[1]]).toBe(point.dimensionValues[1]);
