@@ -958,6 +958,49 @@ describe('legend sorting', () => {
       'Boston',
     ]);
   });
+
+  test('metric order only reorders line chart legend items and their click indices', () => {
+    const form = {
+      viz_type: 'echarts_timeseries_line',
+      metrics: ['New York', 'Boston', 'Milton'],
+      sortSeriesType: 'min',
+      sortSeriesAscending: true,
+    };
+    const automatic = transformProps({
+      ...getChartProps({ ...form, legendSort: null }),
+      legendState: { Boston: false },
+    });
+    const ordered = transformProps({
+      ...getChartProps({ ...form, legendSort: 'metric_order' }),
+      legendState: { Boston: false },
+    });
+    const expected = ['New York', 'Boston', 'Milton', 'San Francisco'];
+    expect(ordered.echartOptions.legend).toMatchObject({
+      data: expected,
+      selected: { Boston: false },
+    });
+    expect(ordered.legendData).toEqual(expected);
+    const getSeries = (options: typeof ordered.echartOptions) =>
+      (options.series as SeriesOption[]).map(series => [
+        series.name,
+        'color' in series ? series.color : undefined,
+        'data' in series ? series.data : undefined,
+      ]);
+    expect(getSeries(ordered.echartOptions)).toEqual(
+      getSeries(automatic.echartOptions),
+    );
+    expect(
+      transformProps(
+        getChartProps({
+          ...form,
+          viz_type: 'echarts_timeseries_bar',
+          legendSort: 'metric_order',
+        }),
+      ).echartOptions.legend,
+    ).toMatchObject({
+      data: ['Boston', 'San Francisco', 'New York', 'Milton'],
+    });
+  });
 });
 
 const timeCompareFormData: SqlaFormData = {

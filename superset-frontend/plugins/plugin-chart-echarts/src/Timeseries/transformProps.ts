@@ -1137,13 +1137,29 @@ export default function transformProps(
                 extractForecastSeriesContext(entry.name || '').type ===
                 ForecastSeriesEnum.Observation,
             )
-            .map(entry => entry.name || '')
+            .map(entry => String(entry.name ?? ''))
             .concat(extractAnnotationLabels(annotationLayers));
 
-  const sortedLegendData = [...legendData].sort((a: string, b: string) => {
-    if (!legendSort) return 0;
-    return legendSort === 'asc' ? a.localeCompare(b) : b.localeCompare(a);
-  });
+  const sortLegendByMetricOrder =
+    chartProps.rawFormData.viz_type === 'echarts_timeseries_line' &&
+    legendSort === 'metric_order' &&
+    !colorByPrimaryAxis;
+  const sortedLegendData = [...legendData];
+  if (sortLegendByMetricOrder) {
+    const orderedLabels = ensureIsArray(metrics).map(getMetricLabel);
+    const ranks = new Map(orderedLabels.map((label, index) => [label, index]));
+    const rank = (name: string) =>
+      annotationLabels.has(name) || legendGroups.kinds[name] === 'comparison'
+        ? orderedLabels.length
+        : (ranks.get(getCurrentLegendLabel(name)) ?? orderedLabels.length);
+    sortedLegendData.sort((left, right) => rank(left) - rank(right));
+  } else if (legendSort === 'asc' || legendSort === 'desc') {
+    sortedLegendData.sort((left, right) =>
+      legendSort === 'asc'
+        ? left.localeCompare(right)
+        : right.localeCompare(left),
+    );
+  }
   const colorByPrimaryAxisLegendData = legendData.map(name => ({
     name,
     icon: 'roundRect',
@@ -1810,7 +1826,7 @@ export default function transformProps(
     setDataMask,
     setControlValue,
     width,
-    legendData,
+    legendData: sortLegendByMetricOrder ? sortedLegendData : legendData,
     legendGroups,
     comparisonGroups,
     skuSelection,

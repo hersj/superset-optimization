@@ -56,6 +56,7 @@ export enum EchartsTimeseriesSeriesType {
 }
 
 export type EchartsTimeseriesFormData = QueryFormData & {
+  legendSort: LegendFormData['legendSort'] | 'metric_order';
   annotationLayers: AnnotationLayer[];
   area: boolean;
   colorScheme?: string;
@@ -107,7 +108,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   colorByPrimaryAxis?: boolean;
   orientation?: OrientationType;
   yAxisDimension?: QueryFormColumn;
-} & LegendFormData &
+} & Omit<LegendFormData, 'legendSort'> &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps extends BaseChartProps<EchartsTimeseriesFormData> {

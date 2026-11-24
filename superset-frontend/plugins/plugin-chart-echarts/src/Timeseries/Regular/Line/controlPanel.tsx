@@ -23,6 +23,7 @@ import {
   checkColumnType,
   ControlPanelConfig,
   ControlPanelsContainerProps,
+  type ControlSetRow,
   ControlSubSectionHeader,
   D3_TIME_FORMAT_DOCS,
   getStandardizedControls,
@@ -37,6 +38,8 @@ import {
 import {
   clickToFocusTooltipSeriesControl,
   legendSection,
+  legendSortChoices,
+  legendSortControl,
   minorTicks,
   richTooltipSection,
   seriesOrderSection,
@@ -59,6 +62,20 @@ const {
   truncateYAxis,
   yAxisBounds,
 } = DEFAULT_FORM_DATA;
+const lineLegendSection = legendSection.map<ControlSetRow>(row =>
+  row[0] === legendSortControl
+    ? [
+        {
+          ...legendSortControl,
+          config: {
+            ...legendSortControl.config,
+            choices: [...legendSortChoices, ['metric_order', t('按指标顺序')]],
+          },
+        },
+      ]
+    : row,
+);
+
 const config: ControlPanelConfig = {
   controlPanelSections: [
     sections.echartsTimeSeriesQueryWithXAxisSort,
@@ -141,7 +158,7 @@ const config: ControlPanelConfig = {
         ],
         ['zoomable'],
         [minorTicks],
-        ...legendSection,
+        ...lineLegendSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [
           {

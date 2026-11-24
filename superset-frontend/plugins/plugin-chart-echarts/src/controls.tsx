@@ -102,18 +102,20 @@ const legendOrientationControl: ControlSetItem = {
   },
 };
 
-export const legendSortControl: ControlSetItem = {
+export const legendSortChoices: [string | null, string][] = [
+  ['asc', t('Label ascending')],
+  ['desc', t('Label descending')],
+  [null, t('Sort by data')],
+];
+
+export const legendSortControl: CustomControlItem = {
   name: 'legendSort',
   config: {
     type: 'SelectControl',
     label: t('Sort legend'),
     default: null,
     renderTrigger: true,
-    choices: [
-      ['asc', t('Label ascending')],
-      ['desc', t('Label descending')],
-      [null, t('Sort by data')],
-    ],
+    choices: legendSortChoices,
     description: t('Changes the sort value of the items in the legend only'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
       Boolean(controls?.show_legend?.value),
