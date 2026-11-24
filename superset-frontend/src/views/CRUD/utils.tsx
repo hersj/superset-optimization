@@ -427,17 +427,16 @@ export const CardContainer = styled.div<{
   showThumbnails?: boolean | undefined;
 }>`
   ${({ showThumbnails, theme }) => `
-    overflow: hidden;
+    overflow: visible;
     display: grid;
     justify-content: start;
-    grid-gap: ${theme.sizeUnit * 12}px ${theme.sizeUnit * 4}px;
-    grid-template-columns: repeat(auto-fit, 300px);
-    max-height: ${showThumbnails ? '314' : '148'}px;
-    margin-top: ${theme.sizeUnit * -6}px;
+    grid-gap: ${theme.sizeUnit * 3.5}px;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    margin-top: 0;
     padding: ${
       showThumbnails
-        ? `${theme.sizeUnit * 8 + 3}px ${theme.sizeUnit * 20}px`
-        : `${theme.sizeUnit * 8 + 1}px ${theme.sizeUnit * 20}px`
+        ? `${theme.sizeUnit * 4}px ${theme.sizeUnit * 6}px ${theme.sizeUnit * 6}px`
+        : `${theme.sizeUnit * 3}px ${theme.sizeUnit * 6}px ${theme.sizeUnit * 5}px`
     };
   `}
 `;

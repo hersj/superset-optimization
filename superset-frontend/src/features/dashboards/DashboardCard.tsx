@@ -19,7 +19,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useHistory } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
-import { styled } from '@apache-superset/core/theme';
+import { css, styled } from '@apache-superset/core/theme';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -30,10 +30,8 @@ import {
   Dropdown,
   Button,
   FaveStar,
-  PublishedLabel,
   ListViewCard,
   Flex,
-  Tag,
   Typography,
 } from '@superset-ui/core/components';
 import { MenuItem } from '@superset-ui/core/components/Menu';
@@ -41,59 +39,151 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import { Dashboard } from 'src/views/CRUD/types';
 import { assetUrl } from 'src/utils/assetUrl';
 import { FacePile } from 'src/components';
-import DashboardEntry from './DashboardEntry';
+import {
+  CaliberPill,
+  StatusIndicator,
+  getCaliberTone,
+  parseDashboardTitle,
+} from './dashboardMeta';
 
 const DashboardCardStyles = styled(CardStyles)`
-  .ant-card {
-    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
-    border-color: ${({ theme }) => theme.colorBorderSecondary};
-    box-shadow: ${({ theme }) => theme.boxShadowTertiary};
-    transition:
-      box-shadow ${({ theme }) => theme.motionDurationMid},
-      border-color ${({ theme }) => theme.motionDurationMid};
-  }
-  .ant-card:hover,
-  .ant-card:focus-within {
-    border-color: ${({ theme }) => theme.colorPrimaryBorder};
-    box-shadow: ${({ theme }) => theme.boxShadowSecondary};
-  }
-  &.compact .ant-card-cover > div {
-    height: 76px;
-    padding: 20px 24px;
-    background: linear-gradient(
-      120deg,
-      ${({ theme }) => theme.colorPrimaryBg},
-      ${({ theme }) => theme.colorBgContainer}
-    );
-  }
-  .dashboard-card-symbol {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border-radius: ${({ theme }) => theme.borderRadiusLG}px;
-    color: ${({ theme }) => theme.colorPrimary};
-    background: ${({ theme }) => theme.colorBgContainer};
-  }
-  .ant-card-meta-title {
-    margin-bottom: 12px;
-  }
-  .ant-card-body {
-    padding: 24px;
-  }
-  .ant-tag {
-    margin-inline-end: 0;
-  }
-  @media (prefers-reduced-motion: reduce) {
+  ${({ theme }) => css`
+    height: 100%;
+
     .ant-card {
-      transition: none;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      border-radius: 10px;
+      border: 1px solid ${theme.colorBorderSecondary};
+      background: ${theme.colorBgContainer};
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      transition:
+        box-shadow ${theme.motionDurationMid},
+        border-color ${theme.motionDurationMid},
+        transform ${theme.motionDurationMid};
     }
-  }
-  .card-actions > div {
-    width: auto;
-    gap: 4px;
-  }
+
+    .ant-card:hover,
+    .ant-card:focus-within {
+      border-color: ${theme.colorPrimaryBorderHover || theme.colorPrimaryBorder};
+      box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.14);
+      transform: translateY(-1px);
+    }
+
+    &.compact .ant-card-cover {
+      display: none;
+    }
+
+    .ant-card-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 13px 15px 12px;
+    }
+
+    .ant-card-meta {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+    }
+
+    .ant-card-meta-detail {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .ant-card-meta-title {
+      margin-bottom: 0;
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.4;
+      white-space: normal;
+    }
+
+    .ant-card-meta-description {
+      margin-top: auto;
+    }
+
+    .card-meta-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+      min-height: 20px;
+    }
+
+    .card-domain-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 17px;
+      background: ${theme.colorFillTertiary};
+      color: ${theme.colorTextSecondary};
+      white-space: nowrap;
+    }
+
+    .card-footer {
+      padding-top: 9px;
+      border-top: 1px solid ${theme.colorBorderSecondary};
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-footer-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .card-modified {
+      font-size: 11.5px;
+      color: ${theme.colorTextTertiary};
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Keep Chinese 2-char initials centered neatly inside compact avatars */
+    .ant-avatar {
+      width: 22px;
+      height: 22px;
+      line-height: 20px;
+      font-size: 10px !important;
+      border: 1.5px solid ${theme.colorBgContainer} !important;
+    }
+
+    .ant-avatar .ant-avatar-string {
+      line-height: 20px;
+      font-size: 10px;
+      letter-spacing: -0.5px;
+    }
+
+    .card-actions > div {
+      width: auto;
+      gap: 2px;
+      align-items: center;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ant-card {
+        transition: none;
+      }
+      .ant-card:hover,
+      .ant-card:focus-within {
+        transform: none;
+      }
+    }
+  `}
 `;
 
 interface DashboardCardProps {
@@ -130,10 +220,11 @@ function DashboardCard({
   onTogglePin,
 }: DashboardCardProps) {
   const history = useHistory();
-  const titleParts = (dashboard.dashboard_title ?? '')
-    .split(/[|｜]/)
-    .map(part => part.trim())
-    .filter(Boolean);
+  const { domain, displayTitle, caliber } = parseDashboardTitle(
+    dashboard.dashboard_title,
+  );
+  const caliberTone = getCaliberTone(caliber);
+  const isCompact = !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails;
   const canEdit = hasPerm('can_write');
   const canDelete = hasPerm('can_write');
   const canExport = hasPerm('can_export');
@@ -141,33 +232,34 @@ function DashboardCard({
   const [fetchingThumbnail, setFetchingThumbnail] = useState<boolean>(false);
 
   useEffect(() => {
-    // fetch thumbnail only if it's not already fetched
     if (
       !fetchingThumbnail &&
       dashboard.id &&
       (thumbnailUrl === undefined || thumbnailUrl === null) &&
       isFeatureEnabled(FeatureFlag.Thumbnails)
     ) {
-      // fetch thumbnail
       if (dashboard.thumbnail_url) {
-        // set to empty string if null so that we don't
-        // keep fetching the thumbnail
-        setThumbnailUrl(dashboard.thumbnail_url || '');
-        return;
+        setThumbnailUrl(dashboard.thumbnail_url);
+      } else {
+        setFetchingThumbnail(true);
+        SupersetClient.get({
+          endpoint: `/api/v1/dashboard/${dashboard.id}`,
+        })
+          .then(({ json = {} }) => {
+            setThumbnailUrl(json.result?.thumbnail_url || '');
+            setFetchingThumbnail(false);
+          })
+          .catch(() => {
+            setThumbnailUrl('');
+            setFetchingThumbnail(false);
+          });
       }
-      setFetchingThumbnail(true);
-      SupersetClient.get({
-        endpoint: `/api/v1/dashboard/${dashboard.id}`,
-      }).then(({ json = {} }) => {
-        setThumbnailUrl(json.result?.thumbnail_url || '');
-        setFetchingThumbnail(false);
-      });
     }
-  }, [dashboard, thumbnailUrl]);
+  }, [dashboard, fetchingThumbnail, thumbnailUrl]);
 
   const menuItems: MenuItem[] = [];
 
-  if (canEdit && openDashboardEditModal) {
+  if (canEdit) {
     menuItems.push({
       key: 'edit',
       label: (
@@ -175,7 +267,9 @@ function DashboardCard({
           role="button"
           tabIndex={0}
           className="action-button"
-          onClick={() => openDashboardEditModal(dashboard)}
+          onClick={() =>
+            openDashboardEditModal && openDashboardEditModal(dashboard)
+          }
           data-test="dashboard-card-option-edit-button"
         >
           <Icons.EditOutlined iconSize="l" data-test="edit-alt" /> {t('Edit')}
@@ -220,11 +314,7 @@ function DashboardCard({
 
   return (
     <DashboardCardStyles
-      className={
-        !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails
-          ? 'compact'
-          : undefined
-      }
+      className={isCompact ? 'compact' : undefined}
       onClick={() => {
         if (!bulkSelectEnabled) {
           history.push(dashboard.url);
@@ -233,41 +323,20 @@ function DashboardCard({
     >
       <ListViewCard
         loading={dashboard.loading || false}
-        title={
-          titleParts.length > 2
-            ? titleParts.slice(1, -1).join(' · ')
-            : dashboard.dashboard_title
+        title={displayTitle}
+        subtitle={
+          isCompact && (domain || caliber) ? (
+            <div className="card-meta-bar">
+              {domain && <span className="card-domain-badge">{domain}</span>}
+              {caliber && (
+                <CaliberPill $tone={caliberTone}>{caliber}</CaliberPill>
+              )}
+            </div>
+          ) : undefined
         }
         certifiedBy={dashboard.certified_by}
         certificationDetails={dashboard.certification_details}
-        cover={
-          dashboard.loading ? (
-            <></>
-          ) : !isFeatureEnabled(FeatureFlag.Thumbnails) || !showThumbnails ? (
-            <div>
-              <DashboardEntry
-                dashboard={dashboard}
-                disabled={bulkSelectEnabled}
-              >
-                <Flex justify="space-between" align="center" gap="small" wrap>
-                  <Flex gap="small" align="center">
-                    <span className="dashboard-card-symbol" aria-hidden="true">
-                      <Icons.BarChartOutlined iconSize="l" />
-                    </span>
-                    <Typography.Text>
-                      {titleParts.length > 2
-                        ? titleParts[0]
-                        : t('Dashboard overview')}
-                    </Typography.Text>
-                  </Flex>
-                  {titleParts.length > 2 && (
-                    <Tag>{titleParts[titleParts.length - 1]}</Tag>
-                  )}
-                </Flex>
-              </DashboardEntry>
-            </div>
-          ) : null
-        }
+        cover={dashboard.loading || isCompact ? <></> : null}
         url={bulkSelectEnabled ? undefined : dashboard.url}
         linkComponent={Link}
         imgURL={thumbnailUrl}
@@ -275,19 +344,19 @@ function DashboardCard({
           '/static/assets/images/dashboard-card-fallback.svg',
         )}
         description={
-          <Flex vertical gap="small">
-            <Flex justify="space-between" align="center">
-              <FacePile users={dashboard.owners || []} />
-              <Flex vertical align="end" gap={4}>
-                <PublishedLabel isPublished={dashboard.published} />
-                <Typography.Text type="secondary">
-                  {t('Modified %s', dashboard.changed_on_delta_humanized)}
-                </Typography.Text>
-              </Flex>
-            </Flex>
-          </Flex>
+          <div className="card-footer">
+            <div className="card-footer-left">
+              {(dashboard.owners || []).length > 0 && (
+                <FacePile users={dashboard.owners || []} maxCount={3} />
+              )}
+              <StatusIndicator published={dashboard.published} />
+            </div>
+            <Typography.Text type="secondary" className="card-modified">
+              {t('Modified %s', dashboard.changed_on_delta_humanized)}
+            </Typography.Text>
+          </div>
         }
-        coverLeft={<FacePile users={dashboard.owners || []} />}
+        coverLeft={<FacePile users={dashboard.owners || []} maxCount={3} />}
         actions={
           <ListViewCard.Actions
             onClick={e => {

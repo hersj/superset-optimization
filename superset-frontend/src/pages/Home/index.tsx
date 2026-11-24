@@ -104,7 +104,17 @@ const WelcomeContainer = styled.div`
   }
 
   .ant-card.ant-card-bordered {
-    border: 1px solid ${({ theme }) => theme.colorBorder};
+    border: 1px solid ${({ theme }) => theme.colorBorderSecondary};
+    border-radius: 10px;
+  }
+
+  .ant-collapse-item {
+    border-bottom-color: ${({ theme }) => theme.colorBorderSecondary};
+  }
+
+  .ant-collapse-content-box {
+    padding-top: 4px !important;
+    padding-bottom: 12px !important;
   }
 
   .loading-cards {

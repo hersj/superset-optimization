@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useRef, useState } from 'react';
-import { styled } from '@apache-superset/core/theme';
+import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import {
@@ -25,60 +25,156 @@ import {
   Card,
   Flex,
   Skeleton,
-  Tag,
   Typography,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import DashboardEntry from './DashboardEntry';
 import useDashboardPins from './useDashboardPins';
+import {
+  CaliberPill,
+  StatusIndicator,
+  SymbolTile,
+  getCaliberTone,
+  getDashboardVisual,
+  parseDashboardTitle,
+} from './dashboardMeta';
 
-const Grid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  .ant-card {
-    border-radius: 12px;
-    border-color: ${({ theme }) => theme.colorBorderSecondary};
-    box-shadow: none;
+const MAX_COLLAPSED_PINS = 6;
+
+const SectionHeader = styled(Flex)`
+  margin-bottom: 10px;
+  .pin-section-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: ${({ theme }) => theme.colorText};
   }
-  .ant-card:hover,
-  .ant-card:focus-within {
-    border-color: ${({ theme }) => theme.colorPrimary};
+  .pin-section-count {
+    font-size: 12px;
+    font-weight: 500;
+    color: ${({ theme }) => theme.colorTextTertiary};
   }
-  .ant-card-body {
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .pin-symbol {
+  .pin-header-actions {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    flex-shrink: 0;
-    color: ${({ theme }) => theme.colorPrimary};
-    background: ${({ theme }) => theme.colorPrimaryBg};
-    border-radius: 8px;
-  }
-  .pin-name {
-    min-width: 0;
-    flex: 1;
-  }
-  a {
-    color: ${({ theme }) => theme.colorText};
-    font-size: ${({ theme }) => theme.fontSize}px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  @media (max-width: 1000px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  @media (max-width: 600px) {
-    grid-template-columns: 1fr;
+    gap: 4px;
   }
 `;
+
+const Grid = styled.div<{ $editing?: boolean }>`
+  ${({ theme, $editing }) => css`
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+
+    .ant-card {
+      border-radius: 10px;
+      border: 1px ${$editing ? 'dashed' : 'solid'}
+        ${$editing ? theme.colorPrimaryBorder : theme.colorBorderSecondary};
+      background: ${theme.colorBgContainer};
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      transition:
+        border-color ${theme.motionDurationMid},
+        box-shadow ${theme.motionDurationMid},
+        transform ${theme.motionDurationMid};
+    }
+
+    .ant-card:hover,
+    .ant-card:focus-within {
+      border-color: ${theme.colorPrimaryBorderHover || theme.colorPrimary};
+      box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.14);
+      transform: ${$editing ? 'none' : 'translateY(-1px)'};
+    }
+
+    .ant-card-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pin-name {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .pin-name a {
+      display: block;
+      color: ${theme.colorText};
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.35;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: color ${theme.motionDurationFast};
+    }
+
+    .ant-card:hover .pin-name a {
+      color: ${theme.colorPrimary};
+    }
+
+    .pin-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex-wrap: nowrap;
+      overflow: hidden;
+    }
+
+    .pin-domain {
+      font-size: 11px;
+      color: ${theme.colorTextTertiary};
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pin-unpin-btn {
+      flex-shrink: 0;
+      color: ${theme.colorPrimary};
+      opacity: 0.78;
+      padding: 2px 4px;
+    }
+
+    .ant-card:hover .pin-unpin-btn,
+    .pin-unpin-btn:focus-visible {
+      opacity: 1;
+    }
+
+    .pin-reorder-bar {
+      padding-top: 6px;
+      border-top: 1px solid ${theme.colorBorderSecondary};
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ant-card {
+        transition: none;
+        transform: none;
+      }
+      .ant-card:hover,
+      .ant-card:focus-within {
+        transform: none;
+      }
+    }
+
+    @media (max-width: 720px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    @media (max-width: 480px) {
+      grid-template-columns: 1fr;
+    }
+  `}
+`;
+
+type DashboardPinsProps = ReturnType<typeof useDashboardPins> & {
+  collapseOverflow?: boolean;
+};
 
 export default function DashboardPins({
   pins,
@@ -89,38 +185,60 @@ export default function DashboardPins({
   retry,
   savePins,
   togglePin,
-}: ReturnType<typeof useDashboardPins>) {
+  collapseOverflow = false,
+}: DashboardPinsProps) {
   const dragged = useRef<number>();
   const [editing, setEditing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const canCollapse =
+    collapseOverflow && !editing && visiblePins.length > MAX_COLLAPSED_PINS;
+  const displayedPins =
+    canCollapse && !expanded
+      ? visiblePins.slice(0, MAX_COLLAPSED_PINS)
+      : visiblePins;
+
   const move = (index: number, offset: number) => {
     const next = [...pins];
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     savePins(next);
   };
+
   return (
     <section aria-label={t('My pinned dashboards')}>
-      <Flex
-        justify="space-between"
-        align="center"
-        gap="small"
-        wrap
-        style={{ marginBottom: 16 }}
-      >
-        <Flex vertical gap={4}>
-          <Typography.Title level={4} style={{ margin: 0, fontSize: 13 }}>
+      <SectionHeader justify="space-between" align="center" gap="small" wrap>
+        <Flex align="center" gap={6}>
+          <Typography.Title level={4} className="pin-section-title">
             {t('Pinned dashboards')}
           </Typography.Title>
+          {visiblePins.length > 0 && (
+            <span className="pin-section-count">{visiblePins.length}</span>
+          )}
         </Flex>
-        {pins.length > 0 && (
-          <Button
-            buttonStyle="link"
-            disabled={saving || loading}
-            onClick={() => setEditing(value => !value)}
-          >
-            {editing ? t('Done') : t('Arrange shortcuts')}
-          </Button>
-        )}
-      </Flex>
+        <div className="pin-header-actions">
+          {canCollapse && (
+            <Button
+              buttonStyle="link"
+              buttonSize="small"
+              onClick={() => setExpanded(value => !value)}
+            >
+              {expanded
+                ? t('Collapse')
+                : `${t('Expand')} (${visiblePins.length})`}
+            </Button>
+          )}
+          {pins.length > 0 && (
+            <Button
+              buttonStyle="link"
+              buttonSize="small"
+              disabled={saving || loading}
+              onClick={() => setEditing(value => !value)}
+            >
+              {editing ? t('Done') : t('Arrange shortcuts')}
+            </Button>
+          )}
+        </div>
+      </SectionHeader>
       {loading ? (
         <Skeleton active paragraph={{ rows: 2 }} />
       ) : failed ? (
@@ -137,13 +255,18 @@ export default function DashboardPins({
           {t('No pinned dashboards')}
         </Typography.Text>
       ) : (
-        <Grid>
-          {visiblePins.map(dashboard => {
+        <Grid $editing={editing}>
+          {displayedPins.map(dashboard => {
             const index = pins.findIndex(pin => pin.id === dashboard.id);
-            const parts = dashboard.dashboard_title
-              .split(/[|｜]/)
-              .map(part => part.trim())
-              .filter(Boolean);
+            const { domain, displayTitle, caliber } = parseDashboardTitle(
+              dashboard.dashboard_title,
+            );
+            const visual = getDashboardVisual(
+              dashboard.dashboard_title,
+              caliber,
+            );
+            const caliberTone = getCaliberTone(caliber);
+
             return (
               <Card
                 key={dashboard.id}
@@ -172,27 +295,30 @@ export default function DashboardPins({
                   dragged.current = undefined;
                 }}
               >
-                <Flex gap="small" align="center">
-                  <span className="pin-symbol" aria-hidden="true">
-                    <Icons.BarChartOutlined iconSize="l" />
-                  </span>
+                <Flex gap={10} align="center">
+                  <SymbolTile $tone={visual.tone} $size="md" aria-hidden="true">
+                    {visual.icon}
+                  </SymbolTile>
                   <div className="pin-name">
                     <DashboardEntry dashboard={dashboard}>
-                      {parts.length > 2
-                        ? parts.slice(1, -1).join(' · ')
-                        : dashboard.dashboard_title}
+                      {displayTitle}
                     </DashboardEntry>
-                    {parts.length > 2 && (
-                      <Typography.Text
-                        type="secondary"
-                        style={{ display: 'block', fontSize: 12 }}
-                      >
-                        {parts[parts.length - 1]}
-                      </Typography.Text>
+                    {(caliber || domain || !dashboard.published) && (
+                      <div className="pin-meta-row">
+                        {caliber && (
+                          <CaliberPill $tone={caliberTone}>
+                            {caliber}
+                          </CaliberPill>
+                        )}
+                        {domain && <span className="pin-domain">{domain}</span>}
+                        {!dashboard.published && (
+                          <StatusIndicator published={false} />
+                        )}
+                      </div>
                     )}
-                    {!dashboard.published && <Tag>{t('Draft')}</Tag>}
                   </div>
                   <Button
+                    className="pin-unpin-btn"
                     buttonStyle="link"
                     buttonSize="xsmall"
                     disabled={saving}
@@ -203,9 +329,10 @@ export default function DashboardPins({
                   </Button>
                 </Flex>
                 {editing && (
-                  <Flex gap="small" wrap>
+                  <Flex gap="small" wrap className="pin-reorder-bar">
                     <Button
                       buttonStyle="secondary"
+                      buttonSize="xsmall"
                       aria-label={t(
                         'Move %s earlier',
                         dashboard.dashboard_title,
@@ -218,6 +345,7 @@ export default function DashboardPins({
                     </Button>
                     <Button
                       buttonStyle="secondary"
+                      buttonSize="xsmall"
                       aria-label={t('Move %s later', dashboard.dashboard_title)}
                       disabled={saving || index === pins.length - 1}
                       onClick={() => move(index, 1)}

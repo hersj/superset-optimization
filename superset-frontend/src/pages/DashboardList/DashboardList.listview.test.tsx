@@ -96,7 +96,14 @@ test('renders all required column headers', async () => {
 
   const table = screen.getByTestId('listview-table');
 
-  const expectedHeaders = ['Name', 'Dashboard context', 'Actions'];
+  const expectedHeaders = [
+    'Name',
+    'Dashboard context',
+    'Status',
+    'Owners',
+    'Last modified',
+    'Actions',
+  ];
 
   expectedHeaders.forEach(headerText => {
     expect(within(table).getByTitle(headerText)).toBeInTheDocument();
@@ -132,10 +139,10 @@ test('displays dashboard data in table rows', async () => {
   const favoriteButton = within(dashboardRow).getByTestId('fave-unfave-icon');
   expect(favoriteButton).toBeInTheDocument();
 
-  // Compact rows omit secondary audit metadata
+  // Table rows display last modified metadata
   expect(
-    within(dashboardRow).queryByText(testDashboard.changed_on_delta_humanized),
-  ).not.toBeInTheDocument();
+    within(dashboardRow).getByText(testDashboard.changed_on_delta_humanized),
+  ).toBeInTheDocument();
 
   // Verify action buttons exist
   userEvent.click(within(dashboardRow).getByTestId('dashboard-row-menu'));

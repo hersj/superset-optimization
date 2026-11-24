@@ -76,7 +76,7 @@ export default function CardCollection({
 
   if (!renderCard) return null;
   return (
-    <CardContainer showThumbnails={showThumbnails}>
+    <CardContainer className="card-collection" showThumbnails={showThumbnails}>
       {loading &&
         rows.length === 0 &&
         Array.from({ length: 25 }, (_, i) => (

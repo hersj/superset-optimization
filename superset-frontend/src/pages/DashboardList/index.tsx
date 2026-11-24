@@ -48,11 +48,8 @@ import {
   DeleteModal,
   FaveStar,
   Loading,
-  PublishedLabel,
-  Typography,
   Tooltip,
   Tabs,
-  Tag,
   Dropdown,
 } from '@superset-ui/core/components';
 import {
@@ -86,6 +83,14 @@ import DashboardCard from 'src/features/dashboards/DashboardCard';
 import DashboardEntry from 'src/features/dashboards/DashboardEntry';
 import DashboardPins from 'src/features/dashboards/DashboardPins';
 import useDashboardPins from 'src/features/dashboards/useDashboardPins';
+import {
+  CaliberPill,
+  StatusIndicator,
+  SymbolTile,
+  getCaliberTone,
+  getDashboardVisual,
+  parseDashboardTitle,
+} from 'src/features/dashboards/dashboardMeta';
 import { DashboardStatus } from 'src/features/dashboards/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { findPermission } from 'src/utils/findPermission';
@@ -137,10 +142,10 @@ const Actions = styled.div`
 `;
 
 const Directory = styled.div`
-  padding: 20px 24px;
+  padding: 16px 24px 24px;
   background: ${({ theme }) => theme.colorBgLayout};
   .ant-tabs-nav {
-    margin-bottom: 20px;
+    margin-bottom: 14px;
   }
   .dashboard-list-view {
     margin: 0 !important;
@@ -148,19 +153,48 @@ const Directory = styled.div`
   .dashboard-list-view > .header > div:first-child {
     order: 2;
     margin-left: auto;
+    margin-top: 0;
+    padding: 3px;
+    background: ${({ theme }) => theme.colorFillTertiary};
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .dashboard-list-view > .header > div:first-child .toggle-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 28px;
+    margin-right: 0;
+    padding: 0;
+    border-radius: 6px;
+    color: ${({ theme }) => theme.colorTextSecondary};
+    transition:
+      background-color ${({ theme }) => theme.motionDurationFast},
+      color ${({ theme }) => theme.motionDurationFast};
+  }
+  .dashboard-list-view > .header > div:first-child .toggle-button.active {
+    background: ${({ theme }) => theme.colorBgContainer};
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+  .dashboard-list-view > .header > div:first-child .toggle-button.active svg {
+    color: ${({ theme }) => theme.colorPrimary};
   }
   .dashboard-list-view > .header {
     align-items: center;
-    gap: 16px;
-    margin-bottom: 8px;
+    gap: 12px;
+    margin-bottom: 4px;
+    padding-bottom: 10px;
   }
   .dashboard-list-view .header .controls {
     flex: 1;
-    gap: 12px;
+    gap: 10px;
     align-items: center;
   }
   .dashboard-list-view .header [data-test='search-filter-container'] {
-    width: min(400px, 60vw);
+    width: min(360px, 56vw);
   }
   .dashboard-list-view
     .header
@@ -174,57 +208,99 @@ const Directory = styled.div`
     .ant-input-affix-wrapper {
     border-radius: 8px;
   }
+  .dashboard-list-view .card-collection {
+    grid-template-columns: repeat(auto-fill, minmax(256px, 1fr)) !important;
+    grid-gap: 12px !important;
+    margin-top: 0 !important;
+    padding: 4px 0 12px !important;
+  }
   .directory-section {
-    margin: 22px 0 12px;
+    margin: 16px 0 10px;
     font-size: 13px;
     font-weight: 600;
+    color: ${({ theme }) => theme.colorText};
   }
   .directory-name {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
   }
   .directory-name a {
     color: ${({ theme }) => theme.colorText};
     font-weight: 500;
+    font-size: 13.5px;
     overflow-wrap: anywhere;
     white-space: normal;
-    line-height: 1.5;
+    line-height: 1.45;
+  }
+  .directory-name a:hover {
+    color: ${({ theme }) => theme.colorPrimary};
+  }
+  .directory-domain {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 17px;
+    color: ${({ theme }) => theme.colorTextTertiary};
+    background: ${({ theme }) => theme.colorFillTertiary};
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .directory-modified {
+    font-size: 12px;
+    color: ${({ theme }) => theme.colorTextSecondary};
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .directory-empty-cell {
+    color: ${({ theme }) => theme.colorTextQuaternary};
+    font-size: 12px;
   }
   .dashboard-list-view .actions {
     opacity: 1;
     min-width: 0;
   }
-  .directory-symbol {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    flex-shrink: 0;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    background: ${({ theme }) => theme.colorPrimaryBg};
-    color: ${({ theme }) => theme.colorPrimary};
-  }
   .dashboard-list-view table {
     border: 1px solid ${({ theme }) => theme.colorBorderSecondary};
-    border-radius: 12px;
+    border-radius: 10px;
     overflow: hidden;
   }
   .dashboard-list-view th {
-    background: ${({ theme }) => theme.colorBgContainer} !important;
+    background: ${({ theme }) => theme.colorFillQuaternary} !important;
     color: ${({ theme }) => theme.colorTextSecondary};
     font-size: 12px;
+    font-weight: 600;
+    padding-top: 9px;
+    padding-bottom: 9px;
   }
   .dashboard-list-view td {
-    padding-top: 14px;
-    padding-bottom: 14px;
+    padding-top: 9px;
+    padding-bottom: 9px;
     background: ${({ theme }) => theme.colorBgContainer} !important;
     border-bottom: 1px solid ${({ theme }) => theme.colorBorderSecondary};
+    vertical-align: middle;
+  }
+  .dashboard-list-view tbody tr:last-child td {
+    border-bottom: none;
   }
   .dashboard-list-view tr:hover td {
     background: ${({ theme }) => theme.colorFillAlter} !important;
+  }
+  .dashboard-list-view td .ant-avatar {
+    width: 22px;
+    height: 22px;
+    line-height: 20px;
+    font-size: 10px !important;
+    border: 1.5px solid ${({ theme }) => theme.colorBgContainer} !important;
+  }
+  .dashboard-list-view td .ant-avatar .ant-avatar-string {
+    line-height: 20px;
+    font-size: 10px;
+    letter-spacing: -0.5px;
   }
   &[data-scope='pinned'] .dashboard-list-view > .body {
     display: none;
@@ -233,7 +309,7 @@ const Directory = styled.div`
     display: none;
   }
   @media (max-width: 600px) {
-    padding: 16px;
+    padding: 14px 16px;
     .dashboard-list-view > .header {
       flex-wrap: wrap;
     }
@@ -530,7 +606,7 @@ function DashboardList(props: DashboardListProps) {
         Header: '',
         id: 'id',
         disableSortBy: true,
-        size: 'lg',
+        size: 'sm',
         hidden: !user?.userId,
       },
       {
@@ -539,37 +615,35 @@ function DashboardList(props: DashboardListProps) {
             original: {
               id,
               url,
-              published,
               dashboard_title: dashboardTitle,
               certified_by: certifiedBy,
               certification_details: certificationDetails,
             },
           },
-        }: any) => (
-          <div className="directory-name">
-            <span className="directory-symbol" aria-hidden="true">
-              <Icons.BarChartOutlined />
-            </span>
-            <DashboardEntry
-              dashboard={{ id, url, dashboard_title: dashboardTitle }}
-            >
-              {certifiedBy && (
-                <CertifiedBadge
-                  certifiedBy={certifiedBy}
-                  details={certificationDetails}
-                />
-              )}
-              {dashboardTitle.split(/[|｜]/).filter(Boolean).length > 2
-                ? dashboardTitle
-                    .split(/[|｜]/)
-                    .slice(1, -1)
-                    .map((part: string) => part.trim())
-                    .join(' · ')
-                : dashboardTitle}
-            </DashboardEntry>
-            {!published && <Tag>{t('Draft')}</Tag>}
-          </div>
-        ),
+        }: any) => {
+          const { domain, displayTitle, caliber } =
+            parseDashboardTitle(dashboardTitle);
+          const visual = getDashboardVisual(dashboardTitle, caliber);
+          return (
+            <div className="directory-name">
+              <SymbolTile $tone={visual.tone} $size="sm" aria-hidden="true">
+                {visual.icon}
+              </SymbolTile>
+              <DashboardEntry
+                dashboard={{ id, url, dashboard_title: dashboardTitle }}
+              >
+                {certifiedBy && (
+                  <CertifiedBadge
+                    certifiedBy={certifiedBy}
+                    details={certificationDetails}
+                  />
+                )}
+                {displayTitle}
+              </DashboardEntry>
+              {domain && <span className="directory-domain">{domain}</span>}
+            </div>
+          );
+        },
         Header: t('Name'),
         accessor: 'dashboard_title',
         id: 'dashboard_title',
@@ -577,14 +651,15 @@ function DashboardList(props: DashboardListProps) {
       {
         Cell: ({
           row: {
-            original: { status },
+            original: { published, status },
           },
         }: any) => (
-          <PublishedLabel isPublished={status === DashboardStatus.PUBLISHED} />
+          <StatusIndicator
+            published={Boolean(published) || status === DashboardStatus.PUBLISHED}
+          />
         ),
         Header: t('Status'),
         accessor: 'published',
-        hidden: true,
         size: 'sm',
         id: 'published',
         className: 'no-ellipsis',
@@ -622,10 +697,10 @@ function DashboardList(props: DashboardListProps) {
           row: {
             original: { owners = [] },
           },
-        }: any) => <FacePile users={owners} />,
+        }: any) => <FacePile users={owners} maxCount={3} />,
         Header: t('Owners'),
         accessor: 'owners',
-        hidden: true,
+        size: 'lg',
         disableSortBy: true,
         id: 'owners',
       },
@@ -637,10 +712,14 @@ function DashboardList(props: DashboardListProps) {
               changed_by: changedBy,
             },
           },
-        }: any) => <ModifiedInfo date={changedOn} user={changedBy} />,
+        }: any) => (
+          <span className="directory-modified">
+            <ModifiedInfo date={changedOn} user={changedBy} />
+          </span>
+        ),
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        hidden: true,
+        size: 'lg',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -753,29 +832,34 @@ function DashboardList(props: DashboardListProps) {
   );
 
   const directoryColumns = useMemo(() => {
-    const name = columns.find(column => column.id === 'dashboard_title')!;
-    const rest = columns.filter(column => column.id !== 'dashboard_title');
-    return [
-      name,
-      {
-        id: 'directory_context',
-        size: 'lg',
-        Header: t('Dashboard context'),
-        disableSortBy: true,
-        Cell: ({ row: { original } }: { row: { original: Dashboard } }) => {
-          const parts = original.dashboard_title
-            .split(/[|｜]/)
-            .map(part => part.trim())
-            .filter(Boolean);
-          return (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {parts.length > 2 ? parts[parts.length - 1] : ''}
-            </Typography.Text>
-          );
-        },
+    const byId = new Map(columns.map(column => [column.id, column]));
+    const contextColumn = {
+      id: 'directory_context',
+      size: 'md',
+      Header: t('Dashboard context'),
+      disableSortBy: true,
+      Cell: ({ row: { original } }: { row: { original: Dashboard } }) => {
+        const { caliber } = parseDashboardTitle(original.dashboard_title);
+        if (!caliber) {
+          return <span className="directory-empty-cell">—</span>;
+        }
+        return <CaliberPill $tone={getCaliberTone(caliber)}>{caliber}</CaliberPill>;
       },
-      ...rest,
+    };
+    const orderedIds = [
+      'dashboard_title',
+      'published',
+      'tags',
+      'owners',
+      'changed_on_delta_humanized',
+      'id',
+      'actions',
+      QueryObjectColumns.ChangedBy,
     ];
+    const [nameCol, ...tailCols] = orderedIds
+      .map(id => byId.get(id))
+      .filter((col): col is NonNullable<typeof col> => Boolean(col));
+    return [nameCol, contextColumn, ...tailCols];
   }, [columns]);
 
   const favoritesFilter: ListViewFilter = useMemo(
@@ -1121,13 +1205,16 @@ function DashboardList(props: DashboardListProps) {
                   {user?.userId &&
                     !bulkSelectEnabled &&
                     scope !== 'favorite' && (
-                      <div style={{ margin: '18px 0 24px' }}>
+                      <div style={{ margin: '10px 0 16px' }}>
                         {(scope === 'pinned' ||
                           directoryFilters.length === 0 ||
                           personalPins.loading ||
                           personalPins.failed ||
                           personalPins.visiblePins.length > 0) && (
-                          <DashboardPins {...personalPins} />
+                          <DashboardPins
+                            {...personalPins}
+                            collapseOverflow={scope === 'all'}
+                          />
                         )}
                       </div>
                     )}

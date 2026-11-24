@@ -20,12 +20,15 @@ import fetchMock from 'fetch-mock';
 import userEvent from '@testing-library/user-event';
 import { screen, waitFor, within } from 'spec/helpers/testing-library';
 import {
+  API_ENDPOINTS,
   mockAdminUser,
   mockDashboards,
   renderDashboardList,
   setupMocks,
   getLatestDashboardApiCall,
 } from './DashboardList.testHelpers';
+
+jest.setTimeout(30000);
 
 afterEach(() => fetchMock.clearHistory().removeRoutes());
 
@@ -114,4 +117,33 @@ test('restored pins are excluded with an array filter after reloading', async ()
       ]),
     ),
   );
+});
+
+test('collapses pinned shelf to two rows (6 cards) when more than 6 are pinned and expands on click', async () => {
+  const sevenDashboards = Array.from({ length: 7 }, (_, i) => ({
+    ...mockDashboards[0],
+    id: i + 1,
+    dashboard_title: `销服｜看板${i + 1}｜配送口径`,
+    url: `/superset/dashboard/${i + 1}/`,
+  }));
+  setupMocks();
+  fetchMock.modifyRoute(API_ENDPOINTS.DASHBOARDS, {
+    response: {
+      count: sevenDashboards.length,
+      result: sevenDashboards,
+    },
+  });
+  fetchMock.modifyRoute('dashboard-pins', {
+    response: { result: [1, 2, 3, 4, 5, 6, 7] },
+  });
+  renderDashboardList(mockAdminUser);
+  const shelf = await screen.findByRole('region', {
+    name: 'My pinned dashboards',
+  });
+  await waitFor(() => expect(within(shelf).getAllByRole('link')).toHaveLength(6));
+  const expandButton = within(shelf).getByRole('button', { name: 'Expand (7)' });
+  userEvent.click(expandButton);
+  await waitFor(() => expect(within(shelf).getAllByRole('link')).toHaveLength(7));
+  userEvent.click(within(shelf).getByRole('button', { name: 'Collapse' }));
+  await waitFor(() => expect(within(shelf).getAllByRole('link')).toHaveLength(6));
 });
