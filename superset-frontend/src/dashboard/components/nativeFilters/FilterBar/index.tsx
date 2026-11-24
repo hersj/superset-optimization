@@ -46,7 +46,7 @@ import { Constants } from '@superset-ui/core/components';
 import { useHistory } from 'react-router-dom';
 import { updateDataMasks, removeDataMask } from 'src/dataMask/actions';
 import {
-  saveChartCustomization,
+  applyLocalChartCustomizations,
   clearAllPendingChartCustomizations,
   clearAllChartCustomizationsFromMetadata,
 } from 'src/dashboard/actions/chartCustomizationActions';
@@ -701,7 +701,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       ) as (ChartCustomization | ChartCustomizationDivider)[];
 
       if (pendingItems.length > 0) {
-        dispatch(saveChartCustomization(pendingItems, []));
+        dispatch(applyLocalChartCustomizations(pendingItems));
       }
       dispatch(clearAllPendingChartCustomizations());
       setPendingCustomizationDataMasks({});
@@ -721,7 +721,7 @@ const FilterBar: FC<FiltersBarProps> = ({
 
       dispatch(clearAllChartCustomizationsFromMetadata());
 
-      dispatch(saveChartCustomization(clearedChartCustomizations, []));
+      dispatch(applyLocalChartCustomizations(clearedChartCustomizations));
     }
 
     setHasClearedChartCustomizations(false);

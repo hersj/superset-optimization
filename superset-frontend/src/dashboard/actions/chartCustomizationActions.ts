@@ -66,6 +66,69 @@ export function setChartCustomization(
   return { type: SAVE_CHART_CUSTOMIZATION_COMPLETE, chartCustomization };
 }
 
+/**
+ * Apply chart customization changes to local Redux state only (view-mode FilterBar).
+ * Never mutates shared dashboard metadata via PUT /api/v1/dashboard/<id>/chart_customizations,
+ * avoiding 403 Forbidden for non-owner viewers and preventing owners/admins from overwriting
+ * the shared dashboard default while browsing.
+ */
+export function applyLocalChartCustomizations(
+  modifiedCustomizations: (ChartCustomization | ChartCustomizationDivider)[],
+): ThunkAction<void, RootState, null, AnyAction> {
+  return function (
+    dispatch: ThunkDispatch<RootState, null, AnyAction>,
+    getState: () => RootState,
+  ) {
+    const currentMetadata = getState().dashboardInfo.metadata;
+    const currentConfig = currentMetadata?.chart_customization_config || [];
+    const modifiedById = new Map(
+      modifiedCustomizations.map(item => [item.id, item]),
+    );
+
+    const mergedResult = currentConfig.map(
+      (existing: ChartCustomization | ChartCustomizationDivider) => {
+        const updated = modifiedById.get(existing.id);
+        if (!updated) {
+          return existing;
+        }
+        return {
+          ...existing,
+          ...updated,
+          chartsInScope:
+            (updated as ChartCustomization).chartsInScope ??
+            (existing as ChartCustomization).chartsInScope,
+          tabsInScope:
+            (updated as ChartCustomization).tabsInScope ??
+            (existing as ChartCustomization).tabsInScope,
+          scope:
+            (updated as ChartCustomization).scope ??
+            (existing as ChartCustomization).scope,
+        };
+      },
+    );
+
+    modifiedCustomizations.forEach(item => {
+      if (!currentConfig.some(existing => existing.id === item.id)) {
+        mergedResult.push(item);
+      }
+    });
+
+    dispatch({
+      type: SET_NATIVE_FILTERS_CONFIG_COMPLETE,
+      filterChanges: mergedResult,
+    });
+
+    dispatch(
+      dashboardInfoChanged({
+        metadata: {
+          ...currentMetadata,
+          chart_customization_config: mergedResult,
+        },
+      }),
+    );
+  };
+}
+
 export function saveChartCustomization(
   modifiedCustomizations: (ChartCustomization | ChartCustomizationDivider)[],
   deletedIds: string[],
