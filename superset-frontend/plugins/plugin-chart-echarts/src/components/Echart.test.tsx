@@ -112,6 +112,44 @@ test('replaces the legend component during a dashboard refresh', async () => {
   });
 });
 
+test('keeps the live page during a selection redraw and restores a valid page after filtering', async () => {
+  const chart = (data: string[], selected: Record<string, boolean> = {}) => (
+    <Echart
+      width={450}
+      height={350}
+      refs={{}}
+      eventHandlers={{ legendscroll: jest.fn() }}
+      echartOptions={{
+        legend: { type: 'scroll', data, selected, scrollDataIndex: 0 },
+      }}
+    />
+  );
+  const entries = ['A', 'B', 'C', 'D', 'E'];
+  const { rerender } = render(chart(entries));
+  await waitFor(() => expect(mockSetOption).toHaveBeenCalled());
+
+  const scroll = mockChart.on.mock.calls.find(
+    ([event]) => event === 'legendscroll',
+  )?.[1];
+  scroll({ scrollDataIndex: 2 });
+  scroll({ scrollDataIndex: 3 });
+  mockChart.getOption.mockReturnValue({
+    legend: [{ type: 'scroll', data: entries, scrollDataIndex: 3 }],
+  });
+  rerender(chart(entries, { D: false }));
+  expect(mockSetOption.mock.calls.at(-1)?.[0].legend).toMatchObject({
+    scrollDataIndex: 3,
+    animationDurationUpdate: 0,
+    selected: { D: false },
+  });
+
+  rerender(chart(['A', 'B', 'C'], { D: false }));
+  expect(mockSetOption.mock.calls.at(-1)?.[0].legend).toMatchObject({
+    data: ['A', 'B', 'C'],
+    scrollDataIndex: 2,
+  });
+});
+
 const matrixOptions = {
   dataZoom: [{ id: 'matrix-rows', yAxisIndex: 0, startValue: 0, endValue: 2 }],
 };

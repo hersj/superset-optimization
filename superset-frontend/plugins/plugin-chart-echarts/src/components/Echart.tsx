@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
+import type { ScrollableLegendComponentOption } from 'echarts';
 
 import { styled, useTheme } from '@apache-superset/core/theme';
 import {
@@ -177,6 +178,7 @@ function Echart(
   }
   const [didMount, setDidMount] = useState(false);
   const chartRef = useRef<EChartsType>();
+  const legendPageStarts = useRef(new Set([0]));
   const currentSelection = useMemo(
     () => Object.keys(selectedValues) || [],
     [selectedValues],
@@ -230,7 +232,19 @@ function Echart(
     if (didMount) {
       Object.entries(eventHandlers || {}).forEach(([name, handler]) => {
         chartRef.current?.off(name);
-        chartRef.current?.on(name, handler);
+        chartRef.current?.on(
+          name,
+          name === 'legendscroll'
+            ? payload => {
+                const { scrollDataIndex } = payload as {
+                  scrollDataIndex?: number;
+                };
+                if (typeof scrollDataIndex === 'number')
+                  legendPageStarts.current.add(scrollDataIndex);
+                handler(payload);
+              }
+            : handler,
+        );
       });
 
       Object.entries(zrEventHandlers || {}).forEach(([name, handler]) => {
@@ -358,6 +372,39 @@ function Echart(
         ),
         viewportKey,
       );
+      const legend = restoredOptions.legend as
+        | ScrollableLegendComponentOption
+        | undefined;
+      if (
+        legend?.type === 'scroll' &&
+        legend.scrollDataIndex !== undefined &&
+        legend.data?.length
+      ) {
+        // Keep the live page when selection triggers a redraw with a stale scroll index.
+        const currentLegend = (
+          chartRef.current?.getOption()?.legend as
+            | ScrollableLegendComponentOption[]
+            | undefined
+        )?.[0];
+        const currentIndex =
+          currentLegend?.type === 'scroll'
+            ? (currentLegend.scrollDataIndex ?? legend.scrollDataIndex)
+            : legend.scrollDataIndex;
+        const count = legend.data.length;
+        let nextIndex = currentIndex;
+        if (currentIndex >= count) {
+          nextIndex = 0;
+          legendPageStarts.current.forEach(start => {
+            if (start < count) nextIndex = Math.max(nextIndex, start);
+          });
+        }
+        restoredOptions.legend = {
+          ...legend,
+          scrollDataIndex: nextIndex,
+          // Recreating a scrolled legend otherwise animates from the first page.
+          ...(currentIndex > 0 ? { animationDurationUpdate: 0 } : {}),
+        };
+      }
       resizeRows(restoredOptions);
       chartRef.current?.setOption(restoredOptions, {
         notMerge,
