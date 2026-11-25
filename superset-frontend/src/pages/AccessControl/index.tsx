@@ -35,6 +35,7 @@ import { getUserDisplayName } from './utils';
 import { EditUserDrawer, QuickCreateUserDrawer } from './UserDrawers';
 import { CreateRoleDrawer, EditRoleDrawer } from './RoleDrawers';
 import { RlsDrawer, type RlsDrawerState } from './RlsDrawer';
+import { RlsTab } from './RlsTab';
 import { DiagnosticsTab } from './DiagnosticsTab';
 
 const PageBody = styled.div`
@@ -51,6 +52,17 @@ const KpiGrid = styled.div`
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: ${theme.sizeUnit * 3}px;
     margin-bottom: ${theme.sizeUnit * 4}px;
+    .ant-card {
+      border-radius: 10px;
+      border-color: ${theme.colorBorderSecondary};
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    .ant-card-body {
+      padding: 14px 16px;
+    }
+    h3 {
+      font-variant-numeric: tabular-nums;
+    }
     @media (max-width: 960px) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -73,11 +85,6 @@ export default function AccessControlPage() {
     'all' | 'active' | 'inactive'
   >('all');
   const [roleSearch, setRoleSearch] = useState('');
-  const [rlsSearch, setRlsSearch] = useState('');
-  const [rlsRoleFilter, setRlsRoleFilter] = useState<number | 'all'>('all');
-  const [rlsDatasetFilter, setRlsDatasetFilter] = useState<number | 'all'>(
-    'all',
-  );
 
   // Drawers
   const [createUserOpen, setCreateUserOpen] = useState(false);
@@ -150,27 +157,6 @@ export default function AccessControlPage() {
     });
   }, [overview, roleSearch]);
 
-  const filteredRls = useMemo(() => {
-    if (!overview) return [];
-    const q = rlsSearch.trim().toLowerCase();
-    return overview.rls.filter(rule => {
-      if (rlsRoleFilter !== 'all' && !rule.role_ids.includes(rlsRoleFilter)) {
-        return false;
-      }
-      if (
-        rlsDatasetFilter !== 'all' &&
-        !rule.table_ids.includes(rlsDatasetFilter)
-      ) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        rule.name.toLowerCase().includes(q) ||
-        rule.clause.toLowerCase().includes(q) ||
-        rule.group_key.toLowerCase().includes(q)
-      );
-    });
-  }, [overview, rlsSearch, rlsRoleFilter, rlsDatasetFilter]);
 
   const handleToggleActive = async (user: AccessUser) => {
     try {
@@ -433,110 +419,6 @@ export default function AccessControlPage() {
     },
   ];
 
-  const rlsColumns: ColumnsType<AccessRlsRule> = [
-    {
-      title: '规则名称',
-      dataIndex: 'name',
-      key: 'name',
-      width: 240,
-      render: (_, record) => (
-        <Space direction="vertical" size={2}>
-          <Typography.Text strong>{record.name}</Typography.Text>
-          {record.group_key && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              组：{record.group_key}
-            </Typography.Text>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: '模式',
-      dataIndex: 'filter_type',
-      key: 'filter_type',
-      width: 90,
-      render: (val: string) => (
-        <Tag color={val === 'Base' ? 'purple' : 'blue'}>{val}</Tag>
-      ),
-    },
-    {
-      title: '绑定角色',
-      key: 'roles',
-      width: 210,
-      render: (_, record) => (
-        <Flex wrap="wrap" gap={4}>
-          {record.role_ids.map(rid => (
-            <Tag key={rid}>{roleMap.get(rid)?.name || `Role#${rid}`}</Tag>
-          ))}
-        </Flex>
-      ),
-    },
-    {
-      title: '绑定数据集',
-      key: 'tables',
-      width: 220,
-      render: (_, record) => (
-        <Flex wrap="wrap" gap={4}>
-          {record.table_ids.slice(0, 3).map(tid => {
-            const ds = datasetMap.get(tid);
-            return (
-              <Tag key={tid}>
-                {ds ? `${ds.database_name}.${ds.table_name}` : `Table#${tid}`}
-              </Tag>
-            );
-          })}
-          {record.table_ids.length > 3 && (
-            <Tag>+{record.table_ids.length - 3}</Tag>
-          )}
-        </Flex>
-      ),
-    },
-    {
-      title: 'SQL 过滤条件',
-      dataIndex: 'clause',
-      key: 'clause',
-      render: (val: string) => (
-        <Typography.Text
-          code
-          style={{ fontSize: 12, wordBreak: 'break-all' }}
-          ellipsis={{ tooltip: val }}
-        >
-          {val}
-        </Typography.Text>
-      ),
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 170,
-      render: (_, record) => (
-        <Space size={4}>
-          <Button
-            buttonStyle="link"
-            size="small"
-            onClick={() => setRlsDrawer({ mode: 'edit', rule: record })}
-          >
-            编辑
-          </Button>
-          <Button
-            buttonStyle="link"
-            size="small"
-            onClick={() => setRlsDrawer({ mode: 'duplicate', rule: record })}
-          >
-            复制
-          </Button>
-          <Popconfirm
-            title={`确定删除 RLS 规则「${record.name}」？`}
-            onConfirm={() => handleDeleteRls(record)}
-          >
-            <Button buttonStyle="link" size="small">
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
 
   const activeUsersCount = useMemo(
     () => (overview?.users || []).filter(u => u.active).length,
@@ -726,68 +608,15 @@ export default function AccessControlPage() {
             )}
 
             {activeTab === 'rls' && (
-              <Card padded>
-                <Flex
-                  wrap="wrap"
-                  gap={10}
-                  justify="space-between"
-                  align="center"
-                  style={{ marginBottom: 14 }}
-                >
-                  <Flex wrap="wrap" gap={10} style={{ flex: 1 }}>
-                    <Input
-                      allowClear
-                      style={{ maxWidth: 280 }}
-                      placeholder="搜索规则名称、SQL 条件或组键..."
-                      value={rlsSearch}
-                      onChange={e => setRlsSearch(e.target.value)}
-                    />
-                    <AntdSelect
-                      style={{ width: 210 }}
-                      value={rlsRoleFilter}
-                      onChange={val => setRlsRoleFilter(val)}
-                      showSearch
-                      optionFilterProp="label"
-                      options={[
-                        { value: 'all', label: '全部绑定角色' },
-                        ...overview.roles.map(r => ({
-                          value: r.id,
-                          label: r.name,
-                        })),
-                      ]}
-                    />
-                    <AntdSelect
-                      style={{ width: 250 }}
-                      value={rlsDatasetFilter}
-                      onChange={val => setRlsDatasetFilter(val)}
-                      showSearch
-                      optionFilterProp="label"
-                      options={[
-                        { value: 'all', label: '全部绑定数据集' },
-                        ...overview.datasets.map(ds => ({
-                          value: ds.id,
-                          label: `${ds.database_name}.${ds.table_name}`,
-                        })),
-                      ]}
-                    />
-                  </Flex>
-                  <Typography.Text type="secondary">
-                    显示 {filteredRls.length} / {overview.rls.length} 条规则
-                  </Typography.Text>
-                </Flex>
-                <AntdTable
-                  rowKey="id"
-                  size="small"
-                  loading={loading}
-                  columns={rlsColumns}
-                  dataSource={filteredRls}
-                  pagination={{
-                    pageSize: 20,
-                    showSizeChanger: true,
-                    pageSizeOptions: ['10', '20', '50', '100'],
-                  }}
-                />
-              </Card>
+              <RlsTab
+                overview={overview}
+                loading={loading}
+                roleMap={roleMap}
+                datasetMap={datasetMap}
+                onEdit={rule => setRlsDrawer({ mode: 'edit', rule })}
+                onDuplicate={rule => setRlsDrawer({ mode: 'duplicate', rule })}
+                onDelete={handleDeleteRls}
+              />
             )}
 
             {activeTab === 'diagnostics' && (

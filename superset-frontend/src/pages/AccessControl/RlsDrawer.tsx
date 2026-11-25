@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Select as AntdSelect } from 'antd';
-import { css, useTheme } from '@apache-superset/core/theme';
+import { css, styled, useTheme } from '@apache-superset/core/theme';
 import {
   Button,
   Drawer,
   Flex,
+  Icons,
   Input,
-  Radio,
   Typography,
 } from '@superset-ui/core/components';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
@@ -24,6 +24,142 @@ interface RlsDrawerProps {
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
+
+const DrawerBody = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+
+    .rls-section {
+      border: 1px solid ${theme.colorBorderSecondary};
+      border-radius: 10px;
+      background: ${theme.colorBgContainer};
+      overflow: hidden;
+    }
+
+    .rls-section-head {
+      padding: 9px 14px;
+      background: ${theme.colorFillQuaternary};
+      border-bottom: 1px solid ${theme.colorBorderSecondary};
+      font-size: 12.5px;
+      font-weight: 600;
+      color: ${theme.colorText};
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .rls-section-body {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .rls-field-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: ${theme.colorText};
+    }
+
+    .rls-field-req {
+      color: ${theme.colorError};
+      margin-right: 3px;
+    }
+
+    .rls-field-meta {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: ${theme.colorTextTertiary};
+      font-variant-numeric: tabular-nums;
+    }
+
+    .rls-mode-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .rls-mode-card {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid ${theme.colorBorderSecondary};
+      background: ${theme.colorBgContainer};
+      cursor: pointer;
+      transition: all ${theme.motionDurationFast};
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .rls-mode-card:hover {
+      border-color: ${theme.colorPrimaryBorder};
+    }
+
+    .rls-mode-card.active-regular {
+      border-color: ${theme.colorPrimary};
+      background: ${theme.colorPrimaryBg};
+    }
+
+    .rls-mode-card.active-base {
+      border-color: ${theme.colorWarning};
+      background: ${theme.colorWarningBg};
+    }
+
+    .rls-mode-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: ${theme.colorText};
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .rls-mode-desc {
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: ${theme.colorTextSecondary};
+    }
+
+    .rls-sql-shell {
+      border: 1px solid ${theme.colorBorderSecondary};
+      border-radius: 8px;
+      overflow: hidden;
+      background: ${theme.colorFillQuaternary};
+    }
+
+    .rls-sql-shell-bar {
+      padding: 6px 10px;
+      border-bottom: 1px solid ${theme.colorBorderSecondary};
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: ${theme.colorTextSecondary};
+    }
+
+    .rls-sql-shell textarea {
+      border: 0 !important;
+      box-shadow: none !important;
+      border-radius: 0 !important;
+      background: transparent !important;
+      font-family: ${theme.fontFamilyCode};
+      font-size: 12.5px;
+      line-height: 1.6;
+      padding: 10px 12px;
+    }
+  `}
+`;
 
 export function RlsDrawer({
   drawerState,
@@ -136,121 +272,191 @@ export function RlsDrawer({
   return (
     <Drawer
       title={title}
-      width={620}
       open={Boolean(drawerState)}
       onClose={onClose}
+      width={660}
+      destroyOnClose
       footer={
         <Flex justify="flex-end" gap={8}>
           <Button buttonStyle="secondary" onClick={onClose}>
             取消
           </Button>
-          <Button
-            buttonStyle="primary"
-            loading={saving}
-            onClick={handleSubmit}
-          >
-            {drawerState?.mode === 'edit' ? '保存规则' : '创建规则'}
+          <Button buttonStyle="primary" loading={saving} onClick={handleSubmit}>
+            {drawerState?.mode === 'edit' ? '保存更改' : '创建规则'}
           </Button>
         </Flex>
       }
     >
-      <Flex vertical gap={14}>
+      <DrawerBody>
         {errorMsg && <Alert type="error" showIcon message={errorMsg} />}
 
-        <div>
-          <Typography.Text strong>* 规则名称</Typography.Text>
-          <Input
-            style={{ marginTop: 6 }}
-            placeholder="例如：运营试点-ASIN-dataset-100"
-            value={name}
-            onChange={e => setName(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <Typography.Text strong>* 过滤模式（Filter Type）</Typography.Text>
-          <div style={{ marginTop: 6 }}>
-            <Radio.Group
-              value={filterType}
-              onChange={e => setFilterType(e.target.value)}
-            >
-              <Radio value="Regular">Regular（对所选角色生效）</Radio>
-              <Radio value="Base">Base（排除所选角色外全员生效）</Radio>
-            </Radio.Group>
+        <div className="rls-section">
+          <div className="rls-section-head">
+            <span>1. 基础信息</span>
           </div>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {filterType === 'Regular'
-              ? '仅当用户拥有下方选中的任意角色时，自动追加此 SQL WHERE 过滤。'
-              : '除下方选中的豁免角色（如 Admin）外，所有其他用户查询绑定表时均强制生效。'}
-          </Typography.Text>
+          <div className="rls-section-body">
+            <div>
+              <div className="rls-field-label">
+                <span>
+                  <span className="rls-field-req">*</span>规则名称
+                </span>
+              </div>
+              <Input
+                placeholder="例如：运营-台LED部与极简部 · shop_id"
+                value={name}
+                onChange={e => setName(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <div className="rls-field-label">
+                <span>
+                  <span className="rls-field-req">*</span>生效模式（Filter Type）
+                </span>
+              </div>
+              <div className="rls-mode-grid">
+                <button
+                  type="button"
+                  className={`rls-mode-card ${filterType === 'Regular' ? 'active-regular' : ''}`}
+                  onClick={() => setFilterType('Regular')}
+                >
+                  <div className="rls-mode-title">
+                    <span>常规受控（Regular）</span>
+                    {filterType === 'Regular' && (
+                      <Icons.CheckOutlined style={{ color: theme.colorPrimary }} />
+                    )}
+                  </div>
+                  <div className="rls-mode-desc">
+                    仅对下方选中的受控角色生效，未选中角色不受本规则约束。
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className={`rls-mode-card ${filterType === 'Base' ? 'active-base' : ''}`}
+                  onClick={() => setFilterType('Base')}
+                >
+                  <div className="rls-mode-title">
+                    <span>兜底豁免（Base）</span>
+                    {filterType === 'Base' && (
+                      <Icons.CheckOutlined style={{ color: theme.colorWarning }} />
+                    )}
+                  </div>
+                  <div className="rls-mode-desc">
+                    除下方选中的豁免角色外，其余所有用户查询绑定表均强制生效。
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="rls-field-label">
+                <span>分组键（Group Key）</span>
+                <span className="rls-field-meta">同组 OR 合并 · 留空 AND 合并</span>
+              </div>
+              <Input
+                placeholder="可选，例如：slite_rls"
+                value={groupKey}
+                onChange={e => setGroupKey(e.target.value)}
+              />
+            </div>
+          </div>
         </div>
 
-        <div>
-          <Typography.Text strong>
-            {filterType === 'Base' ? '豁免角色（Roles）' : '受控角色（Roles）'}
-          </Typography.Text>
-          <AntdSelect
-            mode="multiple"
-            style={{ width: '100%', marginTop: 6 }}
-            placeholder="搜索并选择角色"
-            optionFilterProp="label"
-            value={roleIds}
-            onChange={vals => setRoleIds(vals)}
-            options={roleOptions}
-          />
+        <div className="rls-section">
+          <div className="rls-section-head">
+            <span>2. 生效范围</span>
+            <span className="rls-field-meta">
+              {roleIds.length} 个角色 · {tableIds.length} 个数据集
+            </span>
+          </div>
+          <div className="rls-section-body">
+            <div>
+              <div className="rls-field-label">
+                <span>
+                  {filterType === 'Base'
+                    ? '豁免角色（不受此规则约束）'
+                    : '受控角色（命中以下角色时生效）'}
+                </span>
+                <span className="rls-field-meta">已选 {roleIds.length} 个</span>
+              </div>
+              <AntdSelect
+                mode="multiple"
+                allowClear
+                maxTagCount="responsive"
+                style={{ width: '100%' }}
+                placeholder="搜索并选择角色"
+                optionFilterProp="label"
+                value={roleIds}
+                onChange={vals => setRoleIds(vals)}
+                options={roleOptions}
+              />
+            </div>
+
+            <div>
+              <div className="rls-field-label">
+                <span>
+                  <span className="rls-field-req">*</span>绑定数据集（Tables）
+                </span>
+                <span className="rls-field-meta">已选 {tableIds.length} 个</span>
+              </div>
+              <AntdSelect
+                mode="multiple"
+                allowClear
+                maxTagCount="responsive"
+                style={{ width: '100%' }}
+                placeholder="搜索并选择要应用过滤的数据集"
+                optionFilterProp="label"
+                value={tableIds}
+                onChange={vals => setTableIds(vals)}
+                options={tableOptions}
+              />
+            </div>
+          </div>
         </div>
 
-        <div>
-          <Typography.Text strong>* 绑定数据集（Tables）</Typography.Text>
-          <AntdSelect
-            mode="multiple"
-            style={{ width: '100%', marginTop: 6 }}
-            placeholder="搜索并选择要应用过滤的数据集"
-            optionFilterProp="label"
-            value={tableIds}
-            onChange={vals => setTableIds(vals)}
-            options={tableOptions}
-          />
-        </div>
+        <div className="rls-section">
+          <div className="rls-section-head">
+            <span>3. SQL 过滤条件与备注</span>
+          </div>
+          <div className="rls-section-body">
+            <div>
+              <div className="rls-field-label">
+                <span>
+                  <span className="rls-field-req">*</span>SQL WHERE 条件（Clause）
+                </span>
+                <span className="rls-field-meta">{clause.length} 字符</span>
+              </div>
+              <div className="rls-sql-shell">
+                <div className="rls-sql-shell-bar">
+                  <span>支持 Jinja 宏（如 &#123;&#123; current_username() &#125;&#125;）</span>
+                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                    WHERE 子句
+                  </Typography.Text>
+                </div>
+                <Input.TextArea
+                  rows={6}
+                  placeholder="例如：shop_id IN (SELECT shop_id FROM shop_staff WHERE ...)"
+                  value={clause}
+                  onChange={e => setClause(e.target.value)}
+                />
+              </div>
+            </div>
 
-        <div>
-          <Typography.Text strong>
-            分组键（Group Key，同组内多条规则按 OR 合并，留空按 AND 合并）
-          </Typography.Text>
-          <Input
-            style={{ marginTop: 6 }}
-            placeholder="可选，例如：shop_scope"
-            value={groupKey}
-            onChange={e => setGroupKey(e.target.value)}
-          />
+            <div>
+              <div className="rls-field-label">
+                <span>备注说明（Description）</span>
+                <span className="rls-field-meta">可选</span>
+              </div>
+              <Input.TextArea
+                rows={2}
+                placeholder="记录这条规则的业务用途或变更原因"
+                value={description}
+                onChange={e => setDescription(e.target.value)}
+              />
+            </div>
+          </div>
         </div>
-
-        <div>
-          <Typography.Text strong>* SQL WHERE 条件（Clause）</Typography.Text>
-          <Input.TextArea
-            rows={5}
-            style={{ marginTop: 6 }}
-            css={css`
-              font-family: ${theme.fontFamilyCode};
-              font-size: 12px;
-            `}
-            placeholder="例如：shop_id IN (SELECT shop_id FROM shop_staff WHERE ...)"
-            value={clause}
-            onChange={e => setClause(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <Typography.Text strong>备注说明（Description）</Typography.Text>
-          <Input.TextArea
-            rows={2}
-            style={{ marginTop: 6 }}
-            placeholder="可选，记录这条规则的业务用途"
-            value={description}
-            onChange={e => setDescription(e.target.value)}
-          />
-        </div>
-      </Flex>
+      </DrawerBody>
     </Drawer>
   );
 }
