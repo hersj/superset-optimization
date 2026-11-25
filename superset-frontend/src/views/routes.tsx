@@ -151,6 +151,13 @@ const UsersList: LazyExoticComponent<any> = lazy(
   () => import(/* webpackChunkName: "UsersList" */ 'src/pages/UsersList'),
 );
 
+const AccessControl = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "AccessControl" */ 'src/pages/AccessControl'
+    ),
+);
+
 const McpConnections = lazy(
   () =>
     import(/* webpackChunkName: "McpConnections" */ 'src/pages/McpConnections'),
@@ -356,6 +363,10 @@ const isAdmin = isUserAdmin(user);
 
 if (isAdmin) {
   routes.push(
+    {
+      path: '/access-control/',
+      Component: AccessControl,
+    },
     {
       path: '/roles/',
       Component: RolesList,
