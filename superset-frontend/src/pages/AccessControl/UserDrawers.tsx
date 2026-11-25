@@ -559,7 +559,7 @@ export function EditUserDrawer({
           {effective && (
             <div>
               <Flex align="center" gap={8} style={{ marginBottom: 8 }}>
-                <Icons.SafetyCertificateOutlined />
+                <Icons.LockOutlined />
                 <Typography.Text strong>有效权限透视（按当前勾选实时计算）</Typography.Text>
               </Flex>
               <Collapse
