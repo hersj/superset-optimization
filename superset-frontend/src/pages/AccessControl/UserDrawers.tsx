@@ -28,6 +28,8 @@ import {
   splitChineseName,
 } from './utils';
 
+const SUPERSET_LOGIN_URL = 'https://superset.kakanuo.com/login/';
+
 interface QuickCreateUserDrawerProps {
   open: boolean;
   overview: AccessOverview | null;
@@ -117,7 +119,7 @@ export function QuickCreateUserDrawer({
       const roleNames = u.roles.map(r => r.name).join(', ');
       setCreatedCredText(
         [
-          `Superset 登录地址：${window.location.origin}/login/`,
+          `Superset 登录地址：${SUPERSET_LOGIN_URL}`,
           `用户名：${u.username}`,
           `初始密码：${password}`,
           `姓名：${getUserDisplayName(u)}`,
@@ -397,7 +399,7 @@ export function EditUserDrawer({
     setResettingPwd(true);
     try {
       await resetAccessUserPassword(user.id, newPassword);
-      const copyStr = `Superset 密码已重置\n登录地址：${window.location.origin}/login/\n用户名：${user.username}\n新密码：${newPassword}`;
+      const copyStr = `Superset 密码已重置\n登录地址：${SUPERSET_LOGIN_URL}\n用户名：${user.username}\n新密码：${newPassword}`;
       if (navigator.clipboard) {
         navigator.clipboard.writeText(copyStr).catch(() => {});
       }
