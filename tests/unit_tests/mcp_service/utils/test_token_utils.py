@@ -637,3 +637,30 @@ class TestTruncateOversizedResponse:
         assert isinstance(result, dict)
         assert result["id"] == 1  # Scalar fields preserved
         assert len(notes) > 0
+
+
+class TestUnicodeAndToolResultTokenEstimation:
+    """Verify CJK JSON isn't ASCII-escaped 6x and ToolResult isn't double-counted."""
+
+    def test_chinese_dict_not_inflated_by_ascii_escaping(self) -> None:
+        payload = {"rows": [{"FBA仓储费｜AWD手续费金额": 12.34} for _ in range(10)]}
+        tokens = estimate_response_tokens(payload)
+        # Raw UTF-8 JSON is ~350 chars (~100 tokens); ASCII-escaped was ~260+ tokens
+        assert tokens < 130
+
+    def test_tool_result_not_double_counted(self) -> None:
+        from types import SimpleNamespace
+        import json as std_json
+
+        payload = {"rows": [{"销售额": 100.5, "店铺名称": "站点A"} for _ in range(10)]}
+        text = std_json.dumps(payload, ensure_ascii=False)
+        fake_tool_result = SimpleNamespace(
+            content=[SimpleNamespace(text=text)],
+            structured_content=payload,
+            model_dump=lambda: {
+                "content": [{"type": "text", "text": text}],
+                "structured_content": payload,
+            },
+        )
+        assert estimate_response_tokens(fake_tool_result) == estimate_token_count(text)
+        assert get_response_size_bytes(fake_tool_result) == len(text.encode("utf-8"))

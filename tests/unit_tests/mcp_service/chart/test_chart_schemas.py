@@ -765,3 +765,54 @@ class TestParseChartConfig:
     def test_coerce_invalid_json_string_raises(self) -> None:
         with pytest.raises(ValidationError):
             GenerateChartRequest(dataset_id=1, config="not valid json")
+
+
+class TestUnicodeColumnNames:
+    """Verify Chinese/Unicode column names are accepted while injection is blocked."""
+
+    @pytest.mark.parametrize(
+        "col_name",
+        [
+            "销售额",
+            "年月",
+            "主PF",
+            "店铺名称",
+            "FBA仓储费｜AWD手续费金额",
+            "毛利率（美元）",
+            "成本、费用￥",
+        ],
+    )
+    def test_column_ref_accepts_chinese_names(self, col_name: str) -> None:
+        ref = ColumnRef(name=col_name)
+        assert ref.name == col_name
+
+    def test_filter_and_trendline_accept_chinese_columns(self) -> None:
+        from superset.mcp_service.chart.schemas import (
+            BigNumberChartConfig,
+            FilterConfig,
+        )
+
+        flt = FilterConfig(column="店铺名称", op="=", value="US-1")
+        assert flt.column == "店铺名称"
+
+        bn = BigNumberChartConfig(
+            chart_type="big_number",
+            metric=ColumnRef(name="销售额", aggregate="SUM"),
+            temporal_column="年月",
+            show_trendline=True,
+        )
+        assert bn.temporal_column == "年月"
+
+    @pytest.mark.parametrize(
+        "bad_name",
+        [
+            "sales; DROP TABLE users",
+            "a' OR '1'='1",
+            "col(1)",
+            "<script>alert(1)</script>",
+            "col--comment",
+        ],
+    )
+    def test_column_ref_still_rejects_injection(self, bad_name: str) -> None:
+        with pytest.raises(ValidationError):
+            ColumnRef(name=bad_name)

@@ -710,6 +710,26 @@ async def get_chart_data(  # noqa: C901
                     error=f"No data available for chart {chart.id}", error_type="NoData"
                 )
 
+            if request.limit:
+                data = data[: request.limit]
+
+            if request.columns:
+                requested_set = set(request.columns)
+                selected_columns = [col for col in raw_columns if col in requested_set]
+                if not selected_columns:
+                    return ChartError(
+                        error=(
+                            f"None of the requested columns {request.columns} were "
+                            f"found in chart {chart.id}. Available columns (first 20): "
+                            f"{raw_columns[:20]}"
+                        ),
+                        error_type="ColumnsNotFound",
+                    )
+                raw_columns = selected_columns
+                data = [
+                    {col: row.get(col) for col in selected_columns} for row in data
+                ]
+
             # Create rich column metadata
             columns = []
             for col_name in raw_columns:
@@ -1014,6 +1034,24 @@ async def _query_from_form_data(
                 error="No data available for unsaved chart.",
                 error_type="NoData",
             )
+
+        if request.limit:
+            data = data[: request.limit]
+
+        if request.columns:
+            requested_set = set(request.columns)
+            selected_columns = [col for col in raw_columns if col in requested_set]
+            if not selected_columns:
+                return ChartError(
+                    error=(
+                        f"None of the requested columns {request.columns} were "
+                        f"found in unsaved chart. Available columns (first 20): "
+                        f"{raw_columns[:20]}"
+                    ),
+                    error_type="ColumnsNotFound",
+                )
+            raw_columns = selected_columns
+            data = [{col: row.get(col) for col in selected_columns} for row in data]
 
         columns = []
         for col_name in raw_columns:

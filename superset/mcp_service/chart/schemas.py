@@ -491,6 +491,11 @@ class UnknownFieldCheckMixin(BaseModel):
         return _check_unknown_fields(data, cls)
 
 
+# Allows ASCII and Unicode word chars (including CJK) plus safe separators
+# and fullwidth display punctuation, while blocking SQL/HTML metacharacters.
+COLUMN_NAME_PATTERN = r"^[\w][\w\s\-\.\u3001\uff08\uff09\uffe5\uff5c\uff05]*$"
+
+
 class ColumnRef(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -498,7 +503,7 @@ class ColumnRef(BaseModel):
         ...,
         min_length=1,
         max_length=255,
-        pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_\s\-\.]*$",
+        pattern=COLUMN_NAME_PATTERN,
         validation_alias=AliasChoices("name", "column_name"),
     )
     label: str | None = Field(None, max_length=500)
@@ -572,7 +577,7 @@ class FilterConfig(BaseModel):
         ...,
         min_length=1,
         max_length=255,
-        pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_\s\-\.]*$",
+        pattern=COLUMN_NAME_PATTERN,
         validation_alias=AliasChoices("column", "col"),
     )
     op: Literal[
@@ -911,7 +916,7 @@ class BigNumberChartConfig(UnknownFieldCheckMixin):
         ),
         min_length=1,
         max_length=255,
-        pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_\s\-\.]*$",
+        pattern=COLUMN_NAME_PATTERN,
     )
     time_grain: TimeGrain | None = Field(
         None,
@@ -1496,6 +1501,14 @@ class GetChartDataRequest(QueryCacheControl):
             '"time_range": "2026-10-01 : 2026-11-01"}. To name the date column, '
             "use a TEMPORAL_RANGE filter instead of time_range."
         ),
+    )
+    columns: list[str] | None = Field(
+        default=None,
+        description=(
+            "Optional list of column/metric names to return (alias: select_columns). "
+            "Useful for wide tables or pivot tables with many metrics."
+        ),
+        validation_alias=AliasChoices("columns", "select_columns"),
     )
     format: Literal["json", "csv", "excel"] = Field(
         default="json", description="Data export format"

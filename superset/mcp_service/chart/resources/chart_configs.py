@@ -250,7 +250,7 @@ def get_chart_configs_resource() -> str:
             "Always verify column names with get_dataset_info before charting",
             "Use generate_explore_link for preview, generate_chart for saving",
             "Each column label must be unique across the entire configuration",
-            "Column names must match: ^[a-zA-Z0-9_][a-zA-Z0-9_ \\-\\.]*$",
+            "Column names may use ASCII or Unicode word characters (including Chinese), spaces, hyphens, and dots",
         ],
     }
 

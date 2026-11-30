@@ -65,6 +65,67 @@ def estimate_token_count(text: str | bytes) -> int:
     return max(1, int(text_length / CHARS_PER_TOKEN))
 
 
+def _serialize_response_text(response: ToolResponse) -> str:
+    """Serialize a tool response to UTF-8 text without double-counting ToolResult."""
+    import simplejson
+    from superset.utils import json as superset_json
+
+    # FastMCP ToolResult carries both `content` (serialized text blocks) and
+    # `structured_content` (the same payload as a dict). Measuring both via
+    # model_dump() double-counts the response and double-escapes JSON text.
+    content = getattr(response, "content", None)
+    structured_content = getattr(response, "structured_content", None)
+    if isinstance(content, list) and (
+        structured_content is not None
+        or (
+            content
+            and all(
+                hasattr(block, "text") or hasattr(block, "data") for block in content
+            )
+        )
+    ):
+        parts: list[str] = []
+        for block in content:
+            text = getattr(block, "text", None)
+            if isinstance(text, str):
+                parts.append(text)
+            else:
+                data = getattr(block, "data", None)
+                if isinstance(data, str):
+                    parts.append(data)
+                elif isinstance(data, bytes):
+                    parts.append(data.decode("utf-8", errors="replace"))
+        if parts:
+            return "\n".join(parts)
+        if structured_content is not None:
+            return simplejson.dumps(
+                structured_content,
+                default=superset_json.json_iso_dttm_ser,
+                ignore_nan=True,
+                ensure_ascii=False,
+            )
+
+    if hasattr(response, "model_dump"):
+        return simplejson.dumps(
+            response.model_dump(),
+            default=superset_json.json_iso_dttm_ser,
+            ignore_nan=True,
+            ensure_ascii=False,
+        )
+    if isinstance(response, (dict, list)):
+        return simplejson.dumps(
+            response,
+            default=superset_json.json_iso_dttm_ser,
+            ignore_nan=True,
+            ensure_ascii=False,
+        )
+    if isinstance(response, bytes):
+        return response.decode("utf-8", errors="replace")
+    if isinstance(response, str):
+        return response
+    return str(response)
+
+
 def estimate_response_tokens(response: ToolResponse) -> int:
     """
     Estimate token count for an MCP tool response.
@@ -78,23 +139,7 @@ def estimate_response_tokens(response: ToolResponse) -> int:
         Estimated number of tokens
     """
     try:
-        from superset.utils import json
-
-        # Convert response to JSON string for accurate estimation
-        if hasattr(response, "model_dump"):
-            # Pydantic model
-            response_str = json.dumps(response.model_dump())
-        elif isinstance(response, (dict, list)):
-            response_str = json.dumps(response)
-        elif isinstance(response, bytes):
-            # Delegate to estimate_token_count which handles decoding safely
-            return estimate_token_count(response)
-        elif isinstance(response, str):
-            response_str = response
-        else:
-            response_str = str(response)
-
-        return estimate_token_count(response_str)
+        return estimate_token_count(_serialize_response_text(response))
     except Exception as e:  # noqa: BLE001
         logger.warning("Failed to estimate response tokens: %s", e)
         # Return a high estimate to be safe (conservative fallback)
@@ -112,20 +157,9 @@ def get_response_size_bytes(response: ToolResponse) -> int:
         Size in bytes
     """
     try:
-        from superset.utils import json
-
-        if hasattr(response, "model_dump"):
-            response_str = json.dumps(response.model_dump())
-        elif isinstance(response, (dict, list)):
-            response_str = json.dumps(response)
-        elif isinstance(response, bytes):
+        if isinstance(response, bytes):
             return len(response)
-        elif isinstance(response, str):
-            return len(response.encode("utf-8"))
-        else:
-            response_str = str(response)
-
-        return len(response_str.encode("utf-8"))
+        return len(_serialize_response_text(response).encode("utf-8"))
     except Exception as e:  # noqa: BLE001
         logger.warning("Failed to get response size: %s", e)
         # Return a conservative large value to avoid allowing oversized responses

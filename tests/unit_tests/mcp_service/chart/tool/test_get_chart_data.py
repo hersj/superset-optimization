@@ -672,6 +672,14 @@ class TestGetChartDataRequestSchema:
         assert data["limit"] == 50
         assert data["format"] == "json"
 
+    def test_request_with_columns_and_select_columns_alias(self):
+        """Test optional column projection and its select_columns alias."""
+        req1 = GetChartDataRequest(identifier=1, columns=["biz_day", "销售额"])
+        assert req1.columns == ["biz_day", "销售额"]
+
+        req2 = GetChartDataRequest(identifier=1, select_columns=["biz_day", "lt"])
+        assert req2.columns == ["biz_day", "lt"]
+
 
 class TestChartDataCommandValidation:
     """Tests that ChartDataCommand.validate() is called before run().
