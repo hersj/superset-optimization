@@ -22,6 +22,7 @@ import {
   getColumnLabel,
   getCustomPeriodComparison,
   mergeCustomPeriodComparisonRows,
+  remapCustomPeriodPersonalSortOrder,
   formatCustomPeriodComparisonLabel,
   Currency,
   DataRecord,
@@ -530,7 +531,13 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     ),
     personalSort:
       normalizePersonalSort(rawFormData.personal_sort, rawFormData) ?? null,
-    personalSortOrder: queriesData[0].personal_sort_order,
+    personalSortOrder: period
+      ? remapCustomPeriodPersonalSortOrder(
+          queriesData[0].personal_sort_order,
+          data,
+          temporalDimensions,
+        )
+      : queriesData[0].personal_sort_order,
     ownState: chartProps.ownState,
     ...(period
       ? {

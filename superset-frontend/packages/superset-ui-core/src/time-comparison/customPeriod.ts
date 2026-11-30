@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { QueryFormData, QueryObject } from '../query';
+import { PersonalSortOrder, QueryFormData, QueryObject } from '../query';
 import { DataRecord } from '../types';
 import { getTimeFormatter } from '../time-format/TimeFormatterRegistrySingleton';
 import { TimeGranularity } from '../time-format/types';
@@ -417,4 +417,53 @@ export function mergeCustomPeriodComparisonRows(
     });
     return entry.row;
   });
+}
+
+/** Re-key server personal_sort_order temporal values to match merged period labels. */
+export function remapCustomPeriodPersonalSortOrder(
+  order: PersonalSortOrder | undefined,
+  mergedRows: DataRecord[],
+  temporalDimensions: string[] = [],
+): PersonalSortOrder | undefined {
+  if (
+    !order?.columns.length ||
+    !order.values.length ||
+    !temporalDimensions.length
+  ) {
+    return order;
+  }
+  const timeDimensions = new Set(temporalDimensions);
+  const temporalColumnIndexes = order.columns
+    .map((column, index) => (timeDimensions.has(column) ? index : -1))
+    .filter(index => index >= 0);
+  if (!temporalColumnIndexes.length) return order;
+
+  const labelsByDimension = new Map<string, Map<string, string>>();
+  temporalColumnIndexes.forEach(colIndex => {
+    const dim = order.columns[colIndex];
+    const map = new Map<string, string>();
+    mergedRows.forEach(row => {
+      const mergedValue = row[dim];
+      if (typeof mergedValue !== 'string') return;
+      const match = / · 当前 (\d{4}-\d{2}-\d{2}) \/ 对比 /.exec(mergedValue);
+      if (match && !map.has(match[1])) {
+        map.set(match[1], mergedValue);
+      }
+    });
+    labelsByDimension.set(dim, map);
+  });
+
+  return {
+    columns: order.columns,
+    values: order.values.map(tuple =>
+      tuple.map((value, colIndex) => {
+        const dim = order.columns[colIndex];
+        const map = labelsByDimension.get(dim);
+        if (!map || value == null) return value;
+        if (typeof value === 'string' && / · 当前 /.test(value)) return value;
+        const calendarDate = normalizeDate(value);
+        return map.get(calendarDate) ?? value;
+      }),
+    ),
+  };
 }

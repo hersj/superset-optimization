@@ -22,6 +22,7 @@ import {
   ComparisonType,
   getCustomPeriodComparison,
   mergeCustomPeriodComparisonRows,
+  remapCustomPeriodPersonalSortOrder,
   calculatePeriodDifference,
   CUSTOM_PERIOD_SUFFIX,
   CurrencyFormatter,
@@ -625,6 +626,11 @@ const transformProps = (
         {
           ...current,
           data,
+          personal_sort_order: remapCustomPeriodPersonalSortOrder(
+            current.personal_sort_order,
+            data,
+            temporalDimensions,
+          ),
           rowcount: data.length,
           coltypes: current.coltypes.map((type, index) =>
             temporalDimensions.includes(current.colnames[index])

@@ -293,3 +293,64 @@ test('table candidate ranking uses every raw dimension, keeps null distinct and 
     null,
   ]);
 });
+
+test('table custom period comparison remaps temporal personal_sort_order keys', () => {
+  const source = cloneDeep(testData.advanced);
+  const octMs = Date.parse('2026-10-01T00:00:00Z');
+  const augMs = Date.parse('2026-08-01T00:00:00Z');
+  source.rawFormData.groupby = ['biz_day', 'name'];
+  source.rawFormData.metrics = ['sum__num'];
+  source.rawFormData.row_limit = 100;
+  source.rawFormData.time_grain_sqla = 'P1M';
+  source.rawFormData.personal_sort = metricSort;
+  source.rawFormData.extra_form_data = {
+    custom_form_data: {
+      custom_period_comparison: {
+        currentTimeRange: '2026-10-01 : 2026-11-01',
+        comparisonTimeRange: '2026-08-01 : 2026-09-01',
+        timeColumn: 'biz_day',
+      },
+    },
+  };
+  source.datasource.columns = [
+    ...(source.datasource.columns || []),
+    { column_name: 'biz_day', is_dttm: true } as any,
+  ];
+  source.queriesData = [
+    {
+      ...source.queriesData[0],
+      colnames: ['biz_day', 'name', 'sum__num'],
+      coltypes: [
+        GenericDataType.Temporal,
+        GenericDataType.String,
+        GenericDataType.Numeric,
+      ],
+      data: [
+        { biz_day: octMs, name: 'LED1', sum__num: 10 },
+        { biz_day: octMs, name: '香薰7', sum__num: 90 },
+      ],
+      personal_sort_order: {
+        columns: ['biz_day', 'name'],
+        values: [
+          [octMs, '香薰7'],
+          [octMs, 'LED1'],
+        ],
+      },
+    },
+    {
+      ...source.queriesData[0],
+      colnames: ['biz_day', 'name', 'sum__num'],
+      coltypes: [
+        GenericDataType.Temporal,
+        GenericDataType.String,
+        GenericDataType.Numeric,
+      ],
+      data: [
+        { biz_day: augMs, name: 'LED1', sum__num: 8 },
+        { biz_day: augMs, name: '香薰7', sum__num: 50 },
+      ],
+    },
+  ];
+  const transformed = transformProps(source);
+  expect(transformed.data.map(row => row.name)).toEqual(['香薰7', 'LED1']);
+});

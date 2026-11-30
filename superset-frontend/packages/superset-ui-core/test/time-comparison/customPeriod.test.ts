@@ -24,6 +24,7 @@ import {
   getCustomComparisonBucketDate,
   getPeriodDayCount,
   mergeCustomPeriodComparisonRows,
+  remapCustomPeriodPersonalSortOrder,
 } from '../../src/time-comparison/customPeriod';
 import { QueryObject } from '../../src/query';
 const period = {
@@ -567,3 +568,48 @@ test.each([
     ).toBe(expected);
   },
 );
+
+test('remapCustomPeriodPersonalSortOrder aligns raw temporal sort keys with merged labels', () => {
+  const octMs = Date.parse('2026-10-01T00:00:00Z');
+  const sepMs = Date.parse('2026-09-01T00:00:00Z');
+  const mergedRows = mergeCustomPeriodComparisonRows(
+    [
+      { biz_day: sepMs, lt: 'A', sales: 10 },
+      { biz_day: octMs, lt: 'B', sales: 50 },
+      { biz_day: octMs, lt: 'A', sales: 20 },
+    ],
+    [
+      { biz_day: Date.parse('2026-07-01T00:00:00Z'), lt: 'A', sales: 8 },
+      { biz_day: Date.parse('2026-08-01T00:00:00Z'), lt: 'B', sales: 40 },
+    ],
+    ['biz_day', 'lt'],
+    ['sales'],
+    {
+      currentTimeRange: '2026-09-01 : 2026-11-01',
+      comparisonTimeRange: '2026-07-01 : 2026-09-01',
+      timeColumn: 'biz_day',
+    },
+    'P1M',
+    ['biz_day'],
+  );
+  const remapped = remapCustomPeriodPersonalSortOrder(
+    {
+      columns: ['biz_day', 'lt'],
+      values: [
+        [octMs, 'B'],
+        [octMs, 'A'],
+        [sepMs, 'A'],
+      ],
+    },
+    mergedRows,
+    ['biz_day'],
+  );
+  expect(remapped).toEqual({
+    columns: ['biz_day', 'lt'],
+    values: [
+      ['第2月 · 当前 2026-10-01 / 对比 2026-08-01', 'B'],
+      ['第2月 · 当前 2026-10-01 / 对比 2026-08-01', 'A'],
+      ['第1月 · 当前 2026-09-01 / 对比 2026-07-01', 'A'],
+    ],
+  });
+});

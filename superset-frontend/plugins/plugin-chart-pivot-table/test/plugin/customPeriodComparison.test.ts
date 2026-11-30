@@ -1,5 +1,13 @@
-import { mergeCustomPeriodComparisonRows } from '@superset-ui/core';
+import {
+  ChartProps,
+  mergeCustomPeriodComparisonRows,
+  QueryFormData,
+} from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
+import { supersetTheme } from '@apache-superset/core/theme';
 import { PivotData, naturalSort } from '../../src/react-pivottable/utilities';
+import { applyPivotPersonalSort } from '../../src/react-pivottable/TableRenderers';
+import transformProps from '../../src/plugin/transformProps';
 import {
   createCustomPeriodAggregator,
   unpivotCustomPeriodData,
@@ -548,4 +556,137 @@ test('calendar day metrics use the selected period calendar at subtotals and tot
     current: 7,
     comparison: 14,
   });
+});
+
+test('custom period comparison preserves personal sort order when rows include a temporal dimension', () => {
+  const octMs = Date.parse('2026-10-01T00:00:00Z');
+  const sepMs = Date.parse('2026-09-01T00:00:00Z');
+  const metric = {
+    expressionType: 'SQL' as const,
+    sqlExpression: 'SUM("sales")',
+    label: '销售额',
+    optionName: 'metric_sales',
+  };
+  const formData = {
+    datasource: '184__table',
+    viz_type: 'pivot_table_v2',
+    groupbyRows: ['biz_day', 'lt'],
+    groupbyColumns: [],
+    metrics: [metric],
+    aggregateFunction: 'Sum',
+    rowOrder: 'key_a_to_z',
+    colOrder: 'key_a_to_z',
+    row_limit: 50000,
+    time_grain_sqla: 'P1M',
+    pivot_period_comparison_display: 'inline',
+    personal_sort: {
+      mode: 'metric',
+      field: 'metric_sales',
+      direction: 'desc',
+    },
+    extra_form_data: {
+      custom_form_data: {
+        custom_period_comparison: {
+          currentTimeRange: '2026-09-01 : 2026-11-01',
+          comparisonTimeRange: '2026-07-01 : 2026-09-01',
+          timeColumn: 'biz_day',
+        },
+      },
+    },
+  } as unknown as QueryFormData;
+  const chartProps = new ChartProps({
+    formData,
+    width: 800,
+    height: 600,
+    theme: supersetTheme,
+    datasource: {
+      columns: [{ column_name: 'biz_day', is_dttm: true }],
+      metrics: [],
+    },
+    queriesData: [
+      {
+        colnames: ['biz_day', 'lt', '销售额'],
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.String,
+          GenericDataType.Numeric,
+        ],
+        data: [
+          { biz_day: sepMs, lt: 'LED1', 销售额: 25 },
+          { biz_day: octMs, lt: 'LED1', 销售额: 30 },
+          { biz_day: octMs, lt: '香薰7', 销售额: 500 },
+          { biz_day: octMs, lt: '极简圆12', 销售额: 200 },
+        ],
+        personal_sort_order: {
+          columns: ['biz_day', 'lt'],
+          values: [
+            [octMs, '香薰7'],
+            [octMs, '极简圆12'],
+            [octMs, 'LED1'],
+            [sepMs, 'LED1'],
+          ],
+        },
+      },
+      {
+        colnames: ['biz_day', 'lt', '销售额'],
+        coltypes: [
+          GenericDataType.Temporal,
+          GenericDataType.String,
+          GenericDataType.Numeric,
+        ],
+        data: [
+          {
+            biz_day: Date.parse('2026-07-01T00:00:00Z'),
+            lt: 'LED1',
+            销售额: 20,
+          },
+          {
+            biz_day: Date.parse('2026-08-01T00:00:00Z'),
+            lt: 'LED1',
+            销售额: 10,
+          },
+          {
+            biz_day: Date.parse('2026-08-01T00:00:00Z'),
+            lt: '香薰7',
+            销售额: 400,
+          },
+        ],
+      },
+    ],
+  });
+  const transformed = transformProps(chartProps);
+  const octLabel = '第2月 · 当前 2026-10-01 / 对比 2026-08-01';
+  const sepLabel = '第1月 · 当前 2026-09-01 / 对比 2026-07-01';
+  expect(transformed.personalSortOrder?.values).toEqual([
+    [octLabel, '香薰7'],
+    [octLabel, '极简圆12'],
+    [octLabel, 'LED1'],
+    [sepLabel, 'LED1'],
+  ]);
+  const sortedRows = applyPivotPersonalSort(
+    {
+      rows: ['biz_day', 'lt'],
+      cols: ['Metric'],
+      personalSort: transformed.personalSort,
+      personalSortOrder: transformed.personalSortOrder,
+      freezeMetricIds: transformed.freezeMetricIds,
+      freezeMetricAxis: 'Metric',
+      aggregatorName: 'Custom period',
+      tableOptions: {},
+      onContextMenu: jest.fn(),
+    },
+    [
+      [sepLabel, 'LED1'],
+      [octLabel, 'LED1'],
+      [octLabel, '极简圆12'],
+      [octLabel, '香薰7'],
+    ],
+    false,
+  );
+  expect(sortedRows).toEqual([
+    [octLabel, '香薰7'],
+    [octLabel, '极简圆12'],
+    [octLabel, 'LED1'],
+    [sepLabel, 'LED1'],
+  ]);
 });
