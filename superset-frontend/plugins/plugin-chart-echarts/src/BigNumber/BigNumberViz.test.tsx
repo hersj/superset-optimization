@@ -57,11 +57,15 @@ test('custom comparison fits the actual 161.5 by 92 content budget without shrin
     const header = element(container, '.header-line');
     const summary = element(container, '.subheader-line');
     const primary = element(summary, '.comparison-stat-primary');
-    const context = element(summary, '.comparison-stat-context');
+    const items = Array.from(
+      summary.querySelectorAll<HTMLElement>('.comparison-stat-item'),
+    );
     expect(primary).toHaveTextContent('-58.1%');
     expect(primary.className).toContain('is-negative');
-    expect(context).toHaveTextContent(`对比 ${formatter(31000)}`);
-    expect(context).toHaveTextContent(formatter(-18000));
+    expect(items.map(el => el.textContent)).toEqual([
+      `对比 ${formatter(31000)}`,
+      formatter(-18000),
+    ]);
     expect(text.style.width).toBe('100%');
     expect(summary.style.width).toBe('100%');
     expect(summary.style.flexShrink).toBe('0');
@@ -71,7 +75,7 @@ test('custom comparison fits the actual 161.5 by 92 content budget without shrin
     expect(pixels(header.style.lineHeight)).toBeGreaterThanOrEqual(
       pixels(header.style.fontSize),
     );
-    expect(pixels(summary.style.fontSize)).toBe(12.5);
+    expect(pixels(summary.style.fontSize)).toBe(12);
     [header, summary].forEach(node => {
       expect(pixels(node.style.margin)).toBe(0);
       expect(pixels(node.style.padding)).toBe(0);
@@ -80,11 +84,11 @@ test('custom comparison fits the actual 161.5 by 92 content budget without shrin
     });
     const occupied =
       pixels(header.style.height) +
-      pixels(summary.style.height) +
+      pixels(summary.style.minHeight) +
       pixels(text.style.gap);
     expect(occupied).toBe(60);
     expect(occupied).toBeLessThanOrEqual(92);
-    expect(pixels(summary.style.height)).toBe(20);
+    expect(pixels(summary.style.minHeight)).toBe(20);
     expect(container.querySelector('.subtitle-line')).toBeNull();
     expect(summary.title).toContain('2026-08-05');
     expect(summary.title).toContain('2026-09-07');
@@ -178,9 +182,13 @@ test('custom comparison renders compact inline summary and tightens prefix curre
   );
   expect(element(container, '.header-line')).toHaveTextContent('$4,168,385');
   const primary = element(container, '.comparison-stat-primary');
-  const context = element(container, '.comparison-stat-context');
+  const items = Array.from(
+    container.querySelectorAll<HTMLElement>('.comparison-stat-item'),
+  );
   expect(primary).toHaveTextContent('+15.2%');
   expect(primary.className).toContain('is-positive');
-  expect(context).toHaveTextContent('对比 $3,618,738');
-  expect(context).toHaveTextContent('+$549,648');
+  expect(items.map(el => el.textContent)).toEqual([
+    '对比 $3,618,738',
+    '+$549,648',
+  ]);
 });

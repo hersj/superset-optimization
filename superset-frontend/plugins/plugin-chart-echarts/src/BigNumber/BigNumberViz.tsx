@@ -354,8 +354,8 @@ function BigNumberVis({
             className="subheader-line comparison-inline-summary"
             title={tooltipText}
             style={{
-              fontSize: 12.5,
-              height: comparisonHeight,
+              fontSize: 12,
+              minHeight: comparisonHeight,
               width: '100%',
               margin: 0,
               padding: 0,
@@ -365,15 +365,10 @@ function BigNumberVis({
             <span className={`comparison-stat-primary ${primaryTone}`}>
               {primaryValue}
             </span>
-            <span className="comparison-stat-context">
-              <span>对比 {baseline}</span>
-              {rate !== '—' && delta !== '—' && (
-                <>
-                  <span className="comparison-stat-sep">·</span>
-                  <span>{delta}</span>
-                </>
-              )}
-            </span>
+            <span className="comparison-stat-item">对比 {baseline}</span>
+            {rate !== '—' && delta !== '—' && (
+              <span className="comparison-stat-item">{delta}</span>
+            )}
           </div>
         );
       }
@@ -744,16 +739,18 @@ const StyledBigNumberVis = styled(BigNumberVis)`
 
       .comparison-inline-summary {
         display: flex;
+        flex-wrap: wrap;
         align-items: baseline;
-        gap: 8px;
-        line-height: 20px;
-        white-space: nowrap;
+        column-gap: 8px;
+        row-gap: 2px;
+        line-height: 18px;
         font-variant-numeric: tabular-nums;
       }
 
       .comparison-stat-primary {
         font-weight: 600;
         flex-shrink: 0;
+        white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
 
@@ -769,20 +766,12 @@ const StyledBigNumberVis = styled(BigNumberVis)`
         color: #dc2626;
       }
 
-      .comparison-stat-context {
-        display: inline-flex;
-        align-items: baseline;
-        gap: 5px;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
+      .comparison-stat-item {
         color: #64748b;
         font-weight: 400;
+        white-space: nowrap;
+        flex-shrink: 0;
         font-variant-numeric: tabular-nums;
-      }
-
-      .comparison-stat-sep {
-        color: #cbd5e1;
       }
 
       .comparison-stat-line {
