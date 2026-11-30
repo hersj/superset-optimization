@@ -34,6 +34,34 @@ import { EventHandlers } from '../types';
 
 const defaultNumberFormatter = getNumberFormatter();
 
+const compactCurrencySpacing = (value: string) =>
+  value.replace(/^([+-]?)\$\s+/, '$1$');
+
+const getComparisonTone = (value: string) =>
+  value.startsWith('+')
+    ? 'is-positive'
+    : value.startsWith('-') ||
+        value.includes(' -') ||
+        /^[^\d+\-\s]+-/.test(value)
+      ? 'is-negative'
+      : 'is-baseline';
+
+const parseStructuredComparison = (lines: string[]) => {
+  if (lines.length !== 3) return null;
+  const map = new Map<string, string>();
+  lines.forEach(line => {
+    const idx = line.indexOf(' ');
+    if (idx > 0) {
+      map.set(line.slice(0, idx), compactCurrencySpacing(line.slice(idx + 1)));
+    }
+  });
+  const baseline = map.get('对比值');
+  const delta = map.get('差额');
+  const rate = map.get('变化率');
+  if (!baseline || !delta || !rate) return null;
+  return { baseline, delta, rate };
+};
+
 const PROPORTION = {
   // text size: proportion of the chart container sans trendline
   METRIC_NAME: 0.125,
@@ -71,9 +99,13 @@ function BigNumberVis({
   const kickerVisible = showTimestamp && props.timestamp != null;
   const comparisonLines =
     customComparison && subheader ? subheader.split('\n') : [];
-  const comparisonHeight = comparisonLines.length * 16;
+  const structuredComparison = parseStructuredComparison(comparisonLines);
+  const comparisonHeight = structuredComparison
+    ? 20
+    : comparisonLines.length * 16;
+  const comparisonGap = structuredComparison ? 8 : 4;
   const extraTextRows = Number(metricVisible) + Number(kickerVisible);
-  // Keep readable 12px/16px stat rows; use the remaining budget for the main value.
+  // Keep readable stat row; use the remaining budget for the main value.
   const customHeaderHeight = Math.max(
     16,
     Math.min(
@@ -81,7 +113,7 @@ function BigNumberVis({
       textHeight -
         comparisonHeight -
         extraTextRows * 16 -
-        (extraTextRows + 1) * 4,
+        (extraTextRows + 1) * comparisonGap,
     ),
   );
 
@@ -227,13 +259,13 @@ function BigNumberVis({
     if (bigNumber === null || bigNumber === undefined) {
       text = t('No data');
     } else if (typeof bigNumber === 'number') {
-      text = headerFormatter(bigNumber);
+      text = compactCurrencySpacing(headerFormatter(bigNumber));
     } else {
       // For string/boolean/Date values, convert to number if possible, else show as string
       const numValue = Number(bigNumber);
       text = Number.isNaN(numValue)
         ? String(bigNumber)
-        : headerFormatter(numValue);
+        : compactCurrencySpacing(headerFormatter(numValue));
     }
 
     const hasThresholdColorFormatter =
@@ -306,6 +338,45 @@ function BigNumberVis({
     const text = subheader;
     if (!text) return null;
     if (customComparison) {
+      if (structuredComparison) {
+        const { baseline, delta, rate } = structuredComparison;
+        const primaryValue = rate !== '—' ? rate : delta;
+        const primaryTone = getComparisonTone(primaryValue);
+        const tooltipText = [
+          props.subtitleTooltip,
+          `对比值 ${baseline} · 差额 ${delta} · 变化率 ${rate}`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        return (
+          <div
+            ref={subheaderRef}
+            className="subheader-line comparison-inline-summary"
+            title={tooltipText}
+            style={{
+              fontSize: 12.5,
+              height: comparisonHeight,
+              width: '100%',
+              margin: 0,
+              padding: 0,
+              flexShrink: 0,
+            }}
+          >
+            <span className={`comparison-stat-primary ${primaryTone}`}>
+              {primaryValue}
+            </span>
+            <span className="comparison-stat-context">
+              <span>对比 {baseline}</span>
+              {rate !== '—' && delta !== '—' && (
+                <>
+                  <span className="comparison-stat-sep">·</span>
+                  <span>{delta}</span>
+                </>
+              )}
+            </span>
+          </div>
+        );
+      }
       return (
         <div
           ref={subheaderRef}
@@ -323,17 +394,12 @@ function BigNumberVis({
           {comparisonLines.map(line => {
             const sepIndex = line.indexOf(' ');
             const label = sepIndex > 0 ? line.slice(0, sepIndex) : '';
-            const value = sepIndex > 0 ? line.slice(sepIndex + 1) : line;
+            const value =
+              sepIndex > 0 ? compactCurrencySpacing(line.slice(sepIndex + 1)) : line;
             const isDeltaMetric = label === '差额' || label === '变化率';
-            const toneClass = !isDeltaMetric
-              ? 'is-baseline'
-              : value.startsWith('+')
-                ? 'is-positive'
-                : value.startsWith('-') ||
-                    value.includes(' -') ||
-                    /^[^\d+\-\s]+-/.test(value)
-                  ? 'is-negative'
-                  : 'is-baseline';
+            const toneClass = isDeltaMetric
+              ? getComparisonTone(value)
+              : 'is-baseline';
             return (
               <div
                 key={line}
@@ -488,7 +554,7 @@ function BigNumberVis({
   };
 
   const getTotalElementsHeight = () => {
-    const marginPerElement = customComparison ? 4 : 8; // custom flex gap versus ordinary bottom margin
+    const marginPerElement = customComparison ? comparisonGap : 8; // custom flex gap versus ordinary bottom margin
 
     const refs = [
       metricNameRef,
@@ -535,7 +601,7 @@ function BigNumberVis({
           style={{
             height: allTextHeight,
             ...(customComparison
-              ? { width: '100%', gap: 4, flexShrink: 0 }
+              ? { width: '100%', gap: comparisonGap, flexShrink: 0 }
               : {}),
             ...(overflow
               ? {
@@ -596,7 +662,7 @@ function BigNumberVis({
         className="text-container"
         style={
           customComparison
-            ? { width: '100%', gap: 4, flexShrink: 0 }
+            ? { width: '100%', gap: comparisonGap, flexShrink: 0 }
             : undefined
         }
       >
@@ -674,6 +740,49 @@ const StyledBigNumberVis = styled(BigNumberVis)`
         font-weight: 600;
         letter-spacing: -0.025em;
         font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-inline-summary {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        line-height: 20px;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-stat-primary {
+        font-weight: 600;
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-stat-primary.is-baseline {
+        color: #475569;
+      }
+
+      .comparison-stat-primary.is-positive {
+        color: #15803d;
+      }
+
+      .comparison-stat-primary.is-negative {
+        color: #dc2626;
+      }
+
+      .comparison-stat-context {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 5px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #64748b;
+        font-weight: 400;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-stat-sep {
+        color: #cbd5e1;
       }
 
       .comparison-stat-line {
