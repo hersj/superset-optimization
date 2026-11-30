@@ -144,6 +144,9 @@ const DEFAULT_DYNAMIC_SERIES_LIMIT = 10;
 const DEFAULT_CATEGORICAL_X_AXIS_ROW_LIMIT = 20;
 const DEFAULT_PIE_ROW_LIMIT = 15;
 
+const TEMPORAL_COLUMN_NAME_RE =
+  /^(?:ds|dt|dttm|ts|date|datetime|day|week|month|quarter|year|biz_day|biz_date|biz_month|month_start|month_end|week_start|week_end|snapshot_month|snapshot_date|snapshot_at|stat_month|stat_date|.*_(?:date|day|month|week|time|at|dttm|ts|dt|month_start|week_start)|.*(?:日期|时间))$/i;
+
 function isTemporalColumn(
   column: QueryFormColumn | undefined,
   formData: JsonObject | undefined,
@@ -153,7 +156,19 @@ function isTemporalColumn(
   if (!name) return false;
   if (formData?.temporal_columns_lookup?.[name]) return true;
   if (name === formData?.granularity_sqla) return true;
-  return false;
+  const adhocFilters = [
+    ...ensureIsArray(formData?.adhoc_filters),
+    ...ensureIsArray(formData?.adhoc_filters_b),
+  ];
+  if (
+    adhocFilters.some(
+      (filter: any) =>
+        filter?.operator === 'TEMPORAL_RANGE' && filter?.subject === name,
+    )
+  ) {
+    return true;
+  }
+  return TEMPORAL_COLUMN_NAME_RE.test(name.trim());
 }
 
 function isAxisChartType(chartType: string | undefined): boolean {

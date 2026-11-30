@@ -687,3 +687,83 @@ test('raw-mode table skips dynamic groupby safely and crossDatasetByColumnName m
     }),
   );
 });
+
+test('auto dimensionTarget detects temporal x_axis even when temporal_columns_lookup and granularity_sqla are absent', () => {
+  const bizDayArgs = makeGroupByArgs(['department_label']);
+  bizDayArgs.chart.form_data = {
+    ...bizDayArgs.chart.form_data,
+    viz_type: 'mixed_timeseries',
+    x_axis: 'biz_day',
+    groupby: [],
+    groupby_b: [],
+    adhoc_filters: [
+      { subject: 'biz_day', operator: 'TEMPORAL_RANGE', comparator: 'No filter' },
+    ],
+  };
+  bizDayArgs.chartCustomizationItems![0].controlValues.dimensionTarget = 'auto';
+  bizDayArgs.chartCustomizationItems![0].controlValues.seriesLimit = 10;
+  expect(getFormDataWithExtraFilters(bizDayArgs)).toEqual(
+    expect.objectContaining({
+      x_axis: 'biz_day',
+      groupby: ['department_label'],
+      groupby_b: ['department_label'],
+      series_limit: 10,
+      series_limit_b: 10,
+    }),
+  );
+
+  const monthArgs = makeGroupByArgs(['site']);
+  monthArgs.chart.form_data = {
+    ...monthArgs.chart.form_data,
+    viz_type: 'echarts_timeseries_bar',
+    x_axis: 'snapshot_month',
+    groupby: ['competitor'],
+  };
+  monthArgs.chartCustomizationItems![0].controlValues.dimensionTarget = 'auto';
+  monthArgs.chartCustomizationItems![0].controlValues.seriesLimit = 10;
+  expect(getFormDataWithExtraFilters(monthArgs)).toEqual(
+    expect.objectContaining({
+      x_axis: 'snapshot_month',
+      groupby: ['site'],
+      series_limit: 10,
+    }),
+  );
+
+  const monthStartArgs = makeGroupByArgs(['lt']);
+  monthStartArgs.chart.form_data = {
+    ...monthStartArgs.chart.form_data,
+    viz_type: 'echarts_timeseries_line',
+    x_axis: 'month_start',
+    groupby: [],
+  };
+  monthStartArgs.chartCustomizationItems![0].controlValues.dimensionTarget =
+    'auto';
+  expect(getFormDataWithExtraFilters(monthStartArgs)).toEqual(
+    expect.objectContaining({
+      x_axis: 'month_start',
+      groupby: ['lt'],
+      series_limit: 10,
+    }),
+  );
+
+  const sqlCategoricalArgs = makeGroupByArgs(['main_pl']);
+  sqlCategoricalArgs.chart.form_data = {
+    ...sqlCategoricalArgs.chart.form_data,
+    viz_type: 'echarts_timeseries_bar',
+    x_axis: {
+      expressionType: 'SQL',
+      label: 'SKU',
+      sqlExpression: "COALESCE(kk_sku, '未归属SKU')",
+    },
+    groupby: [],
+    row_limit: 50,
+  };
+  sqlCategoricalArgs.chartCustomizationItems![0].controlValues.dimensionTarget =
+    'auto';
+  expect(getFormDataWithExtraFilters(sqlCategoricalArgs)).toEqual(
+    expect.objectContaining({
+      x_axis: 'main_pl',
+      row_limit: 20,
+    }),
+  );
+});
