@@ -68,6 +68,10 @@ export function parseBigNumberPeriodValue(value: unknown): number | null {
     : null;
 }
 
+function normalizeSignedPrefixCurrency(formatted: string): string {
+  return formatted.replace(/^([^\d+\-\s]+)\s+-/, '-$1 ');
+}
+
 export function formatBigNumberPeriodComparison(
   current: unknown,
   comparison: unknown,
@@ -79,12 +83,14 @@ export function formatBigNumberPeriodComparison(
   );
   const baseline =
     typeof comparison === 'number' && Number.isFinite(comparison)
-      ? formatter(comparison)
+      ? normalizeSignedPrefixCurrency(formatter(comparison))
       : '—';
   const delta =
     valueDifference === null
       ? '—'
-      : `${valueDifference > 0 ? '+' : ''}${formatter(valueDifference)}`;
+      : valueDifference > 0
+        ? `+${formatter(valueDifference)}`
+        : normalizeSignedPrefixCurrency(formatter(valueDifference));
   const percent =
     percentDifferenceNum === null
       ? '—'

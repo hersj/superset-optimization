@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { css, styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
@@ -29,7 +29,7 @@ import {
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import DashboardEntry from './DashboardEntry';
-import useDashboardPins from './useDashboardPins';
+import useDashboardPins, { type PinnedDashboard } from './useDashboardPins';
 import {
   CaliberPill,
   StatusIndicator,
@@ -134,15 +134,32 @@ const Grid = styled.div<{ $editing?: boolean }>`
       text-overflow: ellipsis;
     }
 
-    .pin-unpin-btn {
+    .pin-card-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
       flex-shrink: 0;
-      color: ${theme.colorPrimary};
-      opacity: 0.78;
+    }
+
+    .pin-unpin-btn,
+    .pin-action-btn {
+      flex-shrink: 0;
+      opacity: 0.72;
       padding: 2px 4px;
     }
 
+    .pin-unpin-btn {
+      color: ${theme.colorPrimary};
+    }
+
+    .pin-action-btn {
+      color: ${theme.colorTextSecondary};
+    }
+
     .ant-card:hover .pin-unpin-btn,
-    .pin-unpin-btn:focus-visible {
+    .ant-card:hover .pin-action-btn,
+    .pin-unpin-btn:focus-visible,
+    .pin-action-btn:focus-visible {
       opacity: 1;
     }
 
@@ -174,6 +191,7 @@ const Grid = styled.div<{ $editing?: boolean }>`
 
 type DashboardPinsProps = ReturnType<typeof useDashboardPins> & {
   collapseOverflow?: boolean;
+  renderActions?: (dashboard: PinnedDashboard) => ReactNode;
 };
 
 export default function DashboardPins({
@@ -186,6 +204,7 @@ export default function DashboardPins({
   savePins,
   togglePin,
   collapseOverflow = false,
+  renderActions,
 }: DashboardPinsProps) {
   const dragged = useRef<number>();
   const [editing, setEditing] = useState(false);
@@ -317,16 +336,19 @@ export default function DashboardPins({
                       </div>
                     )}
                   </div>
-                  <Button
-                    className="pin-unpin-btn"
-                    buttonStyle="link"
-                    buttonSize="xsmall"
-                    disabled={saving}
-                    aria-label={t('Unpin %s', dashboard.dashboard_title)}
-                    onClick={() => togglePin(dashboard)}
-                  >
-                    <Icons.PushpinFilled />
-                  </Button>
+                  <div className="pin-card-actions">
+                    <Button
+                      className="pin-unpin-btn"
+                      buttonStyle="link"
+                      buttonSize="xsmall"
+                      disabled={saving}
+                      aria-label={t('Unpin %s', dashboard.dashboard_title)}
+                      onClick={() => togglePin(dashboard)}
+                    >
+                      <Icons.PushpinFilled />
+                    </Button>
+                    {renderActions?.(dashboard)}
+                  </div>
                 </Flex>
                 {editing && (
                   <Flex gap="small" wrap className="pin-reorder-bar">

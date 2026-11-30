@@ -168,3 +168,25 @@ test('large custom cards retain a responsive main value instead of a universal 2
   expect(pixels(header.style.fontSize)).toBeGreaterThan(28);
   expect(pixels(header.style.height)).toBe(105);
 });
+
+test('custom comparison marks positive and negative delta/rate values with semantic classes', () => {
+  const { container } = render(
+    <BigNumberViz
+      width={220}
+      height={110}
+      bigNumber={13156545}
+      showMetricName={false}
+      subheader={'对比值 $ 6,868,284\n差额 +$ 6,288,261\n变化率 +91.6%'}
+      subtitleTooltip="完整期间详情"
+      refs={{}}
+    />,
+  );
+  const values = Array.from(
+    container.querySelectorAll<HTMLElement>('.comparison-stat-value'),
+  );
+  expect(values.map(v => v.className)).toEqual([
+    expect.stringContaining('is-baseline'),
+    expect.stringContaining('is-positive'),
+    expect.stringContaining('is-positive'),
+  ]);
+});

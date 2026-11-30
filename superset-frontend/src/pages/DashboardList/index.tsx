@@ -527,6 +527,9 @@ function DashboardList(props: DashboardListProps) {
             return dashboard;
           }),
         );
+        if (pinnedIds.has(edits.id)) {
+          personalPins.retry();
+        }
       },
       createErrorHandler(errMsg =>
         addDangerToast(
@@ -1152,9 +1155,15 @@ function DashboardList(props: DashboardListProps) {
                       </>
                     }
                     onConfirm={() => {
+                      const deletedId = dashboardToDelete.id;
                       handleDashboardDelete(
                         dashboardToDelete,
-                        refreshData,
+                        () => {
+                          refreshData();
+                          if (pinnedIds.has(deletedId)) {
+                            personalPins.retry();
+                          }
+                        },
                         addSuccessToast,
                         addDangerToast,
                         undefined,
@@ -1214,6 +1223,75 @@ function DashboardList(props: DashboardListProps) {
                           <DashboardPins
                             {...personalPins}
                             collapseOverflow={scope === 'all'}
+                            renderActions={
+                              canEdit || canExport || canDelete
+                                ? pin => {
+                                    const pinDashboard = pin as Dashboard;
+                                    const items: MenuItem[] = [];
+                                    if (canEdit) {
+                                      items.push({
+                                        key: 'edit',
+                                        label: (
+                                          <>
+                                            <Icons.EditOutlined data-test="edit-alt" />{' '}
+                                            {t('Edit')}
+                                          </>
+                                        ),
+                                        onClick: () =>
+                                          openDashboardEditModal(pinDashboard),
+                                      });
+                                    }
+                                    if (canExport) {
+                                      items.push({
+                                        key: 'export',
+                                        label: (
+                                          <>
+                                            <Icons.UploadOutlined />{' '}
+                                            {t('Export')}
+                                          </>
+                                        ),
+                                        onClick: () =>
+                                          handleBulkDashboardExport([
+                                            pinDashboard,
+                                          ]),
+                                      });
+                                    }
+                                    if (canDelete) {
+                                      items.push({
+                                        key: 'delete',
+                                        label: (
+                                          <>
+                                            <Icons.DeleteOutlined data-test="dashboard-list-trash-icon" />{' '}
+                                            {t('Delete')}
+                                          </>
+                                        ),
+                                        onClick: () =>
+                                          setDashboardToDelete(pinDashboard),
+                                        danger: true,
+                                      });
+                                    }
+                                    return (
+                                      <Dropdown
+                                        menu={{ items }}
+                                        trigger={['click']}
+                                      >
+                                        <Button
+                                          className="pin-action-btn"
+                                          buttonStyle="link"
+                                          buttonSize="xsmall"
+                                          data-test="pinned-dashboard-menu"
+                                          aria-label={t(
+                                            'Actions for %s',
+                                            pin.dashboard_title,
+                                          )}
+                                        >
+                                          <Icons.MoreOutlined />
+                                        </Button>
+                                      </Dropdown>
+                                    );
+                                  }
+                                : undefined
+                            }
                           />
                         )}
                       </div>

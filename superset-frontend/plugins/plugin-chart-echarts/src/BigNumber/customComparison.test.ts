@@ -28,3 +28,10 @@ test.each([
     expect(formatBigNumberPeriodComparison(a, b, String)).toBe(expected);
   },
 );
+
+test('normalizes negative prefix currency sign before symbol', () => {
+  const spacedUsd = (v: number) => `$ ${v.toLocaleString('en-US')}`;
+  expect(formatBigNumberPeriodComparison(707143, 913788, spacedUsd)).toBe(
+    '对比值 $ 913,788\n差额 -$ 206,645\n变化率 -22.6%',
+  );
+});

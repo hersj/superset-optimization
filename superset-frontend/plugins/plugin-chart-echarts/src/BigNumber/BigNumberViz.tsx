@@ -320,15 +320,39 @@ function BigNumberVis({
             flexShrink: 0,
           }}
         >
-          {comparisonLines.map(line => (
-            <div
-              key={line}
-              className="comparison-stat-line"
-              style={{ whiteSpace: 'nowrap', lineHeight: '16px' }}
-            >
-              {line}
-            </div>
-          ))}
+          {comparisonLines.map(line => {
+            const sepIndex = line.indexOf(' ');
+            const label = sepIndex > 0 ? line.slice(0, sepIndex) : '';
+            const value = sepIndex > 0 ? line.slice(sepIndex + 1) : line;
+            const isDeltaMetric = label === '差额' || label === '变化率';
+            const toneClass = !isDeltaMetric
+              ? 'is-baseline'
+              : value.startsWith('+')
+                ? 'is-positive'
+                : value.startsWith('-') ||
+                    value.includes(' -') ||
+                    /^[^\d+\-\s]+-/.test(value)
+                  ? 'is-negative'
+                  : 'is-baseline';
+            return (
+              <div
+                key={line}
+                className="comparison-stat-line"
+                style={{ whiteSpace: 'nowrap', lineHeight: '16px' }}
+              >
+                {label ? (
+                  <>
+                    <span className="comparison-stat-label">{label}</span>{' '}
+                    <span className={`comparison-stat-value ${toneClass}`}>
+                      {value}
+                    </span>
+                  </>
+                ) : (
+                  line
+                )}
+              </div>
+            );
+          })}
         </div>
       );
     }
@@ -643,6 +667,45 @@ const StyledBigNumberVis = styled(BigNumberVis)`
     .subtitle-line {
       line-height: 1em;
       margin-bottom: ${theme.sizeUnit * 2}px;
+    }
+
+    &.custom-period-comparison {
+      .header-line {
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-stat-line {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-stat-label {
+        display: inline-block;
+        min-width: 38px;
+        color: #64748b;
+        font-weight: 400;
+      }
+
+      .comparison-stat-value {
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .comparison-stat-value.is-baseline {
+        color: #475569;
+      }
+
+      .comparison-stat-value.is-positive {
+        color: #15803d;
+      }
+
+      .comparison-stat-value.is-negative {
+        color: #dc2626;
+      }
     }
 
     &.is-fallback-value {

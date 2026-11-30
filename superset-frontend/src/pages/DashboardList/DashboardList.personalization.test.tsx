@@ -147,3 +147,28 @@ test('collapses pinned shelf to two rows (6 cards) when more than 6 are pinned a
   userEvent.click(within(shelf).getByRole('button', { name: 'Collapse' }));
   await waitFor(() => expect(within(shelf).getAllByRole('link')).toHaveLength(6));
 });
+
+test('allows editing a pinned dashboard directly from the pinned shelf menu', async () => {
+  setupMocks();
+  fetchMock.modifyRoute('dashboard-pins', {
+    response: { result: [mockDashboards[0].id] },
+  });
+  fetchMock.get(
+    `glob:*/api/v1/dashboard/${mockDashboards[0].id}`,
+    { result: mockDashboards[0] },
+    { overwriteRoutes: true },
+  );
+  renderDashboardList(mockAdminUser);
+  const shelf = await screen.findByRole('region', {
+    name: 'My pinned dashboards',
+  });
+  const actionsButton = await within(shelf).findByRole('button', {
+    name: `Actions for ${mockDashboards[0].dashboard_title}`,
+  });
+  userEvent.click(actionsButton);
+  const editItem = await screen.findByText('Edit');
+  userEvent.click(editItem);
+  await waitFor(() =>
+    expect(screen.getByText('Dashboard properties')).toBeInTheDocument(),
+  );
+});
