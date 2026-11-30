@@ -81,6 +81,7 @@ const cachedFormdataByChart: Record<
     dataMask: DataMask;
     extraControls: Record<string, string | boolean | null | string[]>;
     nativeFilters: PartialFilters;
+    chartCustomizationItems?: ChartCustomization[];
     personalRowLimit?: number;
   }
 > = {};
@@ -137,16 +138,51 @@ function extractColumnNames(columns: unknown[]): string[] {
   return columnNames;
 }
 
+type DynamicDimensionTarget = 'auto' | 'groupby' | 'x_axis' | 'pivot_rows';
+
+const DEFAULT_DYNAMIC_SERIES_LIMIT = 10;
+const DEFAULT_CATEGORICAL_X_AXIS_ROW_LIMIT = 20;
+const DEFAULT_PIE_ROW_LIMIT = 15;
+
+function isTemporalColumn(
+  column: QueryFormColumn | undefined,
+  formData: JsonObject | undefined,
+): boolean {
+  if (!column) return false;
+  const name = getColumnLabel(column);
+  if (!name) return false;
+  if (formData?.temporal_columns_lookup?.[name]) return true;
+  if (name === formData?.granularity_sqla) return true;
+  return false;
+}
+
+function isAxisChartType(chartType: string | undefined): boolean {
+  return Boolean(
+    chartType?.startsWith('echarts_timeseries') ||
+      chartType?.startsWith('echarts_area') ||
+      chartType === 'mixed_timeseries',
+  );
+}
+
 function buildExistingColumnsSet(
   chart: ChartQueryPayload,
-  replaceS2Rows: boolean,
+  skipPivotColumns: boolean,
+  skipXAxis: boolean,
 ): Set<string> {
   const existingColumns = new Set<string>();
   const chartType = chart.form_data?.viz_type;
 
   const xAxisColumn = chart.form_data?.x_axis;
-  if (xAxisColumn && chartType !== 'heatmap' && chartType !== 'heatmap_v2') {
-    existingColumns.add(xAxisColumn);
+  if (
+    xAxisColumn &&
+    !skipXAxis &&
+    chartType !== 'heatmap' &&
+    chartType !== 'heatmap_v2'
+  ) {
+    const xAxisLabel = getColumnLabel(xAxisColumn);
+    if (xAxisLabel) {
+      existingColumns.add(xAxisLabel);
+    }
   }
 
   const metrics = chart.form_data?.metrics || [];
@@ -183,7 +219,7 @@ function buildExistingColumnsSet(
 
   if (
     (chartType === 'pivot_table_v2' || chartType === 'antv_s2_pivot') &&
-    !replaceS2Rows
+    !skipPivotColumns
   ) {
     const pivotColumns = extractColumnNames(
       chart.form_data?.groupbyColumns || [],
@@ -198,19 +234,21 @@ function applyChartSpecificGroupBy(
   chartType: string,
   groupByColumns: string[],
   existingGroupBy: string[],
-  xAxisColumn?: string,
+  xAxisColumn?: QueryFormColumn,
 ): any {
   const groupByFormData: any = {};
 
   if (groupByColumns.length === 0) return groupByFormData;
 
+  const xAxisLabel = xAxisColumn ? getColumnLabel(xAxisColumn) : undefined;
+
   if (
     chartType?.startsWith('echarts_timeseries') ||
     chartType?.startsWith('echarts_area')
   ) {
-    if (xAxisColumn) {
+    if (xAxisLabel) {
       const nonConflictingGroupByColumns = groupByColumns.filter(
-        columnName => columnName !== xAxisColumn,
+        columnName => columnName !== xAxisLabel,
       );
       groupByFormData.groupby =
         nonConflictingGroupByColumns.length > 0
@@ -220,6 +258,16 @@ function applyChartSpecificGroupBy(
       groupByFormData.groupby =
         groupByColumns.length > 0 ? groupByColumns : existingGroupBy;
     }
+  } else if (chartType === 'mixed_timeseries') {
+    const nonConflicting = xAxisLabel
+      ? groupByColumns.filter(columnName => columnName !== xAxisLabel)
+      : groupByColumns;
+    if (nonConflicting.length > 0) {
+      groupByFormData.groupby = nonConflicting;
+      groupByFormData.groupby_b = nonConflicting;
+    }
+  } else if (chartType === 'pie') {
+    groupByFormData.groupby = [groupByColumns[0]];
   } else if (chartType === 'word_cloud') {
     const { limitedColumns } = limitColumnsForChartType(
       chartType,
@@ -231,7 +279,7 @@ function applyChartSpecificGroupBy(
     groupByFormData.groupby =
       groupByColumns.length > 0
         ? [groupByColumns[0]]
-        : existingGroupBy.filter(col => col !== xAxisColumn);
+        : existingGroupBy.filter(col => col !== xAxisLabel);
   } else if (chartType === 'waterfall') {
     const { limitedColumns } = limitColumnsForChartType(
       chartType,
@@ -285,6 +333,20 @@ function applyChartSpecificGroupBy(
   return groupByFormData;
 }
 
+function resolveSeriesLimitCap(
+  existingLimit: unknown,
+  cap: number,
+): number | undefined {
+  if (!Number.isFinite(cap) || cap <= 0) {
+    return undefined;
+  }
+  const existingNum = Number(existingLimit);
+  if (!Number.isFinite(existingNum) || existingNum <= 0 || existingNum > cap) {
+    return cap;
+  }
+  return undefined;
+}
+
 function processGroupByCustomizations(
   chartCustomizationItems: ChartCustomization[],
   chart: ChartQueryPayload,
@@ -294,8 +356,10 @@ function processGroupByCustomizations(
   >,
 ): {
   groupby?: string[];
+  groupby_b?: string[];
   order_by_cols?: string[];
   x_axis?: string;
+  x_axis_sort?: string;
   series?: string;
   columns?: string[];
   entity?: string;
@@ -303,6 +367,10 @@ function processGroupByCustomizations(
   target?: string;
   groupbyColumns?: QueryFormColumn[];
   groupbyRows?: QueryFormColumn[];
+  series_limit?: number;
+  series_limit_b?: number;
+  row_limit?: number;
+  row_limit_b?: number;
 } {
   if (!chartCustomizationItems || chartCustomizationItems.length === 0) {
     return {};
@@ -323,28 +391,60 @@ function processGroupByCustomizations(
     if (!targetDataset) return false;
 
     const targetDatasetId = String(targetDataset);
-    const datasetMatches = chartDatasetId === targetDatasetId;
+    const crossDataset =
+      item.controlValues?.crossDatasetByColumnName === true;
+    const datasetMatches = crossDataset || chartDatasetId === targetDatasetId;
     const chartMatches =
       item.chartsInScope == null || item.chartsInScope.includes(chart.id);
 
     return datasetMatches && chartMatches;
   });
 
-  const chartType = chart.form_data?.viz_type;
-  if (isChartWithoutGroupBy(chartType) || chartType === 'chord') {
+  if (matchingCustomizations.length === 0) {
     return {};
   }
 
-  const replaceS2Rows =
-    (chartType === 'antv_s2_pivot' ||
+  const chartType = chart.form_data?.viz_type;
+  if (
+    isChartWithoutGroupBy(chartType) ||
+    chartType === 'chord' ||
+    (chartType === 'table' && chart.form_data?.query_mode === 'raw')
+  ) {
+    return {};
+  }
+
+  const explicitTarget = matchingCustomizations.find(
+    item =>
+      typeof item.controlValues?.dimensionTarget === 'string' &&
+      item.controlValues.dimensionTarget.length > 0,
+  )?.controlValues?.dimensionTarget as DynamicDimensionTarget | undefined;
+
+  const isPivotChart =
+    chartType === 'pivot_table_v2' || chartType === 'antv_s2_pivot';
+  const replacePivotRows =
+    (isPivotChart &&
+      (explicitTarget === 'auto' || explicitTarget === 'pivot_rows')) ||
+    ((chartType === 'antv_s2_pivot' ||
       (chartType === 'pivot_table_v2' &&
         chart.form_data?.pivot_renderer === 's2')) &&
-    matchingCustomizations.some(
-      item => item.controlValues?.replaceS2Rows === true,
-    );
-  const existingColumns = buildExistingColumnsSet(chart, replaceS2Rows);
-  const existingGroupBy = ensureIsArray(chart.form_data?.groupby);
+      matchingCustomizations.some(
+        item => item.controlValues?.replaceS2Rows === true,
+      ));
+
   const xAxisColumn = chart.form_data?.x_axis;
+  const xAxisIsTemporal = isTemporalColumn(xAxisColumn, chart.form_data);
+  const replaceXAxis =
+    isAxisChartType(chartType) &&
+    Boolean(xAxisColumn) &&
+    (explicitTarget === 'x_axis' ||
+      (explicitTarget === 'auto' && !xAxisIsTemporal));
+
+  const existingColumns = buildExistingColumnsSet(
+    chart,
+    replacePivotRows,
+    replaceXAxis,
+  );
+  const existingGroupBy = ensureIsArray(chart.form_data?.groupby);
 
   const groupByColumns: string[] = [];
   let orderByConfig: string[] | undefined;
@@ -406,24 +506,60 @@ function processGroupByCustomizations(
     }
   });
 
-  const groupByFormData = applyChartSpecificGroupBy(
-    chartType,
-    groupByColumns,
-    existingGroupBy,
-    xAxisColumn,
-  );
+  if (groupByColumns.length === 0) {
+    return {};
+  }
 
-  if (groupByColumns.length && replaceS2Rows) {
-    // Keep the time axis while replacing the business dimensions on S2 rows.
+  let groupByFormData: any;
+  if (replaceXAxis) {
+    const nextXAxis = groupByColumns[0];
+    const oldXAxisLabel = getColumnLabel(xAxisColumn);
+    groupByFormData = { x_axis: nextXAxis };
+    if (existingGroupBy.some(col => getColumnLabel(col) === nextXAxis)) {
+      groupByFormData.groupby = existingGroupBy.filter(
+        col => getColumnLabel(col) !== nextXAxis,
+      );
+    }
+    if (chartType === 'mixed_timeseries') {
+      const existingGroupByB = ensureIsArray(chart.form_data?.groupby_b);
+      if (existingGroupByB.some(col => getColumnLabel(col) === nextXAxis)) {
+        groupByFormData.groupby_b = existingGroupByB.filter(
+          col => getColumnLabel(col) !== nextXAxis,
+        );
+      }
+    }
+    if (
+      chart.form_data?.x_axis_sort &&
+      oldXAxisLabel &&
+      chart.form_data.x_axis_sort === oldXAxisLabel
+    ) {
+      groupByFormData.x_axis_sort = nextXAxis;
+    }
+    const existingRowLimit = Number(chart.form_data?.row_limit);
+    if (
+      !Number.isFinite(existingRowLimit) ||
+      existingRowLimit <= 0 ||
+      existingRowLimit > 30
+    ) {
+      groupByFormData.row_limit = DEFAULT_CATEGORICAL_X_AXIS_ROW_LIMIT;
+      if (chartType === 'mixed_timeseries') {
+        groupByFormData.row_limit_b = DEFAULT_CATEGORICAL_X_AXIS_ROW_LIMIT;
+      }
+    }
+  } else {
+    groupByFormData = applyChartSpecificGroupBy(
+      chartType,
+      groupByColumns,
+      existingGroupBy,
+      xAxisColumn,
+    );
+  }
+
+  if (groupByColumns.length && replacePivotRows) {
+    // Keep the time axis while replacing business dimensions on pivot rows.
     const timeRows = ensureIsArray<QueryFormColumn>(
       chart.form_data?.groupbyRows,
-    ).filter(column => {
-      const name = getColumnLabel(column);
-      return (
-        chart.form_data?.temporal_columns_lookup?.[name] ||
-        name === chart.form_data?.granularity_sqla
-      );
-    });
+    ).filter(column => isTemporalColumn(column, chart.form_data));
     const timeNames = new Set(timeRows.map(getColumnLabel));
     groupByFormData.groupbyRows = [
       ...timeRows,
@@ -432,6 +568,52 @@ function processGroupByCustomizations(
     groupByFormData.groupbyColumns = ensureIsArray<QueryFormColumn>(
       chart.form_data?.groupbyColumns,
     ).filter(column => !groupByColumns.includes(getColumnLabel(column)));
+  }
+
+  // Apply Top-N series guard on temporal line/bar/mixed series splits & pies
+  const configuredSeriesLimit = matchingCustomizations.find(
+    item => typeof item.controlValues?.seriesLimit === 'number',
+  )?.controlValues?.seriesLimit as number | undefined;
+  const effectiveSeriesLimit =
+    configuredSeriesLimit !== undefined
+      ? configuredSeriesLimit
+      : explicitTarget
+        ? DEFAULT_DYNAMIC_SERIES_LIMIT
+        : 0;
+
+  if (
+    effectiveSeriesLimit > 0 &&
+    !replaceXAxis &&
+    isAxisChartType(chartType) &&
+    ensureIsArray(groupByFormData.groupby).length > 0
+  ) {
+    const cappedA = resolveSeriesLimitCap(
+      chart.form_data?.series_limit ?? chart.form_data?.limit,
+      effectiveSeriesLimit,
+    );
+    if (cappedA !== undefined) {
+      groupByFormData.series_limit = cappedA;
+    }
+    if (chartType === 'mixed_timeseries') {
+      const cappedB = resolveSeriesLimitCap(
+        chart.form_data?.series_limit_b ?? chart.form_data?.limit_b,
+        effectiveSeriesLimit,
+      );
+      if (cappedB !== undefined) {
+        groupByFormData.series_limit_b = cappedB;
+      }
+    }
+  }
+
+  if (chartType === 'pie' && explicitTarget) {
+    const existingPieLimit = Number(chart.form_data?.row_limit);
+    if (
+      !Number.isFinite(existingPieLimit) ||
+      existingPieLimit <= 0 ||
+      existingPieLimit > 20
+    ) {
+      groupByFormData.row_limit = DEFAULT_PIE_ROW_LIMIT;
+    }
   }
 
   if (orderByConfig) {
@@ -503,7 +685,12 @@ export default function getFormDataWithExtraFilters({
     }) &&
     areObjectsEqual(cachedFormData?.chart_customization, chartCustomization, {
       ignoreUndefined: true,
-    })
+    }) &&
+    areObjectsEqual(
+      cachedFormData?.chartCustomizationItems,
+      chartCustomizationItems,
+      { ignoreUndefined: true },
+    )
   ) {
     return cachedFormData;
   }
@@ -749,6 +936,7 @@ export default function getFormDataWithExtraFilters({
     dataMask,
     extraControls,
     nativeFilters,
+    chartCustomizationItems,
     ...(chartCustomization && { chart_customization: chartCustomization }),
   };
 

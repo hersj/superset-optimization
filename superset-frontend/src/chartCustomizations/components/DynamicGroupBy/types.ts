@@ -51,6 +51,10 @@ interface PluginFilterGroupByCustomizeProps {
   selectFirst?: boolean;
   canSelectMultiple?: boolean;
   allowedColumns?: string[];
+  dimensionTarget?: 'auto' | 'groupby' | 'x_axis' | 'pivot_rows';
+  seriesLimit?: number;
+  crossDatasetByColumnName?: boolean;
+  replaceS2Rows?: boolean;
   aggregation?: string;
   enableEmptyFilter?: boolean;
   inputRef?: RefObject<HTMLInputElement>;

@@ -229,7 +229,9 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
       }
 
       const targetDatasetId = String(targetDataset);
-      const matchesDataset = chartDataset === targetDatasetId;
+      const crossDataset =
+        item.controlValues?.crossDatasetByColumnName === true;
+      const matchesDataset = crossDataset || chartDataset === targetDatasetId;
 
       const filterState = dataMask[item.id]?.filterState;
       const hasValue = extractLabel(filterState) !== null;
@@ -243,7 +245,10 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
       return [];
     }
 
-    if (isChartWithoutGroupBy(chartType)) {
+    if (
+      isChartWithoutGroupBy(chartType) ||
+      (chartType === 'table' && chartFormData?.query_mode === 'raw')
+    ) {
       return [];
     }
 
@@ -252,26 +257,29 @@ export const CustomizationsBadge = ({ chartId }: CustomizationsBadgeProps) => {
       const value = filterState?.value;
       return value !== null && value !== undefined;
     });
-  }, [applicableCustomizations, chartType, dataMask]);
+  }, [applicableCustomizations, chartFormData?.query_mode, chartType, dataMask]);
 
   const customizationsCount = effectiveCustomizations.length;
-  const groupByLabel =
-    (chartType === 'antv_s2_pivot' ||
-      (chartType === 'pivot_table_v2' &&
-        chartFormData?.pivot_renderer === 's2')) &&
-    effectiveCustomizations.some(
-      item => item.controlValues?.replaceS2Rows === true,
-    )
-      ? effectiveCustomizations
-          .filter(
-            item => item.filterType === 'chart_customization_dynamic_groupby',
-          )
-          .map(item => {
-            const state = dataMask[item.id]?.filterState;
-            return customizationLabel(item, state);
-          })
-          .join(', ')
-      : '';
+  const showGroupByLabel = effectiveCustomizations.some(
+    item =>
+      item.filterType === 'chart_customization_dynamic_groupby' &&
+      (Boolean(item.controlValues?.dimensionTarget) ||
+        (item.controlValues?.replaceS2Rows === true &&
+          (chartType === 'antv_s2_pivot' ||
+            (chartType === 'pivot_table_v2' &&
+              chartFormData?.pivot_renderer === 's2')))),
+  );
+  const groupByLabel = showGroupByLabel
+    ? effectiveCustomizations
+        .filter(
+          item => item.filterType === 'chart_customization_dynamic_groupby',
+        )
+        .map(item => {
+          const state = dataMask[item.id]?.filterState;
+          return customizationLabel(item, state);
+        })
+        .join(', ')
+    : '';
 
   if (customizationsCount === 0) {
     return null;

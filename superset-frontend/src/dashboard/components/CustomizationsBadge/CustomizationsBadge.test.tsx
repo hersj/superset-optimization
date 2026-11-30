@@ -63,3 +63,12 @@ test('single-select grouping displays only the effective saved dimension', () =>
   expect(screen.getByText('分组：asin')).toBeInTheDocument();
   expect(screen.queryByText('分组：ASIN, 国家')).not.toBeInTheDocument();
 });
+
+test('auto dimensionTarget and crossDatasetByColumnName show active grouping on non-pivot charts', () => {
+  mockFormData.viz_type = 'echarts_timeseries_bar';
+  mockFormData.datasource = '185__table';
+  (mockControlValues as any).dimensionTarget = 'auto';
+  (mockControlValues as any).crossDatasetByColumnName = true;
+  render(<CustomizationsBadge chartId={809} />);
+  expect(screen.getByText('分组：asin')).toBeInTheDocument();
+});

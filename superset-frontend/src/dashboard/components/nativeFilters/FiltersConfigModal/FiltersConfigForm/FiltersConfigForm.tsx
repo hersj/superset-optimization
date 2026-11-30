@@ -1043,46 +1043,144 @@ const FiltersConfigForm = (
                 {formFilter?.filterType ===
                   'chart_customization_dynamic_groupby' &&
                   datasetId && (
-                    <StyledRowFormItem
-                      expanded={expanded}
-                      name={[
-                        'filters',
-                        filterId,
-                        'controlValues',
-                        'allowedColumns',
-                      ]}
-                      label={<StyledLabel>可选分组字段</StyledLabel>}
-                      initialValue={
-                        customizationToEdit?.controlValues?.allowedColumns
-                      }
-                      rules={[
-                        {
-                          required: !isRemoved,
-                          type: 'array',
-                          min: 1,
-                          message: t('请选择至少一个分组字段'),
-                        },
-                      ]}
-                    >
-                      <Select
-                        mode="multiple"
-                        allowClear
-                        ariaLabel="可选分组字段"
-                        placeholder="选择允许用户切换的字段"
-                        options={(datasetDetails?.columns || [])
-                          .filter(
-                            (column: Column) => column.filterable !== false,
-                          )
-                          .map((column: Column) => ({
-                            label: column.verbose_name || column.column_name,
-                            value: column.column_name,
-                          }))}
-                        onChange={() => {
-                          formChanged();
-                          forceUpdate();
-                        }}
-                      />
-                    </StyledRowFormItem>
+                    <>
+                      <StyledRowFormItem
+                        expanded={expanded}
+                        name={[
+                          'filters',
+                          filterId,
+                          'controlValues',
+                          'allowedColumns',
+                        ]}
+                        label={<StyledLabel>可选分组字段</StyledLabel>}
+                        initialValue={
+                          customizationToEdit?.controlValues?.allowedColumns
+                        }
+                        rules={[
+                          {
+                            required: !isRemoved,
+                            type: 'array',
+                            min: 1,
+                            message: t('请选择至少一个分组字段'),
+                          },
+                        ]}
+                      >
+                        <Select
+                          mode="multiple"
+                          allowClear
+                          ariaLabel="可选分组字段"
+                          placeholder="选择允许用户切换的字段"
+                          options={(datasetDetails?.columns || [])
+                            .filter(
+                              (column: Column) => column.filterable !== false,
+                            )
+                            .map((column: Column) => ({
+                              label: column.verbose_name || column.column_name,
+                              value: column.column_name,
+                            }))}
+                          onChange={() => {
+                            formChanged();
+                            forceUpdate();
+                          }}
+                        />
+                      </StyledRowFormItem>
+                      <StyledRowContainer>
+                        <StyledFormItem
+                          expanded={expanded}
+                          name={[
+                            'filters',
+                            filterId,
+                            'controlValues',
+                            'dimensionTarget',
+                          ]}
+                          label={<StyledLabel>维度作用方式</StyledLabel>}
+                          initialValue={
+                            customizationToEdit?.controlValues
+                              ?.dimensionTarget ??
+                            (customizationToEdit?.controlValues?.replaceS2Rows
+                              ? 'pivot_rows'
+                              : 'auto')
+                          }
+                        >
+                          <Select
+                            ariaLabel="维度作用方式"
+                            options={[
+                              {
+                                label: '智能适配（柱图换X轴 / 透视表换行 / 折线拆系列）',
+                                value: 'auto',
+                              },
+                              {
+                                label: '仅拆系列 / 分组（groupby）',
+                                value: 'groupby',
+                              },
+                              {
+                                label: '替换横轴 X 轴（柱图/折线/混合图）',
+                                value: 'x_axis',
+                              },
+                              {
+                                label: '替换透视表行维度（保留日期行）',
+                                value: 'pivot_rows',
+                              },
+                            ]}
+                            onChange={() => {
+                              formChanged();
+                              forceUpdate();
+                            }}
+                          />
+                        </StyledFormItem>
+                        <StyledFormItem
+                          expanded={expanded}
+                          name={[
+                            'filters',
+                            filterId,
+                            'controlValues',
+                            'seriesLimit',
+                          ]}
+                          label={<StyledLabel>系列上限（防卡顿）</StyledLabel>}
+                          initialValue={
+                            customizationToEdit?.controlValues?.seriesLimit ??
+                            10
+                          }
+                        >
+                          <Select
+                            ariaLabel="系列上限（防卡顿）"
+                            options={[
+                              { label: 'Top 10（推荐）', value: 10 },
+                              { label: 'Top 15', value: 15 },
+                              { label: 'Top 20', value: 20 },
+                              { label: '不限制', value: 0 },
+                            ]}
+                            onChange={() => {
+                              formChanged();
+                              forceUpdate();
+                            }}
+                          />
+                        </StyledFormItem>
+                      </StyledRowContainer>
+                      <StyledRowFormItem
+                        expanded={expanded}
+                        name={[
+                          'filters',
+                          filterId,
+                          'controlValues',
+                          'crossDatasetByColumnName',
+                        ]}
+                        valuePropName="checked"
+                        initialValue={
+                          customizationToEdit?.controlValues
+                            ?.crossDatasetByColumnName ?? false
+                        }
+                      >
+                        <Checkbox
+                          onChange={() => {
+                            formChanged();
+                            forceUpdate();
+                          }}
+                        >
+                          跨数据集按同名字段联动（对作用范围内不同数据集的图表生效）
+                        </Checkbox>
+                      </StyledRowFormItem>
+                    </>
                   )}
                 <Collapse
                   modalMode

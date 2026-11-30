@@ -585,3 +585,105 @@ test('S2 without the replacement setting retains its existing grouping', () => {
     }),
   );
 });
+
+test('auto dimensionTarget replaces categorical x_axis on bar charts and caps large row_limit', () => {
+  const args = makeGroupByArgs(['lt']);
+  args.chart.form_data = {
+    ...args.chart.form_data,
+    viz_type: 'echarts_timeseries_bar',
+    x_axis: 'department_label',
+    granularity_sqla: 'biz_day',
+    temporal_columns_lookup: { biz_day: true },
+    groupby: [],
+    x_axis_sort: '配送销售额',
+    row_limit: 1000,
+  };
+  args.chartCustomizationItems![0].controlValues.dimensionTarget = 'auto';
+  const result = getFormDataWithExtraFilters(args);
+  expect(result).toEqual(
+    expect.objectContaining({
+      x_axis: 'lt',
+      x_axis_sort: '配送销售额',
+      row_limit: 20,
+    }),
+  );
+});
+
+test('auto dimensionTarget splits both groupby and groupby_b with series_limit on temporal mixed_timeseries', () => {
+  const args = makeGroupByArgs(['shop_name']);
+  args.chart.form_data = {
+    ...args.chart.form_data,
+    viz_type: 'mixed_timeseries',
+    x_axis: 'biz_day',
+    granularity_sqla: 'biz_day',
+    temporal_columns_lookup: { biz_day: true },
+    groupby: [],
+    groupby_b: [],
+    row_limit: 10000,
+  };
+  args.chartCustomizationItems![0].controlValues.dimensionTarget = 'auto';
+  args.chartCustomizationItems![0].controlValues.seriesLimit = 10;
+  const result = getFormDataWithExtraFilters(args);
+  expect(result).toEqual(
+    expect.objectContaining({
+      x_axis: 'biz_day',
+      groupby: ['shop_name'],
+      groupby_b: ['shop_name'],
+      series_limit: 10,
+      series_limit_b: 10,
+    }),
+  );
+});
+
+test('auto dimensionTarget replaces business rows on table-rendered pivot_table_v2 while preserving time rows', () => {
+  const args = makeGroupByArgs(['main_pl']);
+  args.chart.form_data = {
+    ...args.chart.form_data,
+    viz_type: 'pivot_table_v2',
+    pivot_renderer: 'table',
+    groupbyRows: ['biz_day', 'department_label'],
+    groupbyColumns: [],
+    temporal_columns_lookup: { biz_day: true },
+  };
+  args.chartCustomizationItems![0].controlValues.dimensionTarget = 'auto';
+  const result = getFormDataWithExtraFilters(args);
+  expect(result).toEqual(
+    expect.objectContaining({
+      groupbyRows: ['biz_day', 'main_pl'],
+      groupbyColumns: [],
+    }),
+  );
+});
+
+test('raw-mode table skips dynamic groupby safely and crossDatasetByColumnName matches other datasets in scope', () => {
+  const rawTableArgs = makeGroupByArgs(['lt']);
+  rawTableArgs.chart.form_data = {
+    ...rawTableArgs.chart.form_data,
+    viz_type: 'table',
+    query_mode: 'raw',
+    groupby: [],
+  };
+  rawTableArgs.chartCustomizationItems![0].controlValues.dimensionTarget =
+    'auto';
+  expect(getFormDataWithExtraFilters(rawTableArgs).groupby).toEqual([]);
+
+  const crossDsArgs = makeGroupByArgs(['lt']);
+  crossDsArgs.chart.form_data = {
+    ...crossDsArgs.chart.form_data,
+    datasource: '185__table',
+    viz_type: 'echarts_timeseries_line',
+    x_axis: 'biz_day',
+    granularity_sqla: 'biz_day',
+    temporal_columns_lookup: { biz_day: true },
+    groupby: [],
+  };
+  crossDsArgs.chartCustomizationItems![0].controlValues.dimensionTarget = 'auto';
+  crossDsArgs.chartCustomizationItems![0].controlValues.crossDatasetByColumnName =
+    true;
+  expect(getFormDataWithExtraFilters(crossDsArgs)).toEqual(
+    expect.objectContaining({
+      groupby: ['lt'],
+      series_limit: 10,
+    }),
+  );
+});
