@@ -5,7 +5,66 @@ import type {
   AccessRlsRule,
   AccessRole,
   AccessUser,
+  UserDataScope,
 } from './types';
+
+export interface DataScopeBadge {
+  label: string;
+  color: string;
+  detail: string;
+}
+
+export function formatDataScopeBadge(
+  scope?: UserDataScope | null,
+): DataScopeBadge {
+  if (!scope || !scope.is_active) {
+    return {
+      label: '未授权（默认拒绝）',
+      color: 'default',
+      detail: '未配置销服数据范围，访问利润/BSR/BASE 看板将返回空集',
+    };
+  }
+  switch (scope.scope_mode) {
+    case 'ALL':
+      return {
+        label: '全公司 (ALL)',
+        color: 'gold',
+        detail: '可见全公司全部店铺与品线数据',
+      };
+    case 'SHOP_STAFF':
+      return {
+        label: `按 shop_staff (${scope.effective_count} 店)`,
+        color: 'blue',
+        detail: `沿用现有 shop_staff 店铺授权，当前生效 ${scope.effective_count} 家店铺`,
+      };
+    case 'DEPT': {
+      const depts = scope.scope_values.join('、') || '未选部门';
+      return {
+        label: `按部门：${depts} (${scope.effective_count} 店)`,
+        color: 'cyan',
+        detail: `按部门映射展开：${depts}，当前生效 ${scope.effective_count} 家店铺`,
+      };
+    }
+    case 'ERP_LT':
+      return {
+        label: `按 ERP 品线 (${scope.effective_count} 条)`,
+        color: 'purple',
+        detail: `按 asin_sku_mapping 负责人动态授权，当前生效 ${scope.effective_count} 条店铺品线`,
+      };
+    case 'SHOP_LIST':
+      return {
+        label: `指定店铺 (${scope.effective_count} 店)`,
+        color: 'geekblue',
+        detail: `手工白名单店铺，当前生效 ${scope.effective_count} 家店铺`,
+      };
+    default:
+      return {
+        label: scope.scope_mode,
+        color: 'default',
+        detail: '',
+      };
+  }
+}
 
 export function splitChineseName(raw: string): {
   lastName: string;
@@ -122,17 +181,26 @@ export function computeUserEffectivePermissions(
           grantingRoles: isAdmin ? ['Admin'] : ['全量数据权限'],
         };
       }
-      if (
-        overview.dashboard_rbac_enabled &&
-        dash.role_ids.length > 0 &&
-        !dash.role_ids.some(rid => userRoleIdSet.has(rid))
-      ) {
+      if (overview.dashboard_rbac_enabled && dash.role_ids.length > 0) {
+        const matchedRoles = dash.role_ids
+          .filter(rid => userRoleIdSet.has(rid))
+          .map(rid => roleMap.get(rid)?.name)
+          .filter((name): name is string => Boolean(name));
+        if (matchedRoles.length === 0) {
+          return {
+            dashboard: dash,
+            status: 'none',
+            grantedDatasets: 0,
+            totalDatasets: total,
+            grantingRoles: [],
+          };
+        }
         return {
           dashboard: dash,
-          status: 'none',
-          grantedDatasets: 0,
+          status: 'full',
+          grantedDatasets: total,
           totalDatasets: total,
-          grantingRoles: [],
+          grantingRoles: matchedRoles.map(rn => `${rn}（看板包）`),
         };
       }
       let granted = 0;

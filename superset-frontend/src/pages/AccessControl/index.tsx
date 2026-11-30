@@ -31,7 +31,7 @@ import {
   fetchAccessOverview,
   updateAccessUser,
 } from './api';
-import { getUserDisplayName } from './utils';
+import { formatDataScopeBadge, getUserDisplayName } from './utils';
 import { EditUserDrawer, QuickCreateUserDrawer } from './UserDrawers';
 import { CreateRoleDrawer, EditRoleDrawer } from './RoleDrawers';
 import { RlsDrawer, type RlsDrawerState } from './RlsDrawer';
@@ -280,9 +280,11 @@ export default function AccessControlPage() {
                 color={
                   r.name === 'Admin'
                     ? 'orange'
-                    : r.name === 'Gamma'
-                      ? 'blue'
-                      : 'default'
+                    : r.name.startsWith('看板-')
+                      ? 'geekblue'
+                      : r.name === '看板查看者' || r.name === 'Gamma'
+                        ? 'blue'
+                        : 'default'
                 }
               >
                 {r.name}
@@ -291,6 +293,21 @@ export default function AccessControlPage() {
           )}
         </Flex>
       ),
+    },
+    {
+      title: '销服数据范围',
+      key: 'data_scope',
+      width: 210,
+      render: (_, record) => {
+        const badge = formatDataScopeBadge(
+          overview?.data_scopes?.[record.username],
+        );
+        return (
+          <Tag color={badge.color} title={badge.detail}>
+            {badge.label}
+          </Tag>
+        );
+      },
     },
     {
       title: '登录次数',

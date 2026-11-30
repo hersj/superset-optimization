@@ -14,7 +14,12 @@ import {
   Typography,
 } from '@superset-ui/core/components';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
-import type { AccessOverview, AccessRole, AccessUser } from './types';
+import type {
+  AccessOverview,
+  AccessRole,
+  AccessUser,
+  DataScopeMode,
+} from './types';
 import {
   createAccessUser,
   extractApiError,
@@ -23,12 +28,103 @@ import {
 } from './api';
 import {
   computeUserEffectivePermissions,
+  formatDataScopeBadge,
   generateRandomPassword,
   getUserDisplayName,
   splitChineseName,
 } from './utils';
 
 const SUPERSET_LOGIN_URL = 'https://superset.kakanuo.com/login/';
+
+const DATA_SCOPE_MODE_OPTIONS: { value: DataScopeMode; label: string }[] = [
+  { value: 'NONE', label: '未授权（默认拒绝，无销服利润数据）' },
+  { value: 'ALL', label: '全公司 (ALL) — 主管 / 制作人 / 管理员' },
+  { value: 'SHOP_STAFF', label: '按 shop_staff 店铺 — 普通运营默认' },
+  { value: 'DEPT', label: '按部门 (DEPT) — 多选部门自动展开店铺' },
+  { value: 'ERP_LT', label: '按 ERP 品线 (ERP_LT) — 按 asin_sku_mapping 负责人' },
+  { value: 'SHOP_LIST', label: '指定店铺白名单 (SHOP_LIST) — 手工多选店铺' },
+];
+
+interface DataScopeEditorProps {
+  mode: DataScopeMode;
+  values: string[];
+  overview: AccessOverview | null;
+  onModeChange: (nextMode: DataScopeMode) => void;
+  onValuesChange: (nextValues: string[]) => void;
+}
+
+function DataScopeEditor({
+  mode,
+  values,
+  overview,
+  onModeChange,
+  onValuesChange,
+}: DataScopeEditorProps) {
+  const theme = useTheme();
+  const departments = overview?.data_scope_options?.departments || [];
+  const shops = overview?.data_scope_options?.shops || [];
+
+  return (
+    <div
+      css={css`
+        padding: 12px;
+        border-radius: ${theme.borderRadius}px;
+        border: 1px solid ${theme.colorBorderSecondary};
+        background: ${theme.colorFillAlter};
+      `}
+    >
+      <Typography.Text strong>销服数据范围（统一行级权限）</Typography.Text>
+      <AntdSelect
+        style={{ width: '100%', marginTop: 8 }}
+        value={mode}
+        onChange={val => {
+          onModeChange(val as DataScopeMode);
+          if (val !== 'DEPT' && val !== 'SHOP_LIST') {
+            onValuesChange([]);
+          }
+        }}
+        options={DATA_SCOPE_MODE_OPTIONS}
+      />
+      {mode === 'DEPT' && (
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            选择可见部门（自动按 shop_department_mapping 展开店铺）：
+          </Typography.Text>
+          <AntdSelect
+            mode="multiple"
+            style={{ width: '100%', marginTop: 4 }}
+            placeholder="请选择一个或多个部门"
+            value={values}
+            onChange={vals => onValuesChange(vals)}
+            options={departments.map(d => ({ value: d, label: d }))}
+          />
+        </div>
+      )}
+      {mode === 'SHOP_LIST' && (
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            选择白名单店铺（支持搜索店铺名、ID 或部门）：
+          </Typography.Text>
+          <AntdSelect
+            mode="multiple"
+            showSearch
+            optionFilterProp="label"
+            style={{ width: '100%', marginTop: 4 }}
+            placeholder="请选择一个或多个店铺"
+            value={values}
+            onChange={vals => onValuesChange(vals)}
+            options={shops.map(s => ({
+              value: s.shop_id,
+              label: s.department_label
+                ? `[${s.department_label}] ${s.shop_name} (${s.shop_id})`
+                : `${s.shop_name} (${s.shop_id})`,
+            }))}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface QuickCreateUserDrawerProps {
   open: boolean;
@@ -53,13 +149,20 @@ export function QuickCreateUserDrawer({
   const [password, setPassword] = useState('');
   const [active, setActive] = useState(true);
   const [roleIds, setRoleIds] = useState<number[]>([]);
+  const [scopeMode, setScopeMode] = useState<DataScopeMode>('SHOP_STAFF');
+  const [scopeValues, setScopeValues] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdCredText, setCreatedCredText] = useState<string | null>(null);
 
-  const defaultGammaId = useMemo(() => {
+  const defaultRoleIds = useMemo(() => {
+    const viewer = overview?.roles.find(r => r.name === '看板查看者');
+    const profitPkg = overview?.roles.find(r => r.name === '看板-销服利润');
+    if (viewer) {
+      return profitPkg ? [viewer.id, profitPkg.id] : [viewer.id];
+    }
     const gamma = overview?.roles.find(r => r.name === 'Gamma');
-    return gamma ? gamma.id : null;
+    return gamma ? [gamma.id] : [];
   }, [overview]);
 
   useEffect(() => {
@@ -68,11 +171,13 @@ export function QuickCreateUserDrawer({
       setCreatedCredText(null);
       setPassword(generateRandomPassword(12));
       setActive(true);
-      if (defaultGammaId !== null) {
-        setRoleIds([defaultGammaId]);
+      setScopeMode('SHOP_STAFF');
+      setScopeValues([]);
+      if (defaultRoleIds.length > 0) {
+        setRoleIds(defaultRoleIds);
       }
     }
-  }, [open, defaultGammaId]);
+  }, [open, defaultRoleIds]);
 
   const handleDisplayNameChange = (val: string) => {
     setDisplayName(val);
@@ -97,12 +202,18 @@ export function QuickCreateUserDrawer({
       setErrorMsg('初始密码长度至少为 6 位');
       return;
     }
-    const targetRoleIds =
-      roleIds.length > 0
-        ? roleIds
-        : defaultGammaId !== null
-          ? [defaultGammaId]
-          : [];
+    if (
+      (scopeMode === 'DEPT' || scopeMode === 'SHOP_LIST') &&
+      scopeValues.length === 0
+    ) {
+      setErrorMsg(
+        scopeMode === 'DEPT'
+          ? '按部门模式请至少选择一个部门'
+          : '指定店铺模式请至少选择一个店铺',
+      );
+      return;
+    }
+    const targetRoleIds = roleIds.length > 0 ? roleIds : defaultRoleIds;
     setSubmitting(true);
     try {
       const res = await createAccessUser({
@@ -114,6 +225,11 @@ export function QuickCreateUserDrawer({
         password,
         active,
         role_ids: targetRoleIds,
+        data_scope: {
+          scope_mode: scopeMode,
+          scope_values: scopeValues,
+          is_active: true,
+        },
       });
       const u = res.user;
       const roleNames = u.roles.map(r => r.name).join(', ');
@@ -283,7 +399,7 @@ export function QuickCreateUserDrawer({
         </div>
 
         <div>
-          <Typography.Text strong>初始角色（默认 Gamma）</Typography.Text>
+          <Typography.Text strong>初始角色（推荐：操作角色 + 看板包）</Typography.Text>
           <AntdSelect
             mode="multiple"
             style={{ width: '100%', marginTop: 6 }}
@@ -294,6 +410,14 @@ export function QuickCreateUserDrawer({
             options={roleOptions}
           />
         </div>
+
+        <DataScopeEditor
+          mode={scopeMode}
+          values={scopeValues}
+          overview={overview}
+          onModeChange={setScopeMode}
+          onValuesChange={setScopeValues}
+        />
 
         <Flex
           justify="space-between"
@@ -333,6 +457,8 @@ export function EditUserDrawer({
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [email, setEmail] = useState('');
+  const [scopeMode, setScopeMode] = useState<DataScopeMode>('NONE');
+  const [scopeValues, setScopeValues] = useState<string[]>([]);
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [resettingPwd, setResettingPwd] = useState(false);
@@ -346,11 +472,19 @@ export function EditUserDrawer({
       setLastName(user.last_name);
       setFirstName(user.first_name);
       setEmail(user.email);
+      const curScope = overview?.data_scopes?.[user.username];
+      if (curScope && curScope.is_active) {
+        setScopeMode(curScope.scope_mode);
+        setScopeValues(curScope.scope_values || []);
+      } else {
+        setScopeMode('NONE');
+        setScopeValues([]);
+      }
       setNewPassword('');
       setErrorMsg(null);
       setPwdToast(null);
     }
-  }, [user]);
+  }, [user, overview]);
 
   const previewUser = useMemo<AccessUser | null>(() => {
     if (!user) return null;
@@ -369,6 +503,17 @@ export function EditUserDrawer({
       setErrorMsg('请至少保留一个角色');
       return;
     }
+    if (
+      (scopeMode === 'DEPT' || scopeMode === 'SHOP_LIST') &&
+      scopeValues.length === 0
+    ) {
+      setErrorMsg(
+        scopeMode === 'DEPT'
+          ? '按部门模式请至少选择一个部门'
+          : '指定店铺模式请至少选择一个店铺',
+      );
+      return;
+    }
     setSaving(true);
     try {
       await updateAccessUser(user.id, {
@@ -377,6 +522,11 @@ export function EditUserDrawer({
         last_name: lastName.trim(),
         first_name: firstName.trim(),
         email: email.trim(),
+        data_scope: {
+          scope_mode: scopeMode,
+          scope_values: scopeValues,
+          is_active: true,
+        },
       });
       addSuccessToast(`已更新用户 ${user.username} 的权限与状态`);
       await onSaved();
@@ -490,7 +640,7 @@ export function EditUserDrawer({
           </Flex>
 
           <div>
-            <Typography.Text strong>分配角色（实时预览下方有效权限）</Typography.Text>
+            <Typography.Text strong>分配角色（操作角色 + 看板包，实时预览下方有效权限）</Typography.Text>
             <div
               css={css`
                 margin-top: 8px;
@@ -512,7 +662,10 @@ export function EditUserDrawer({
                     <Checkbox key={role.id} value={role.id}>
                       <Space size={6}>
                         <span>{role.name}</span>
-                        {role.name === 'Gamma' && <Tag color="blue">默认</Tag>}
+                        {role.name.startsWith('看板-') && (
+                          <Tag color="geekblue">看板包</Tag>
+                        )}
+                        {role.name === '看板查看者' && <Tag color="blue">推荐</Tag>}
                         {role.name === 'Admin' && (
                           <Tag color="orange">管理员</Tag>
                         )}
@@ -526,6 +679,19 @@ export function EditUserDrawer({
               </Checkbox.Group>
             </div>
           </div>
+
+          <DataScopeEditor
+            mode={scopeMode}
+            values={scopeValues}
+            overview={overview}
+            onModeChange={setScopeMode}
+            onValuesChange={setScopeValues}
+          />
+          {user && overview?.data_scopes?.[user.username] && (
+            <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: -10 }}>
+              当前已保存策略：{formatDataScopeBadge(overview.data_scopes[user.username]).detail}
+            </Typography.Text>
+          )}
 
           <div
             css={css`

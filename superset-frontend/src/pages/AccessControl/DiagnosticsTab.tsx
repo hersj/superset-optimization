@@ -13,6 +13,7 @@ import {
 import type { AccessOverview } from './types';
 import {
   computeUserEffectivePermissions,
+  formatDataScopeBadge,
   getUserDisplayName,
 } from './utils';
 
@@ -200,14 +201,40 @@ export function DiagnosticsTab({ overview }: DiagnosticsTabProps) {
 
                 <div>
                   <Typography.Text strong>
+                    销服行级数据范围（bi_access_policy）：
+                  </Typography.Text>
+                  {(() => {
+                    const badge = formatDataScopeBadge(
+                      overview.data_scopes?.[selectedUser.username],
+                    );
+                    return (
+                      <Flex align="center" gap={8} style={{ marginTop: 6 }}>
+                        <Tag color={badge.color}>{badge.label}</Tag>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {badge.detail}
+                        </Typography.Text>
+                      </Flex>
+                    );
+                  })()}
+                </div>
+
+                <div>
+                  <Typography.Text strong>
                     依赖数据集明细（{dashboardDiag.datasets.length} 张）：
                   </Typography.Text>
                   <Flex wrap="wrap" gap={6} style={{ marginTop: 8 }}>
                     {dashboardDiag.datasets.map(ds => {
-                      const ok = effective.accessibleDatasetIds.has(ds.id);
+                      const viaRbac =
+                        overview.dashboard_rbac_enabled &&
+                        dashboardDiag.access?.status === 'full';
+                      const ok =
+                        viaRbac || effective.accessibleDatasetIds.has(ds.id);
                       return (
                         <Tag key={ds.id} color={ok ? 'green' : 'red'}>
                           {ok ? '✓' : '✗'} {ds.database_name}.{ds.table_name}
+                          {viaRbac && !effective.accessibleDatasetIds.has(ds.id)
+                            ? '（看板包授权）'
+                            : ''}
                         </Tag>
                       );
                     })}

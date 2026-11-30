@@ -64,6 +64,35 @@ export interface AccessRlsRule {
   table_ids: number[];
 }
 
+export type DataScopeMode =
+  | 'NONE'
+  | 'ALL'
+  | 'SHOP_STAFF'
+  | 'DEPT'
+  | 'ERP_LT'
+  | 'SHOP_LIST';
+
+export interface UserDataScope {
+  username: string;
+  scope_mode: Exclude<DataScopeMode, 'NONE'>;
+  scope_values: string[];
+  is_active: boolean;
+  note: string;
+  effective_count: number;
+  updated_at: string | null;
+}
+
+export interface DataScopeShopOption {
+  shop_id: string;
+  shop_name: string;
+  department_label: string;
+}
+
+export interface DataScopeOptions {
+  departments: string[];
+  shops: DataScopeShopOption[];
+}
+
 export interface AccessOverview {
   current_user_id: number;
   default_role: string;
@@ -74,6 +103,8 @@ export interface AccessOverview {
   datasets: AccessDataset[];
   dashboards: AccessDashboard[];
   rls: AccessRlsRule[];
+  data_scopes?: Record<string, UserDataScope>;
+  data_scope_options?: DataScopeOptions;
 }
 
 export type AccessControlTab = 'users' | 'roles' | 'rls' | 'diagnostics';

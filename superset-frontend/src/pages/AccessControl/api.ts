@@ -1,5 +1,12 @@
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
-import type { AccessOverview, AccessUser } from './types';
+import type { AccessOverview, AccessUser, DataScopeMode } from './types';
+
+export interface DataScopePayload {
+  scope_mode: DataScopeMode;
+  scope_values?: string[];
+  is_active?: boolean;
+  note?: string;
+}
 
 export async function extractApiError(err: unknown, fallback: string): Promise<string> {
   try {
@@ -29,6 +36,7 @@ export async function createAccessUser(payload: {
   password: string;
   active: boolean;
   role_ids: number[];
+  data_scope?: DataScopePayload;
 }): Promise<{ ok: boolean; user: AccessUser }> {
   const { json } = await SupersetClient.post({
     endpoint: '/access-control/api/users',
@@ -45,6 +53,7 @@ export async function updateAccessUser(
     first_name?: string;
     last_name?: string;
     email?: string;
+    data_scope?: DataScopePayload;
   },
 ): Promise<{ ok: boolean; user: AccessUser }> {
   const { json } = await SupersetClient.request({
