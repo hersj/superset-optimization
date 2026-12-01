@@ -124,16 +124,19 @@ def validate_chart_dataset(
 
         # Check access permissions if requested
         if check_access and not has_dataset_access(dataset):
-            return DatasetValidationResult(
-                is_valid=False,
-                dataset_id=datasource_id,
-                dataset_name=dataset_name,
-                warnings=warnings,
-                error=(
-                    f"Access denied to dataset '{dataset_name}' (ID: {datasource_id}). "
-                    f"You do not have permission to view this dataset."
-                ),
-            )
+            from superset.mcp_service.auth import has_dashboard_rbac_chart_access
+
+            if not has_dashboard_rbac_chart_access(chart):
+                return DatasetValidationResult(
+                    is_valid=False,
+                    dataset_id=datasource_id,
+                    dataset_name=dataset_name,
+                    warnings=warnings,
+                    error=(
+                        f"Access denied to dataset '{dataset_name}' (ID: {datasource_id}). "
+                        f"You do not have permission to view this dataset."
+                    ),
+                )
 
         return DatasetValidationResult(
             is_valid=True,

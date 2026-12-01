@@ -118,6 +118,31 @@ def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _extract_message_params(message: Any) -> dict[str, Any]:
+    """Extract tool call parameters from FastMCP ``arguments`` or legacy ``params``."""
+    arguments = getattr(message, "arguments", None)
+    if isinstance(arguments, dict) and arguments:
+        return arguments
+    params = getattr(message, "params", None)
+    if isinstance(params, dict):
+        return params
+    return arguments if isinstance(arguments, dict) else {}
+
+
+def _resolve_current_user_id() -> int | None:
+    """Resolve user ID from Flask context first, falling back to MCP JWT subject."""
+    try:
+        user_id = get_user_id()
+        if user_id is not None:
+            return user_id
+    except (RuntimeError, AttributeError):
+        pass
+
+    from superset.mcp_service.auth import resolve_mcp_user_id
+
+    return resolve_mcp_user_id()
+
+
 class LoggingMiddleware(Middleware):
     """
     Middleware that logs every MCP message (request and response) using the
@@ -153,19 +178,20 @@ class LoggingMiddleware(Middleware):
         dashboard_id = None
         slice_id = None
         dataset_id = None
-        params = getattr(context.message, "params", {}) or {}
+        params = _extract_message_params(context.message)
         if hasattr(context, "metadata") and context.metadata:
             agent_id = context.metadata.get("agent_id")
         if not agent_id and hasattr(context, "session") and context.session:
             agent_id = getattr(context.session, "agent_id", None)
-        try:
-            user_id = get_user_id()
-        except (RuntimeError, AttributeError):
-            user_id = None
+        user_id = _resolve_current_user_id()
         if isinstance(params, dict):
-            dashboard_id = params.get("dashboard_id")
-            slice_id = params.get("chart_id") or params.get("slice_id")
-            dataset_id = params.get("dataset_id")
+            lookup = params
+            nested_request = params.get("request")
+            if isinstance(nested_request, dict):
+                lookup = nested_request
+            dashboard_id = lookup.get("dashboard_id")
+            slice_id = lookup.get("chart_id") or lookup.get("slice_id")
+            dataset_id = lookup.get("dataset_id")
         return agent_id, user_id, dashboard_id, slice_id, dataset_id, params
 
     async def on_call_tool(
@@ -277,6 +303,87 @@ class PrivateToolMiddleware(Middleware):
         return await call_next(context)
 
 
+class ToolPermissionFilterMiddleware(Middleware):
+    """Hide MCP tools from tools/list when the current user lacks RBAC access."""
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        tools = await call_next(context)
+        try:
+            from flask import current_app
+
+            from superset import security_manager
+            from superset.mcp_service.auth import (
+                _setup_user_context,
+                check_tool_permission,
+            )
+            from superset.mcp_service.flask_singleton import get_flask_app
+
+            flask_app = (
+                current_app._get_current_object()
+                if has_app_context()
+                else get_flask_app()
+            )
+            with flask_app.app_context():
+                if not current_app.config.get("MCP_RBAC_ENABLED", True):
+                    return tools
+                user = _setup_user_context()
+                if user is None:
+                    return tools
+
+                has_sql_databases: bool | None = None
+                filtered: list[Tool] = []
+                for tool in tools:
+                    fn = getattr(tool, "fn", None)
+                    if fn is not None and not check_tool_permission(fn):
+                        continue
+                    if tool.name == "execute_sql":
+                        if has_sql_databases is None:
+                            has_sql_databases = (
+                                security_manager.can_access_all_databases()
+                                or bool(security_manager.get_accessible_databases())
+                            )
+                        if not has_sql_databases:
+                            continue
+                    filtered.append(tool)
+                return filtered
+        except Exception as e:
+            logger.debug("Skipping tool list RBAC filter: %s", e)
+            return tools
+
+
+class RequestNormalizationMiddleware(Middleware):
+    """Wrap flat tool arguments into {'request': ...} for single-request tools.
+
+    When MCP_PARSE_REQUEST_ENABLED is True, tools expose a single ``request``
+    argument. Some LLM clients pass the inner fields directly (e.g.
+    ``{"page_size": 30}`` instead of ``{"request": {"page_size": 30}}``).
+    """
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: Callable[[MiddlewareContext], Awaitable[Any]],
+    ) -> Any:
+        arguments = getattr(context.message, "arguments", None)
+        if arguments is None or (
+            isinstance(arguments, dict) and "request" not in arguments
+        ):
+            try:
+                tool = await context.fastmcp_context.fastmcp.get_tool(
+                    context.message.name
+                )
+                props = (getattr(tool, "parameters", None) or {}).get("properties", {})
+                if set(props.keys()) == {"request"}:
+                    context.message.arguments = {"request": arguments or {}}
+            except Exception as e:
+                logger.debug("Skipping request normalization for tool call: %s", e)
+        return await call_next(context)
+
+
 class StructuredContentStripperMiddleware(Middleware):
     """Strip ``outputSchema`` and ``structured_content`` to prevent encoding errors.
 
@@ -363,11 +470,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
     ) -> None:
         """Handle different types of errors with appropriate responses"""
         # Extract user context for logging
-        user_id = None
-        try:
-            user_id = get_user_id()
-        except Exception:
-            user_id = None  # User not authenticated
+        user_id = _resolve_current_user_id()
 
         # SECURITY FIX: Log the error with sanitized context
         sanitized_error = _sanitize_error_for_logging(error)
@@ -386,7 +489,10 @@ class GlobalErrorHandlerMiddleware(Middleware):
             event_logger.log(
                 user_id=user_id,
                 action="mcp_tool_error",
+                dashboard_id=None,
                 duration_ms=duration_ms,
+                slice_id=None,
+                referrer=None,
                 curated_payload={
                     "tool": tool_name,
                     "error_type": type(error).__name__,
@@ -757,10 +863,14 @@ class RateLimitMiddleware(Middleware):
 
             # Log rate limit event
             try:
-                user_id = get_user_id() if hasattr(context, "session") else None
+                user_id = _resolve_current_user_id()
                 event_logger.log(
                     user_id=user_id,
                     action="mcp_rate_limit_exceeded",
+                    dashboard_id=None,
+                    duration_ms=None,
+                    slice_id=None,
+                    referrer=None,
                     curated_payload={
                         "tool": tool_name,
                         "rate_limit_key": key,
@@ -996,10 +1106,14 @@ class ResponseSizeGuardMiddleware(Middleware):
         )
 
         try:
-            user_id = get_user_id()
+            user_id = _resolve_current_user_id()
             event_logger.log(
                 user_id=user_id,
                 action="mcp_response_truncated",
+                dashboard_id=None,
+                duration_ms=None,
+                slice_id=None,
+                referrer=None,
                 curated_payload={
                     "tool": tool_name,
                     "original_tokens": estimated_tokens,
@@ -1065,7 +1179,7 @@ class ResponseSizeGuardMiddleware(Middleware):
 
         # Block if over limit
         if estimated_tokens > self.token_limit:
-            params = getattr(context.message, "params", {}) or {}
+            params = _extract_message_params(context.message)
 
             # For info tools, try dynamic truncation before blocking
             from superset.mcp_service.utils.token_utils import INFO_TOOLS
@@ -1087,10 +1201,14 @@ class ResponseSizeGuardMiddleware(Middleware):
 
             # Log to event logger for monitoring
             try:
-                user_id = get_user_id()
+                user_id = _resolve_current_user_id()
                 event_logger.log(
                     user_id=user_id,
                     action="mcp_response_size_exceeded",
+                    dashboard_id=None,
+                    duration_ms=None,
+                    slice_id=None,
+                    referrer=None,
                     curated_payload={
                         "tool": tool_name,
                         "estimated_tokens": estimated_tokens,

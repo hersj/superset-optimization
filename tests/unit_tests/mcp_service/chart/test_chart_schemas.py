@@ -804,6 +804,28 @@ class TestUnicodeColumnNames:
         assert bn.temporal_column == "年月"
 
     @pytest.mark.parametrize(
+        ("raw_op", "expected_op"),
+        [
+            ("==", "="),
+            (" == ", "="),
+            ("<>", "!="),
+            ("like", "LIKE"),
+            ("ilike", "ILIKE"),
+            ("in", "IN"),
+            ("not in", "NOT IN"),
+            ("not like", "NOT LIKE"),
+        ],
+    )
+    def test_filter_config_normalizes_operator_aliases(
+        self, raw_op: str, expected_op: str
+    ) -> None:
+        from superset.mcp_service.chart.schemas import FilterConfig
+
+        value = ["US", "UK"] if "IN" in expected_op else "US"
+        flt = FilterConfig(column="country", op=raw_op, value=value)
+        assert flt.op == expected_op
+
+    @pytest.mark.parametrize(
         "bad_name",
         [
             "sales; DROP TABLE users",

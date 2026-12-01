@@ -40,7 +40,9 @@ from superset.mcp_service.middleware import (
     create_response_size_guard_middleware,
     GlobalErrorHandlerMiddleware,
     LoggingMiddleware,
+    RequestNormalizationMiddleware,
     StructuredContentStripperMiddleware,
+    ToolPermissionFilterMiddleware,
 )
 from superset.mcp_service.storage import _create_redis_store
 from superset.utils import json
@@ -566,8 +568,10 @@ def build_middleware_list() -> list[Middleware]:
     """
     return [
         StructuredContentStripperMiddleware(),
+        ToolPermissionFilterMiddleware(),
         LoggingMiddleware(),
         GlobalErrorHandlerMiddleware(),
+        RequestNormalizationMiddleware(),
     ]
 
 

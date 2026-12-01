@@ -163,6 +163,110 @@ def _get_cached_form_data(form_data_key: str) -> str | None:
         return None
 
 
+def _inject_dashboard_rbac_context(
+    form_data: dict[str, Any] | None, chart: "Slice"
+) -> dict[str, Any] | None:
+    """Attach an accessible published DASHBOARD_RBAC dashboardId for chart queries.
+
+    When a viewer lacks direct datasource_access and reaches a chart via
+    DASHBOARD_RBAC, Superset's security_manager.raise_for_access() authorizes
+    the QueryContext only when form_data includes both dashboardId and slice_id.
+    """
+    from superset.mcp_service.auth import (
+        find_rbac_dashboard_for_chart,
+        has_dataset_access,
+    )
+
+    datasource = getattr(chart, "datasource", None)
+    if datasource is not None and has_dataset_access(datasource):
+        return form_data
+
+    rbac_dashboard = find_rbac_dashboard_for_chart(chart)
+    if rbac_dashboard is None:
+        return form_data
+
+    updated = dict(form_data) if isinstance(form_data, dict) else {}
+    updated["dashboardId"] = rbac_dashboard.id
+    updated["slice_id"] = chart.id
+    return updated
+
+
+def _fit_chart_data_to_token_budget(
+    chart_data: ChartData,
+    raw_columns: list[str],
+    total_row_count: int | None,
+) -> ChartData:
+    """Truncate JSON chart rows to fit within MCP_RESPONSE_SIZE_CONFIG token_limit."""
+    if chart_data.format not in (None, "json") or len(chart_data.data) <= 1:
+        return chart_data
+
+    from flask import has_app_context
+
+    from superset.mcp_service.constants import DEFAULT_TOKEN_LIMIT
+    from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
+    from superset.mcp_service.utils.token_utils import estimate_response_tokens
+
+    config = (
+        current_app.config.get("MCP_RESPONSE_SIZE_CONFIG", MCP_RESPONSE_SIZE_CONFIG)
+        if has_app_context()
+        else MCP_RESPONSE_SIZE_CONFIG
+    )
+    if not config.get("enabled", True):
+        return chart_data
+
+    token_limit = int(config.get("token_limit", DEFAULT_TOKEN_LIMIT))
+    safe_budget = max(1000, int(token_limit * 0.85))
+    estimated = estimate_response_tokens(chart_data)
+    if estimated <= safe_budget:
+        return chart_data
+
+    original_rows = len(chart_data.data)
+    reported_total = total_row_count or original_rows
+
+    # Binary search for the largest prefix of rows fitting within safe_budget.
+    low, high = 1, original_rows - 1
+    best_keep = 0
+    best_response: ChartData | None = None
+
+    while low <= high:
+        mid = (low + high) // 2
+        candidate_note = (
+            f"Auto-truncated to first {mid} of {reported_total} rows across "
+            f"{len(raw_columns)} columns to stay within the {token_limit:,}-token "
+            f"response limit. Pass `columns`, `limit`, or `extra_form_data` "
+            f"filters to narrow results."
+        )
+        candidate = chart_data.model_copy(
+            update={
+                "data": chart_data.data[:mid],
+                "row_count": mid,
+                "total_rows": reported_total,
+                "summary": f"{chart_data.summary}. {candidate_note}",
+                "insights": [*chart_data.insights, candidate_note],
+            }
+        )
+        if estimate_response_tokens(candidate) <= safe_budget:
+            best_keep = mid
+            best_response = candidate
+            low = mid + 1
+        else:
+            high = mid - 1
+
+    if best_response is not None and best_keep > 0:
+        logger.info(
+            "Auto-truncated get_chart_data response for chart %s: %d/%d rows "
+            "(~%d tokens > %d budget)",
+            chart_data.chart_id,
+            best_keep,
+            reported_total,
+            estimated,
+            safe_budget,
+        )
+        return best_response
+
+    return chart_data
+
+
 @tool(
     tags=["data"],
     class_permission_name="Chart",
@@ -423,7 +527,9 @@ async def get_chart_data(  # noqa: C901
                         "type": datasource_type,
                     },
                     queries=[cached_query],
-                    form_data=cached_form_data_dict,
+                    form_data=_inject_dashboard_rbac_context(
+                        cached_form_data_dict, chart
+                    ),
                     force=request.force_refresh,
                 )
                 await ctx.debug(
@@ -629,12 +735,17 @@ async def get_chart_data(  # noqa: C901
                         "type": chart.datasource_type,
                     },
                     queries=[fallback_query],
-                    form_data=form_data,
+                    form_data=_inject_dashboard_rbac_context(form_data, chart),
                     force=request.force_refresh,
                 )
             elif query_context_json is not None:
                 # Apply request overrides to the saved query_context
                 query_context_json["force"] = request.force_refresh
+                rbac_form_data = _inject_dashboard_rbac_context(
+                    query_context_json.get("form_data"), chart
+                )
+                if rbac_form_data is not None:
+                    query_context_json["form_data"] = rbac_form_data
 
                 # Apply row limit if specified (respects chart's configured limits)
                 if request.limit:
@@ -891,7 +1002,7 @@ async def get_chart_data(  # noqa: C901
             )
 
             # Default JSON format
-            return ChartData(
+            chart_data_response = ChartData(
                 chart_id=chart.id,
                 chart_name=chart.slice_name or f"Chart {chart.id}",
                 chart_type=chart.viz_type or "unknown",
@@ -906,6 +1017,9 @@ async def get_chart_data(  # noqa: C901
                 data_freshness=None,  # Add missing field
                 performance=performance,
                 cache_status=cache_status,
+            )
+            return _fit_chart_data_to_token_budget(
+                chart_data_response, raw_columns, query_result.get("rowcount")
             )
 
         except (CommandException, SupersetException, ValueError) as data_error:
@@ -1085,7 +1199,7 @@ async def _query_from_form_data(
         )
 
         await ctx.report_progress(4, 4, "Building response")
-        return ChartData(
+        unsaved_response = ChartData(
             chart_id=0,
             chart_name=chart_name,
             chart_type=viz_type,
@@ -1109,6 +1223,9 @@ async def _query_from_form_data(
                 cache_status="fresh_query",
             ),
             cache_status=cache_status,
+        )
+        return _fit_chart_data_to_token_budget(
+            unsaved_response, raw_columns, query_result.get("rowcount")
         )
 
     except (CommandException, SupersetException, ValueError) as e:

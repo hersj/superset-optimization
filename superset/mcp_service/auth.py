@@ -226,6 +226,105 @@ def get_user_from_request() -> User:
     return user
 
 
+def get_accessible_dashboard_rbac_dashboard_ids() -> set[int]:
+    """Return published dashboard IDs accessible to g.user via DASHBOARD_RBAC."""
+    try:
+        from superset import db, is_feature_enabled, security_manager
+        from superset.models.dashboard import Dashboard
+
+        if not is_feature_enabled("DASHBOARD_RBAC"):
+            return set()
+        if not hasattr(g, "user") or not g.user:
+            return set()
+
+        role_ids = [
+            role.id
+            for role in security_manager.get_user_roles(g.user)
+            if getattr(role, "id", None) is not None
+        ]
+        if not role_ids:
+            return set()
+
+        rows = (
+            db.session.query(Dashboard.id)
+            .join(Dashboard.roles)
+            .filter(
+                Dashboard.published.is_(True),
+                security_manager.role_model.id.in_(role_ids),
+            )
+            .distinct()
+            .all()
+        )
+        return {row[0] for row in rows}
+    except Exception as e:
+        logger.warning("Error resolving DASHBOARD_RBAC dashboard IDs: %s", e)
+        return set()
+
+
+def find_rbac_dashboard_for_chart(chart: Any) -> Any | None:
+    """Return a published DASHBOARD_RBAC dashboard containing chart accessible to g.user."""
+    chart_id = getattr(chart, "id", None)
+    if chart_id is None:
+        return None
+    dashboard_ids = get_accessible_dashboard_rbac_dashboard_ids()
+    if not dashboard_ids:
+        return None
+    try:
+        from superset import db
+        from superset.models.dashboard import Dashboard, dashboard_slices
+
+        return (
+            db.session.query(Dashboard)
+            .join(dashboard_slices, Dashboard.id == dashboard_slices.c.dashboard_id)
+            .filter(
+                Dashboard.id.in_(dashboard_ids),
+                dashboard_slices.c.slice_id == chart_id,
+            )
+            .order_by(Dashboard.id.asc())
+            .first()
+        )
+    except Exception as e:
+        logger.warning("Error resolving DASHBOARD_RBAC dashboard for chart %s: %s", chart_id, e)
+        return None
+
+
+def has_dashboard_rbac_chart_access(chart: Any) -> bool:
+    """Return True if g.user can access chart through a published DASHBOARD_RBAC dashboard."""
+    return find_rbac_dashboard_for_chart(chart) is not None
+
+
+def resolve_mcp_user_id() -> int | None:
+    """Resolve the current MCP user ID from Flask context or verified JWT token."""
+    from superset.utils.core import get_user_id
+
+    try:
+        user_id = get_user_id()
+        if user_id is not None:
+            return user_id
+    except (RuntimeError, AttributeError):
+        pass
+
+    try:
+        from fastmcp.server.dependencies import get_access_token
+        from flask import has_app_context
+        from superset.extensions import db
+
+        if not has_app_context():
+            return None
+        access_token = get_access_token()
+        subject = access_token.claims.get("sub") if access_token else None
+        if not isinstance(subject, str) or not subject:
+            return None
+        row = (
+            db.session.query(User.id)
+            .filter(User.username == subject, User.active.is_(True))
+            .first()
+        )
+        return int(row[0]) if row else None
+    except Exception:
+        return None
+
+
 def has_dataset_access(dataset: "SqlaTable") -> bool:
     """
     Validate user has access to the dataset.

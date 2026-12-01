@@ -109,7 +109,22 @@ class ChartFilter(BaseFilter):  # pylint: disable=too-few-public-methods
         query = query.join(
             models.Database, table_alias.database_id == models.Database.id
         )
-        return query.filter(get_dataset_access_filters(self.model))
+        extra_filters: list[Any] = []
+        from flask import g, has_app_context
+
+        if has_app_context() and getattr(g, "is_mcp_request", False):
+            from superset.mcp_service.auth import (
+                get_accessible_dashboard_rbac_dashboard_ids,
+            )
+            from superset.models.dashboard import dashboard_slices
+
+            rbac_dashboard_ids = get_accessible_dashboard_rbac_dashboard_ids()
+            if rbac_dashboard_ids:
+                rbac_slice_ids = db.session.query(dashboard_slices.c.slice_id).filter(
+                    dashboard_slices.c.dashboard_id.in_(rbac_dashboard_ids)
+                )
+                extra_filters.append(self.model.id.in_(rbac_slice_ids))
+        return query.filter(get_dataset_access_filters(self.model, *extra_filters))
 
 
 class ChartHasCreatedByFilter(BaseFilter):  # pylint: disable=too-few-public-methods

@@ -755,7 +755,29 @@ class DatasourceFilter(BaseFilter):  # pylint: disable=too-few-public-methods
             models.Database,
             models.Database.id == self.model.database_id,
         )
-        return query.filter(get_dataset_access_filters(self.model))
+        extra_filters: list[Any] = []
+        from flask import g, has_app_context
+
+        if has_app_context() and getattr(g, "is_mcp_request", False):
+            from superset.mcp_service.auth import (
+                get_accessible_dashboard_rbac_dashboard_ids,
+            )
+            from superset.models.dashboard import dashboard_slices
+            from superset.models.slice import Slice
+
+            rbac_dashboard_ids = get_accessible_dashboard_rbac_dashboard_ids()
+            if rbac_dashboard_ids:
+                rbac_dataset_ids = (
+                    db.session.query(Slice.datasource_id)
+                    .join(dashboard_slices, Slice.id == dashboard_slices.c.slice_id)
+                    .filter(
+                        dashboard_slices.c.dashboard_id.in_(rbac_dashboard_ids),
+                        Slice.datasource_type == "table",
+                        Slice.datasource_id.isnot(None),
+                    )
+                )
+                extra_filters.append(self.model.id.in_(rbac_dataset_ids))
+        return query.filter(get_dataset_access_filters(self.model, *extra_filters))
 
 
 class CsvResponse(Response):

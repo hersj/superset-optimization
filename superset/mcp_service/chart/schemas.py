@@ -603,6 +603,24 @@ class FilterConfig(BaseModel):
         validation_alias=AliasChoices("value", "val"),
     )
 
+    @field_validator("op", mode="before")
+    @classmethod
+    def normalize_op(cls, v: Any) -> Any:
+        """Normalize common LLM filter operator aliases such as '==' and '<>'."""
+        if not isinstance(v, str):
+            return v
+        normalized = v.strip()
+        aliases = {
+            "==": "=",
+            "<>": "!=",
+            "like": "LIKE",
+            "ilike": "ILIKE",
+            "not like": "NOT LIKE",
+            "in": "IN",
+            "not in": "NOT IN",
+        }
+        return aliases.get(normalized.lower(), normalized)
+
     @field_validator("column")
     @classmethod
     def sanitize_column(cls, v: str) -> str:
