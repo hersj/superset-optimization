@@ -21,6 +21,7 @@ import type {
   PersonalChartLayout,
   PersonalChartTemplateSelection,
   PersonalChartTemplate,
+  PersonalChartTemplateSlot,
 } from 'src/dashboard/actions/personalChartLayout';
 
 export interface SliceHeaderControlsProps {
@@ -71,18 +72,22 @@ export interface SliceHeaderControlsProps {
   personalChartTemplateActiveSlot?: PersonalChartTemplateSelection;
   onApplyPersonalChartLayout?: (
     layout: PersonalChartLayout | null,
-    slot: 1 | 2 | 3 | null,
+    slot: PersonalChartTemplateSlot | null,
   ) => Promise<void> | void;
   onSavePersonalChartTemplate?: (
-    slot: 1 | 2 | 3,
+    slot: PersonalChartTemplateSlot,
     name: string,
     layout: PersonalChartLayout,
   ) => Promise<void> | void;
-  onSetPersonalChartTemplateDefault?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  onSetPersonalChartTemplateDefault?: (
+    slot: PersonalChartTemplateSlot,
+  ) => Promise<void> | void;
   onSaveDashboardPivotLayout?: (
     layout: PersonalChartLayout,
   ) => Promise<void> | void;
   onDisableDashboardPivotLayout?: () => Promise<void> | void;
-  onDeletePersonalChartTemplate?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  onDeletePersonalChartTemplate?: (
+    slot: PersonalChartTemplateSlot,
+  ) => Promise<void> | void;
   isSavingPersonalChartLayout?: boolean;
 }

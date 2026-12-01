@@ -118,6 +118,7 @@ import {
   setPersonalChartTemplateActiveSlot,
   type PersonalChartLayout,
   type PersonalChartTemplate,
+  type PersonalChartTemplateSlot,
   upsertPersonalChartLayout,
 } from '../../../actions/personalChartLayout';
 import { changeFilter } from '../../../actions/dashboardFilters';
@@ -605,7 +606,7 @@ const Chart = (props: ChartProps) => {
   const personalChartTemplateActiveSlot = useSelector(
     (state: RootState) =>
       state.dashboardState.personalChartTemplateActiveSlots?.[props.id],
-  ) as 1 | 2 | 3 | null | undefined;
+  ) as PersonalChartTemplateSlot | 'system-default' | null | undefined;
   const labelsColor: JsonObject = useSelector(
     (state: RootState) =>
       state.dashboardInfo?.metadata?.label_colors || EMPTY_OBJECT,
@@ -1216,7 +1217,10 @@ const Chart = (props: ChartProps) => {
   );
 
   const applyPersonalChartLayout = useCallback(
-    async (layout: PersonalChartLayout | null, slot: 1 | 2 | 3 | null) => {
+    async (
+      layout: PersonalChartLayout | null,
+      slot: PersonalChartTemplateSlot | null,
+    ) => {
       const appliedLayout = layout || systemDefaultLayout;
       const selection = layout ? slot : 'system-default';
       setIsSavingPersonalChartLayout(true);
@@ -1289,7 +1293,11 @@ const Chart = (props: ChartProps) => {
   ]);
 
   const savePersonalChartTemplate = useCallback(
-    async (slot: 1 | 2 | 3, name: string, layout: PersonalChartLayout) => {
+    async (
+      slot: PersonalChartTemplateSlot,
+      name: string,
+      layout: PersonalChartLayout,
+    ) => {
       const normalizedLayout = normalizeTemplateLayout(layout);
       setIsSavingPersonalChartLayout(true);
       try {
@@ -1324,7 +1332,7 @@ const Chart = (props: ChartProps) => {
   );
 
   const setPersonalChartTemplateDefault = useCallback(
-    async (slot: 1 | 2 | 3) => {
+    async (slot: PersonalChartTemplateSlot) => {
       setIsSavingPersonalChartLayout(true);
       try {
         const updated = await editPivotTemplateLibrary(props.dashboardId, {
@@ -1345,7 +1353,7 @@ const Chart = (props: ChartProps) => {
   );
 
   const deletePersonalChartTemplate = useCallback(
-    async (slot: 1 | 2 | 3) => {
+    async (slot: PersonalChartTemplateSlot) => {
       setIsSavingPersonalChartLayout(true);
       try {
         const updated = await editPivotTemplateLibrary(props.dashboardId, {

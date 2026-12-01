@@ -49,6 +49,7 @@ import { setPendingChartCustomization } from 'src/dashboard/actions/chartCustomi
 import { TooltipWithTruncation } from 'src/dashboard/components/nativeFilters/FilterCard/TooltipWithTruncation';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
+import { resolveDimensionChineseLabel } from 'src/dashboard/util/charts/dimensionChineseLabels';
 import { dispatchChartCustomizationHoverAction } from './utils';
 import { mergeExtraFormData } from '../../utils';
 
@@ -340,20 +341,33 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
   }, [effectiveDataMask, customizationItem.id, canSelectMultiple]);
   const allowedColumns = customizationItem.controlValues?.allowedColumns;
   const visibleOptions = useMemo(() => {
-    if (!Array.isArray(allowedColumns)) return columnOptions;
-    const selected = Array.isArray(currentValue)
-      ? currentValue
-      : [currentValue];
-    return columnOptions
-      .filter(
-        option =>
-          allowedColumns.includes(option.value) ||
-          selected.includes(option.value),
-      )
-      .map(option => ({
-        ...option,
-        disabled: !allowedColumns.includes(option.value),
+    const selected = (
+      Array.isArray(currentValue) ? currentValue : [currentValue]
+    ).filter((val): val is string => typeof val === 'string' && Boolean(val));
+    const baseOptions = Array.isArray(allowedColumns)
+      ? columnOptions
+          .filter(
+            option =>
+              allowedColumns.includes(option.value) ||
+              selected.includes(option.value),
+          )
+          .map(option => ({
+            ...option,
+            disabled: !allowedColumns.includes(option.value),
+          }))
+      : columnOptions;
+
+    const existingValues = new Set(baseOptions.map(option => option.value));
+    const missingSelected = selected
+      .filter(value => !existingValues.has(value))
+      .map(value => ({
+        value,
+        label: resolveDimensionChineseLabel(value),
+        disabled:
+          Array.isArray(allowedColumns) && !allowedColumns.includes(value),
       }));
+
+    return [...baseOptions, ...missingSelected];
   }, [allowedColumns, columnOptions, currentValue]);
 
   const columnDisplayName = useMemo(() => {
@@ -361,7 +375,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
       return customizationItem.name;
     }
     if (columnName) {
-      return columnName;
+      return resolveDimensionChineseLabel(columnName);
     }
     return t('Group By');
   }, [customizationItem.name, columnName]);
@@ -411,7 +425,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
             .map(
               value =>
                 columnOptions.find(option => option.value === value)?.label ||
-                value,
+                resolveDimensionChineseLabel(value),
             )
             .join(', '),
           value: columnValue,
@@ -498,19 +512,25 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
         return;
       }
 
-      const dsColumns = Array.isArray(dashboardDatasource?.columns)
-        ? (dashboardDatasource.columns as ColumnApiResponse[])
-            .filter(col => col.filterable !== false)
-            .map(col => ({
-              label: col.verbose_name || col.column_name || col.name || '',
-              value: col.column_name || col.name || '',
-            }))
-            .filter(opt => opt.value.length > 0)
-        : [];
       const dsVerboseMap = (dashboardDatasource?.verbose_map || {}) as Record<
         string,
         string
       >;
+      const dsColumns = Array.isArray(dashboardDatasource?.columns)
+        ? (dashboardDatasource.columns as ColumnApiResponse[])
+            .filter(col => col.filterable !== false)
+            .map(col => {
+              const rawName = col.column_name || col.name || '';
+              return {
+                label: resolveDimensionChineseLabel(rawName, {
+                  verboseName: col.verbose_name,
+                  verboseMap: dsVerboseMap,
+                }),
+                value: rawName,
+              };
+            })
+            .filter(opt => opt.value.length > 0)
+        : [];
       const dsTableName =
         (dashboardDatasource as { name?: string; table_name?: string } | undefined)
           ?.name ||
@@ -523,7 +543,9 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
           allowedColumns.forEach(colName => {
             if (!byValue.has(colName)) {
               byValue.set(colName, {
-                label: dsVerboseMap[colName] || colName,
+                label: resolveDimensionChineseLabel(colName, {
+                  verboseMap: dsVerboseMap,
+                }),
                 value: colName,
               });
             }
@@ -563,12 +585,21 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
             setDatasetName(json.result.table_name);
           }
           if (json.result.columns) {
+            const verboseMap = json.result.verbose_map as
+              | Record<string, string>
+              | undefined;
             const options = json.result.columns
               .filter((col: ColumnApiResponse) => col.filterable !== false)
-              .map((col: ColumnApiResponse) => ({
-                label: col.verbose_name || col.column_name || col.name || '',
-                value: col.column_name || col.name || '',
-              }));
+              .map((col: ColumnApiResponse) => {
+                const rawName = col.column_name || col.name || '';
+                return {
+                  label: resolveDimensionChineseLabel(rawName, {
+                    verboseName: col.verbose_name,
+                    verboseMap,
+                  }),
+                  value: rawName,
+                };
+              });
             setColumnOptions(options);
           }
         }
@@ -696,11 +727,17 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
               options={visibleOptions}
               showSearch
               mode={canSelectMultiple ? 'multiple' : undefined}
-              filterOption={(input, option) =>
-                ((option?.label as string) ?? '')
-                  .toLowerCase()
-                  .includes(input.toLowerCase())
-              }
+              filterOption={(input, option) => {
+                const query = input.toLowerCase();
+                return (
+                  ((option?.label as string) ?? '')
+                    .toLowerCase()
+                    .includes(query) ||
+                  String(option?.value ?? '')
+                    .toLowerCase()
+                    .includes(query)
+                );
+              }}
               getPopupContainer={triggerNode => triggerNode.parentNode}
               oneLine={isHorizontalLayout}
               className="select-container"
@@ -725,11 +762,17 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
             options={visibleOptions}
             showSearch
             mode={canSelectMultiple ? 'multiple' : undefined}
-            filterOption={(input, option) =>
-              ((option?.label as string) ?? '')
-                .toLowerCase()
-                .includes(input.toLowerCase())
-            }
+            filterOption={(input, option) => {
+              const query = input.toLowerCase();
+              return (
+                ((option?.label as string) ?? '')
+                  .toLowerCase()
+                  .includes(query) ||
+                String(option?.value ?? '')
+                  .toLowerCase()
+                  .includes(query)
+              );
+            }}
             loading={loading}
           />
         </div>

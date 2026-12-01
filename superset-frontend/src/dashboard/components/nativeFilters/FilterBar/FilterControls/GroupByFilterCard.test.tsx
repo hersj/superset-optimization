@@ -258,9 +258,9 @@ test('uses Redux dashboard datasources without calling /api/v1/dataset for Dashb
     await screen.findByRole('option', { name: '分级' }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole('option', { name: 'department_label' }),
+    screen.getByRole('option', { name: '项目部' }),
   ).toBeInTheDocument();
-  expect(screen.getByRole('option', { name: 'lt' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'LT' })).toBeInTheDocument();
   expect(cachedSupersetGet).not.toHaveBeenCalled();
   expect(mockDispatch).not.toHaveBeenCalledWith(
     expect.objectContaining({ type: 'ADD_TOAST' }),
@@ -289,10 +289,59 @@ test('falls back cleanly to allowedColumns without danger toast when /api/v1/dat
   await waitFor(() => expect(cachedSupersetGet).toHaveBeenCalled());
   await userEvent.click(screen.getByRole('combobox'));
   expect(
-    await screen.findByRole('option', { name: 'department_label' }),
+    await screen.findByRole('option', { name: '项目部' }),
   ).toBeInTheDocument();
-  expect(screen.getByRole('option', { name: 'lt' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'LT' })).toBeInTheDocument();
   expect(mockDispatch).not.toHaveBeenCalledWith(
     expect.objectContaining({ type: 'ADD_TOAST' }),
   );
+});
+
+test('renders Chinese fallback label 项目部 for department_label even without verbose_name', async () => {
+  (cachedSupersetGet as jest.Mock).mockResolvedValue({
+    json: {
+      result: {
+        columns: [
+          { column_name: 'department_label', verbose_name: null },
+          { column_name: 'shop_name', verbose_name: '自定义店铺名' },
+        ],
+      },
+    },
+  });
+  const onSelection = jest.fn();
+  const { container } = render(
+    <GroupByFilterCard
+      customizationItem={{
+        id: 'CHART_CUSTOMIZATION-group',
+        type: ChartCustomizationType.ChartCustomization,
+        name: '对比维度',
+        filterType: 'chart_customization_dynamic_groupby',
+        targets: [{ datasetId: 184 }],
+        scope: { rootPath: [], excluded: [] },
+        controlValues: { canSelectMultiple: false },
+        defaultDataMask: {},
+      }}
+      onFilterSelectionChange={onSelection}
+      dataMaskSelected={{
+        'CHART_CUSTOMIZATION-group': {
+          id: 'CHART_CUSTOMIZATION-group',
+          filterState: { value: 'department_label' },
+        },
+      }}
+    />,
+  );
+
+  // Immediately displays 项目部 before/after dataset response
+  expect(
+    container.querySelector('.ant-select-selection-item'),
+  ).toHaveTextContent('项目部');
+
+  await userEvent.click(screen.getByRole('combobox'));
+  expect(
+    await screen.findByRole('option', { name: '项目部' }),
+  ).toBeInTheDocument();
+  // Dataset verbose_name overrides fallback dictionary
+  expect(
+    screen.getByRole('option', { name: '自定义店铺名' }),
+  ).toBeInTheDocument();
 });

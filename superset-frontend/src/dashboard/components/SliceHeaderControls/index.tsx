@@ -45,6 +45,7 @@ import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import type {
   PersonalChartLayout,
   PersonalChartTemplateSelection,
+  PersonalChartTemplateSlot,
 } from 'src/dashboard/actions/personalChartLayout';
 import {
   NoAnimationDropdown,
@@ -156,19 +157,23 @@ export interface SliceHeaderControlsProps {
   personalChartTemplateActiveSlot?: PersonalChartTemplateSelection;
   onApplyPersonalChartLayout?: (
     layout: PersonalChartLayout | null,
-    slot: 1 | 2 | 3 | null,
+    slot: PersonalChartTemplateSlot | null,
   ) => Promise<void> | void;
   onSavePersonalChartTemplate?: (
-    slot: 1 | 2 | 3,
+    slot: PersonalChartTemplateSlot,
     name: string,
     layout: PersonalChartLayout,
   ) => Promise<void> | void;
-  onSetPersonalChartTemplateDefault?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  onSetPersonalChartTemplateDefault?: (
+    slot: PersonalChartTemplateSlot,
+  ) => Promise<void> | void;
   onSaveDashboardPivotLayout?: (
     layout: PersonalChartLayout,
   ) => Promise<void> | void;
   onDisableDashboardPivotLayout?: () => Promise<void> | void;
-  onDeletePersonalChartTemplate?: (slot: 1 | 2 | 3) => Promise<void> | void;
+  onDeletePersonalChartTemplate?: (
+    slot: PersonalChartTemplateSlot,
+  ) => Promise<void> | void;
   isSavingPersonalChartLayout?: boolean;
 }
 type SliceHeaderControlsPropsWithRouter = SliceHeaderControlsProps &
@@ -230,6 +235,9 @@ const SliceHeaderControls = (
     datasetResource.status === ResourceStatus.Complete
       ? datasetResource.result
       : undefined;
+  const reduxDatasource = useSelector<RootState, Record<string, any> | undefined>(
+    state => state.datasources?.[props.slice.datasource],
+  );
 
   const refreshChart = () => {
     if (props.updatedDttm) {
@@ -855,6 +863,10 @@ const SliceHeaderControls = (
           show={showPivotMetricLayoutModal}
           chartId={slice.slice_id}
           metrics={props.formData.metrics || []}
+          groupbyRows={props.formData.groupbyRows}
+          columnConfig={props.formData.column_config}
+          datasourceId={slice.datasource}
+          dataset={datasetWithVerboseMap || reduxDatasource}
           initialLayout={props.personalChartLayout}
           dashboardSharedLayout={props.dashboardPivotLayout}
           templates={props.personalChartTemplates || []}

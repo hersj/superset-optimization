@@ -17,7 +17,13 @@
  * under the License.
  */
 
-import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  act,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
 import { testWithId } from 'src/utils/testUtils';
 import {
@@ -1415,4 +1421,113 @@ test('an invalid custom period keeps the last valid query and pending refresh me
   expect(
     getPendingFilterState({ time: invalid }, applied, new Set(['time'])),
   ).toEqual(applied);
+});
+
+test('auto-applies in-scope chart customization dataMasks just like native filters', () => {
+  const customizationId = 'CHART_CUSTOMIZATION-groupby';
+  const selectedMask = {
+    extraFormData: { custom_form_data: { groupby: ['department_label'] } },
+    filterState: { value: 'department_label', label: '项目部' },
+    ownState: { column: 'department_label' },
+  };
+  const updates = getAutoApplyDataMaskUpdates(
+    [[customizationId, selectedMask]],
+    {},
+    new Set([customizationId]),
+  );
+  expect(updates).toEqual({
+    [customizationId]: selectedMask,
+  });
+});
+
+test('selecting a dynamic groupby dimension in FilterBar auto-applies without clicking Apply', async () => {
+  jest.useRealTimers();
+  const cachedGetModule = require('src/utils/cachedSupersetGet');
+  const cachedGetSpy = jest
+    .spyOn(cachedGetModule, 'cachedSupersetGet')
+    .mockResolvedValue({
+      json: {
+        result: {
+          table_name: 'profit_dws_daily_v3_usd',
+          columns: [
+            { column_name: 'department_label', verbose_name: null },
+            { column_name: 'shop_name', verbose_name: '店铺' },
+          ],
+        },
+      },
+    });
+  const customizationId = 'CHART_CUSTOMIZATION-groupby-live';
+  const updateDataMasksSpy = jest.spyOn(dataMaskActions, 'updateDataMasks');
+  const customization = {
+    id: customizationId,
+    type: 'CHART_CUSTOMIZATION',
+    name: '对比维度',
+    filterType: 'chart_customization_dynamic_groupby',
+    targets: [{ datasetId: 9184 }],
+    scope: { rootPath: ['ROOT_ID'], excluded: [] },
+    chartsInScope: [18],
+    controlValues: { canSelectMultiple: false },
+    defaultDataMask: {},
+  };
+  const stateWithCustomization = {
+    ...stateWithoutNativeFilters,
+    charts: {
+      18: { id: 18, chartStatus: 'rendered' },
+    },
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [],
+        chart_customization_config: [customization],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+      sliceIds: [18],
+    },
+    dashboardLayout: {
+      past: [],
+      future: [],
+      present: {
+        chart: { type: 'CHART', meta: { chartId: 18 }, parents: ['ROOT_ID'] },
+      },
+    },
+    nativeFilters: {
+      filters: { [customizationId]: customization },
+      filtersState: {},
+    },
+  };
+
+  try {
+    renderFilterBar(createOpenedBarProps(), stateWithCustomization);
+    const combobox = await screen.findByRole('combobox', {}, { timeout: 3000 });
+    await userEvent.click(combobox);
+    const option = await screen.findByText('项目部', {}, { timeout: 3000 });
+    await userEvent.click(option);
+    await waitFor(
+      () =>
+        expect(updateDataMasksSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            [customizationId]: expect.objectContaining({
+              extraFormData: {
+                custom_form_data: { groupby: ['department_label'] },
+              },
+              filterState: expect.objectContaining({
+                value: 'department_label',
+                label: '项目部',
+              }),
+            }),
+          }),
+        ),
+      { timeout: 3000 },
+    );
+  } finally {
+    cachedGetSpy.mockRestore();
+    updateDataMasksSpy.mockRestore();
+    jest.useFakeTimers();
+  }
 });

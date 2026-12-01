@@ -27,18 +27,24 @@ export interface PersonalChartLayout {
   version: number;
 }
 
+export const MAX_PERSONAL_TEMPLATE_SLOTS = 10;
+
+export const PERSONAL_TEMPLATE_SLOTS = [
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+] as const;
+
+export type PersonalChartTemplateSlot = (typeof PERSONAL_TEMPLATE_SLOTS)[number];
+
 /** A saved personal slot; applying it persists a separate per-chart snapshot. */
 export interface PersonalChartTemplate {
-  slot: 1 | 2 | 3;
+  slot: PersonalChartTemplateSlot;
   name: string;
   is_default: boolean;
   layout: PersonalChartLayout;
 }
 
 export type PersonalChartTemplateSelection =
-  | 1
-  | 2
-  | 3
+  | PersonalChartTemplateSlot
   | 'system-default'
   | null;
 
@@ -69,7 +75,7 @@ export async function editPivotTemplateLibrary(
   payload:
     | {
         action: 'save' | 'delete' | 'default';
-        slot: 1 | 2 | 3;
+        slot: PersonalChartTemplateSlot;
         chart_id?: number;
         template?: { name: string; layout: PersonalChartLayout };
       }

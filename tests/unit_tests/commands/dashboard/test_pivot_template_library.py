@@ -466,3 +466,52 @@ def test_column_width_schema_preserves_finite_bounded_widths():
     ):
         with pytest.raises(ValidationError):
             schema.load({**base, "column_widths": invalid})
+
+
+@pytest.mark.parametrize(
+    "slot, expected_status",
+    [(1, 200), (4, 200), (10, 200), (0, 400), (11, 400)],
+)
+def test_pivot_templates_api_allows_up_to_ten_slots(
+    mocker: MockerFixture, slot: int, expected_status: int
+) -> None:
+    import inspect
+
+    from flask import Flask
+
+    from superset.dashboards.api import DashboardRestApi
+    from superset.dashboards.schemas import (
+        DashboardChartLayoutSchema,
+        DashboardChartTemplateSchema,
+    )
+
+    command = mocker.patch(
+        "superset.dashboards.api.DashboardPivotLayoutCommand"
+    ).return_value
+    command.edit_library.return_value = {
+        "version": 2,
+        "templates": [],
+        "defaults": {},
+        "legacy_layout": None,
+    }
+    api = SimpleNamespace(
+        chart_layout_model_schema=DashboardChartLayoutSchema(),
+        chart_template_model_schema=DashboardChartTemplateSchema(),
+        response=lambda code, **kwargs: (code, kwargs),
+        response_400=lambda **kwargs: (400, kwargs),
+    )
+    payload = {
+        "action": "save",
+        "slot": slot,
+        "template": {
+            "name": f"模板 {slot}",
+            "layout": {
+                "version": 1,
+                "ordered_metric_ids": ["sales"],
+                "hidden_metric_ids": [],
+            },
+        },
+    }
+    with Flask(__name__).test_request_context(method="PUT", json=payload):
+        result = inspect.unwrap(DashboardRestApi.pivot_templates)(api, 44)
+    assert result[0] == expected_status

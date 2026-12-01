@@ -1762,15 +1762,20 @@ test('saving a template applies the returned linked layout immediately', async (
   setupPivot();
   await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
   await userEvent.click(await screen.findByText('Customize columns'));
-  await userEvent.click(screen.getByRole('textbox', { name: '模板 1 名称' }));
+  await userEvent.click(await screen.findByRole('button', { name: '选择模板' }));
+  await userEvent.click(await screen.findByText('利润布局'));
+  await userEvent.click(screen.getByRole('checkbox', { name: 'sales' }));
   await userEvent.click(
-    screen.getAllByRole('button', { name: 'Move metric to first' })[1],
+    await screen.findByRole('button', { name: '更新当前模板' }),
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith(
       expect.objectContaining({
-        jsonPayload: expect.objectContaining({ action: 'save', slot: 1 }),
+        jsonPayload: expect.objectContaining({
+          action: 'save',
+          slot: 1,
+          template: expect.objectContaining({ name: '利润布局' }),
+        }),
       }),
     ),
   );
@@ -1803,10 +1808,11 @@ test('default indicator uses the current chart selection from the library respon
   setupPivot();
   await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
   await userEvent.click(await screen.findByText('Customize columns'));
-  await userEvent.click(screen.getByRole('button', { name: '设为默认' }));
-  expect(
-    await screen.findByRole('button', { name: /^默\s*认$/ }),
-  ).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('button', { name: '选择模板' }));
+  await userEvent.click(await screen.findByRole('button', { name: '设为默认' }));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: '已默认' })).toBeInTheDocument(),
+  );
 });
 
 test.each(['loading', 'success', 'rendered'])(

@@ -88,6 +88,7 @@ import Horizontal from './Horizontal';
 import Vertical from './Vertical';
 import {
   useSelectFiltersInScope,
+  useSelectCustomizationsInScope,
   useChartCustomizationConfiguration,
 } from '../state';
 
@@ -365,9 +366,18 @@ const FilterBar: FC<FiltersBarProps> = ({
   >(state => state.user);
 
   const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
+  const [customizationsInScope] = useSelectCustomizationsInScope(
+    chartCustomizationValues,
+  );
   const inScopeFilterIds = useMemo(
-    () => new Set(filtersInScope.map(f => f.id)),
-    [filtersInScope],
+    () =>
+      new Set([
+        ...filtersInScope.map(f => f.id),
+        ...customizationsInScope
+          .filter(item => !('title' in item))
+          .map(item => item.id),
+      ]),
+    [filtersInScope, customizationsInScope],
   );
 
   const hasOutOfScopeRequiredFilters = useMemo(
@@ -397,6 +407,13 @@ const FilterBar: FC<FiltersBarProps> = ({
     ),
   );
 
+  const pendingChartCustomizations = useSelector<
+    RootState,
+    Record<string, ChartCustomization> | undefined
+  >(state => state.dashboardInfo.pendingChartCustomizations);
+  const pendingChartCustomizationsRef = useRef(pendingChartCustomizations);
+  pendingChartCustomizationsRef.current = pendingChartCustomizations;
+
   const dataMaskSelectedRef = useRef(dataMaskSelected);
   dataMaskSelectedRef.current = dataMaskSelected;
   const dataMaskAppliedRef = useRef(dataMaskApplied);
@@ -416,6 +433,38 @@ const FilterBar: FC<FiltersBarProps> = ({
 
     if (!isEmpty(dataMasksToApply)) {
       dispatch(updateDataMasks(dataMasksToApply));
+
+      const appliedCustomizationIds =
+        Object.keys(dataMasksToApply).filter(isChartCustomization);
+      if (appliedCustomizationIds.length > 0) {
+        const pendingMap = pendingChartCustomizationsRef.current;
+        if (pendingMap && Object.keys(pendingMap).length > 0) {
+          const pendingToApply = appliedCustomizationIds
+            .map(id => pendingMap[id])
+            .filter(Boolean) as (
+            | ChartCustomization
+            | ChartCustomizationDivider
+          )[];
+          if (pendingToApply.length > 0) {
+            dispatch(applyLocalChartCustomizations(pendingToApply));
+          }
+          const appliedSet = new Set(appliedCustomizationIds);
+          const hasRemainingPending = Object.keys(pendingMap).some(
+            id => !appliedSet.has(id),
+          );
+          if (!hasRemainingPending) {
+            dispatch(clearAllPendingChartCustomizations());
+          }
+        }
+        setPendingCustomizationDataMasks(prev => {
+          if (isEmpty(prev)) return prev;
+          const next = { ...prev };
+          appliedCustomizationIds.forEach(id => {
+            delete next[id];
+          });
+          return next;
+        });
+      }
     }
   };
 
@@ -458,7 +507,18 @@ const FilterBar: FC<FiltersBarProps> = ({
         );
       }
 
+      const incomingValue = dataMask.filterState?.value;
+      const isEmptyIncomingValue =
+        incomingValue == null ||
+        (Array.isArray(incomingValue) && incomingValue.length === 0) ||
+        (typeof incomingValue === 'string' && incomingValue.trim() === '');
+      const hasRequiredCustomizationError =
+        isChartCustomization(filter.id) &&
+        !!filter.controlValues?.enableEmptyFilter &&
+        isEmptyIncomingValue;
+
       if (
+        !hasRequiredCustomizationError &&
         inScopeFilterIds.has(filter.id) &&
         shouldAutoApplyDataMask(dataMask, dataMaskAppliedRef.current[filter.id])
       ) {
@@ -640,19 +700,23 @@ const FilterBar: FC<FiltersBarProps> = ({
     tabId,
   ]);
 
-  const pendingChartCustomizations = useSelector<
-    RootState,
-    Record<string, ChartCustomization> | undefined
-  >(state => state.dashboardInfo.pendingChartCustomizations);
-
   const handlePendingCustomizationDataMaskChange = useCallback(
     (customizationId: string, dataMask: DataMask) => {
       setPendingCustomizationDataMasks(prev => ({
         ...prev,
         [customizationId]: dataMask,
       }));
+      const customizationItem = chartCustomizationValues.find(
+        item => !('title' in item) && item.id === customizationId,
+      ) as ChartCustomization | undefined;
+      if (customizationItem) {
+        handleFilterSelectionChange(
+          customizationItem as unknown as Pick<Filter, 'id'> & Partial<Filter>,
+          dataMask,
+        );
+      }
     },
-    [],
+    [chartCustomizationValues, handleFilterSelectionChange],
   );
 
   const handleApply = useCallback(() => {

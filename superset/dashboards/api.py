@@ -1212,9 +1212,10 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
             ):
                 raise ValueError("JSON object with a valid action required")
             if payload["action"] != "apply" and (
-                type(payload.get("slot")) is not int or payload["slot"] not in (1, 2, 3)
+                type(payload.get("slot")) is not int
+                or payload["slot"] not in range(1, 11)
             ):
-                raise ValueError("Slot must be 1, 2 or 3")
+                raise ValueError("Slot must be between 1 and 10")
             if payload["action"] == "save":
                 payload["template"] = self.chart_template_model_schema.load(payload.get("template", {}))
             if payload["action"] == "apply":
