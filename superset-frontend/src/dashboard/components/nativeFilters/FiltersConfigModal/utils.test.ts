@@ -172,9 +172,34 @@ test('getItemTypeInfo returns correct info for filter type', () => {
   expect(info.itemTypeName).toBe('filter');
 });
 
+import { transformCustomizationForSave } from './transformers/customizationTransformer';
+
 test('getItemTypeInfo returns correct info for customization type', () => {
   const info = getItemTypeInfo('customization');
   expect(info.dividerPrefix).toBe(CHART_CUSTOMIZATION_DIVIDER_PREFIX);
   expect(info.dividerType).toBe(ChartCustomizationType.Divider);
   expect(info.itemTypeName).toBe('customization');
+});
+
+test('transformCustomizationForSave cleans columnLabels and drops blank or disallowed entries', () => {
+  const saved = transformCustomizationForSave('CHART_CUSTOMIZATION-1', {
+    name: '对比维度',
+    filterType: 'chart_customization_dynamic_groupby',
+    dataset: { value: 184, label: 'profit' },
+    controlValues: {
+      allowedColumns: ['department_label', 'shop_name'],
+      columnLabels: {
+        department_label: '  事业部  ',
+        shop_name: '   ',
+        removed_col: '已移除字段',
+      },
+    },
+  } as any);
+
+  expect((saved as any)?.controlValues).toEqual({
+    allowedColumns: ['department_label', 'shop_name'],
+    columnLabels: {
+      department_label: '事业部',
+    },
+  });
 });

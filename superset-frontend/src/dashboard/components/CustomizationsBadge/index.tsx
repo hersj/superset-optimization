@@ -38,6 +38,7 @@ import { extractLabel } from '../nativeFilters/selectors';
 import { useChartCustomizationFromRedux } from '../nativeFilters/state';
 import { RootState } from '../../types';
 import { isChartWithoutGroupBy } from '../../util/charts/chartTypeLimitations';
+import { resolveDimensionChineseLabel } from '../../util/charts/dimensionChineseLabels';
 
 const getCustomizationDataset = (
   item: ChartCustomization | any,
@@ -65,8 +66,46 @@ const makeSelectChartDataset = (chartId: number) =>
     },
   );
 
-const customizationLabel = (item: ChartCustomization, state?: FilterState) =>
-  getFilterValueForDisplay(
+const customizationLabel = (item: ChartCustomization, state?: FilterState) => {
+  if (item.filterType === 'chart_customization_dynamic_groupby') {
+    const customLabels = item.controlValues?.columnLabels as
+      | Record<string, string | undefined>
+      | undefined;
+    const isSingleTruncated =
+      item.controlValues?.canSelectMultiple === false &&
+      Array.isArray(state?.value) &&
+      state.value.length > 1;
+    const rawValues = Array.isArray(state?.value)
+      ? item.controlValues?.canSelectMultiple === false
+        ? state.value.slice(0, 1)
+        : state.value
+      : typeof state?.value === 'string' && state.value
+        ? [state.value]
+        : [];
+    if (rawValues.length > 0) {
+      const hasCustomOverride = rawValues.some(
+        v => typeof v === 'string' && Boolean(customLabels?.[v]?.trim()),
+      );
+      const rawLabel =
+        typeof state?.label === 'string' ? state.label.trim() : '';
+      const rawValueJoined = rawValues.join(', ');
+      if (
+        isSingleTruncated ||
+        hasCustomOverride ||
+        !rawLabel ||
+        rawLabel === rawValueJoined
+      ) {
+        return rawValues
+          .map(val =>
+            typeof val === 'string'
+              ? resolveDimensionChineseLabel(val, { customLabels })
+              : String(val),
+          )
+          .join(', ');
+      }
+    }
+  }
+  return getFilterValueForDisplay(
     item.filterType === 'chart_customization_dynamic_groupby' &&
       item.controlValues?.canSelectMultiple === false &&
       Array.isArray(state?.value) &&
@@ -74,6 +113,7 @@ const customizationLabel = (item: ChartCustomization, state?: FilterState) =>
       ? state.value[0]
       : state?.label || state?.value,
   );
+};
 
 const makeSelectChartFormData = (chartId: number) =>
   createSelector(

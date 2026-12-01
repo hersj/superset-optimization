@@ -53,11 +53,17 @@ export const DIMENSION_CHINESE_LABELS: Record<string, string> = {
 export function resolveDimensionChineseLabel(
   columnName: string,
   options?: {
+    customLabels?: Record<string, string | undefined>;
     verboseName?: string | null;
     verboseMap?: Record<string, string>;
     columnConfig?: Record<string, Record<string, unknown>>;
   },
 ): string {
+  const customAlias = options?.customLabels?.[columnName]?.trim();
+  if (customAlias) {
+    return customAlias;
+  }
+
   const trimmedVerbose = options?.verboseName?.trim();
   if (trimmedVerbose && trimmedVerbose !== columnName) {
     return trimmedVerbose;

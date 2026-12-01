@@ -340,6 +340,9 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
     return null;
   }, [effectiveDataMask, customizationItem.id, canSelectMultiple]);
   const allowedColumns = customizationItem.controlValues?.allowedColumns;
+  const customLabels = customizationItem.controlValues?.columnLabels as
+    | Record<string, string | undefined>
+    | undefined;
   const visibleOptions = useMemo(() => {
     const selected = (
       Array.isArray(currentValue) ? currentValue : [currentValue]
@@ -362,23 +365,23 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
       .filter(value => !existingValues.has(value))
       .map(value => ({
         value,
-        label: resolveDimensionChineseLabel(value),
+        label: resolveDimensionChineseLabel(value, { customLabels }),
         disabled:
           Array.isArray(allowedColumns) && !allowedColumns.includes(value),
       }));
 
     return [...baseOptions, ...missingSelected];
-  }, [allowedColumns, columnOptions, currentValue]);
+  }, [allowedColumns, columnOptions, currentValue, customLabels]);
 
   const columnDisplayName = useMemo(() => {
     if (customizationItem.name) {
       return customizationItem.name;
     }
     if (columnName) {
-      return resolveDimensionChineseLabel(columnName);
+      return resolveDimensionChineseLabel(columnName, { customLabels });
     }
     return t('Group By');
-  }, [customizationItem.name, columnName]);
+  }, [customizationItem.name, columnName, customLabels]);
 
   const handleColumnChange = useCallback(
     (value: string | string[]) => {
@@ -425,7 +428,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
             .map(
               value =>
                 columnOptions.find(option => option.value === value)?.label ||
-                resolveDimensionChineseLabel(value),
+                resolveDimensionChineseLabel(value, { customLabels }),
             )
             .join(', '),
           value: columnValue,
@@ -440,6 +443,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
     [
       canSelectMultiple,
       columnOptions,
+      customLabels,
       dataset,
       dispatch,
       customizationItem,
@@ -523,6 +527,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
               const rawName = col.column_name || col.name || '';
               return {
                 label: resolveDimensionChineseLabel(rawName, {
+                  customLabels,
                   verboseName: col.verbose_name,
                   verboseMap: dsVerboseMap,
                 }),
@@ -544,6 +549,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
             if (!byValue.has(colName)) {
               byValue.set(colName, {
                 label: resolveDimensionChineseLabel(colName, {
+                  customLabels,
                   verboseMap: dsVerboseMap,
                 }),
                 value: colName,
@@ -594,6 +600,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
                 const rawName = col.column_name || col.name || '';
                 return {
                   label: resolveDimensionChineseLabel(rawName, {
+                    customLabels,
                     verboseName: col.verbose_name,
                     verboseMap,
                   }),
@@ -629,6 +636,7 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
     dashboardDatasource,
     datasetsStatus,
     allowedColumns,
+    customLabels,
     dependencies,
     dispatch,
   ]);

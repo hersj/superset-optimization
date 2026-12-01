@@ -60,7 +60,7 @@ test.each(['pivot_table_v2', 'antv_s2_pivot'])(
 test('single-select grouping displays only the effective saved dimension', () => {
   mockControlValues.canSelectMultiple = false;
   render(<CustomizationsBadge chartId={809} />);
-  expect(screen.getByText('分组：asin')).toBeInTheDocument();
+  expect(screen.getByText('分组：ASIN')).toBeInTheDocument();
   expect(screen.queryByText('分组：ASIN, 国家')).not.toBeInTheDocument();
 });
 
@@ -70,5 +70,13 @@ test('auto dimensionTarget and crossDatasetByColumnName show active grouping on 
   (mockControlValues as any).dimensionTarget = 'auto';
   (mockControlValues as any).crossDatasetByColumnName = true;
   render(<CustomizationsBadge chartId={809} />);
-  expect(screen.getByText('分组：asin')).toBeInTheDocument();
+  expect(screen.getByText('分组：ASIN')).toBeInTheDocument();
+});
+
+test('custom columnLabels override the displayed grouping label', () => {
+  mockControlValues.canSelectMultiple = false;
+  (mockControlValues as any).columnLabels = { asin: '核心ASIN' };
+  render(<CustomizationsBadge chartId={809} />);
+  expect(screen.getByText('分组：核心ASIN')).toBeInTheDocument();
+  delete (mockControlValues as any).columnLabels;
 });

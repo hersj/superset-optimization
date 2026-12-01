@@ -54,6 +54,7 @@ import { PluginFilterSelectCustomizeProps } from 'src/filters/components/Select/
 import { useSelector } from 'react-redux';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import {
+  Checkbox,
   Constants,
   FormItem,
   type FormInstance,
@@ -66,6 +67,7 @@ import {
   Input,
   Loading,
 } from '@superset-ui/core/components';
+import { resolveDimensionChineseLabel } from 'src/dashboard/util/charts/dimensionChineseLabels';
 import { BasicErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import { Radio } from '@superset-ui/core/components/Radio';
@@ -1015,6 +1017,7 @@ const FiltersConfigForm = (
                                       controlValues: {
                                         ...formFilter.controlValues,
                                         allowedColumns: [],
+                                        columnLabels: {},
                                       },
                                     }
                                   : {}),
@@ -1074,16 +1077,115 @@ const FiltersConfigForm = (
                             .filter(
                               (column: Column) => column.filterable !== false,
                             )
-                            .map((column: Column) => ({
-                              label: column.verbose_name || column.column_name,
-                              value: column.column_name,
-                            }))}
+                            .map((column: Column) => {
+                              const resolved = resolveDimensionChineseLabel(
+                                column.column_name,
+                                { verboseName: column.verbose_name },
+                              );
+                              return {
+                                label:
+                                  resolved !== column.column_name
+                                    ? `${resolved} (${column.column_name})`
+                                    : column.column_name,
+                                value: column.column_name,
+                              };
+                            })}
                           onChange={() => {
                             formChanged();
                             forceUpdate();
                           }}
                         />
                       </StyledRowFormItem>
+                      {(() => {
+                        const selectedAllowedColumns: string[] = Array.isArray(
+                          formFilter?.controlValues?.allowedColumns,
+                        )
+                          ? formFilter.controlValues.allowedColumns
+                          : Array.isArray(
+                                customizationToEdit?.controlValues
+                                  ?.allowedColumns,
+                              )
+                            ? customizationToEdit.controlValues.allowedColumns
+                            : [];
+                        if (selectedAllowedColumns.length === 0) {
+                          return null;
+                        }
+                        const columnsByName = new Map(
+                          (datasetDetails?.columns || []).map(
+                            (col: Column) => [col.column_name, col],
+                          ),
+                        );
+                        return (
+                          <StyledRowFormItem
+                            expanded={expanded}
+                            label={
+                              <StyledLabel>
+                                字段显示名称（可选，留空沿用默认中文名）
+                              </StyledLabel>
+                            }
+                          >
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns:
+                                  'repeat(auto-fill, minmax(220px, 1fr))',
+                                gap: '8px 12px',
+                              }}
+                            >
+                              {selectedAllowedColumns.map(colName => {
+                                const colMeta = columnsByName.get(colName);
+                                const defaultLabel =
+                                  resolveDimensionChineseLabel(colName, {
+                                    verboseName: colMeta?.verbose_name,
+                                  });
+                                return (
+                                  <FormItem
+                                    key={colName}
+                                    name={[
+                                      'filters',
+                                      filterId,
+                                      'controlValues',
+                                      'columnLabels',
+                                      colName,
+                                    ]}
+                                    initialValue={
+                                      (
+                                        customizationToEdit?.controlValues
+                                          ?.columnLabels as
+                                          | Record<string, string>
+                                          | undefined
+                                      )?.[colName] ?? ''
+                                    }
+                                    style={{ marginBottom: 0 }}
+                                  >
+                                    <Input
+                                      aria-label={`${colName} 显示名称`}
+                                      addonBefore={
+                                        <span
+                                          title={colName}
+                                          style={{
+                                            display: 'inline-block',
+                                            maxWidth: 96,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                            fontSize: 12,
+                                          }}
+                                        >
+                                          {defaultLabel}
+                                        </span>
+                                      }
+                                      placeholder={defaultLabel}
+                                      allowClear
+                                      onChange={debouncedFormChanged}
+                                    />
+                                  </FormItem>
+                                );
+                              })}
+                            </div>
+                          </StyledRowFormItem>
+                        );
+                      })()}
                       <StyledRowContainer>
                         <StyledFormItem
                           expanded={expanded}

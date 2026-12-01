@@ -345,3 +345,65 @@ test('renders Chinese fallback label 项目部 for department_label even without
     screen.getByRole('option', { name: '自定义店铺名' }),
   ).toBeInTheDocument();
 });
+
+test('prioritizes controlValues.columnLabels over dataset verbose_name and default Chinese labels', async () => {
+  (cachedSupersetGet as jest.Mock).mockResolvedValue({
+    json: {
+      result: {
+        columns: [
+          { column_name: 'department_label', verbose_name: '默认部门' },
+          { column_name: 'shop_name', verbose_name: '默认店铺' },
+        ],
+      },
+    },
+  });
+  const onSelection = jest.fn();
+  const { container } = render(
+    <GroupByFilterCard
+      customizationItem={{
+        id: 'CHART_CUSTOMIZATION-group',
+        type: ChartCustomizationType.ChartCustomization,
+        name: '分析维度',
+        filterType: 'chart_customization_dynamic_groupby',
+        targets: [{ datasetId: 184 }],
+        scope: { rootPath: [], excluded: [] },
+        controlValues: {
+          canSelectMultiple: false,
+          allowedColumns: ['department_label', 'shop_name'],
+          columnLabels: {
+            department_label: '事业部',
+            shop_name: '销售门店',
+          },
+        },
+        defaultDataMask: {},
+      }}
+      onFilterSelectionChange={onSelection}
+      dataMaskSelected={{
+        'CHART_CUSTOMIZATION-group': {
+          id: 'CHART_CUSTOMIZATION-group',
+          filterState: { value: 'department_label' },
+        },
+      }}
+    />,
+  );
+
+  expect(
+    container.querySelector('.ant-select-selection-item'),
+  ).toHaveTextContent('事业部');
+
+  await userEvent.click(screen.getByRole('combobox'));
+  expect(
+    await screen.findByRole('option', { name: '事业部' }),
+  ).toBeInTheDocument();
+  const shopOption = await screen.findByRole('option', { name: '销售门店' });
+  await userEvent.click(shopOption);
+  expect(onSelection).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'CHART_CUSTOMIZATION-group' }),
+    expect.objectContaining({
+      filterState: expect.objectContaining({
+        value: 'shop_name',
+        label: '销售门店',
+      }),
+    }),
+  );
+});

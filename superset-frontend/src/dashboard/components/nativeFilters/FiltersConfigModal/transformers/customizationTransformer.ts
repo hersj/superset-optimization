@@ -99,6 +99,42 @@ function buildCustomizationTarget(
   return target;
 }
 
+function sanitizeControlValues(
+  rawControlValues?: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!rawControlValues) {
+    return {};
+  }
+  const next: Record<string, unknown> = { ...rawControlValues };
+  const rawLabels = rawControlValues.columnLabels;
+  if (rawLabels && typeof rawLabels === 'object' && !Array.isArray(rawLabels)) {
+    const allowedSet = Array.isArray(rawControlValues.allowedColumns)
+      ? new Set(
+          rawControlValues.allowedColumns.filter(
+            (col): col is string => typeof col === 'string',
+          ),
+        )
+      : null;
+    const cleaned: Record<string, string> = {};
+    Object.entries(rawLabels as Record<string, unknown>).forEach(
+      ([colName, label]) => {
+        if (allowedSet && allowedSet.size > 0 && !allowedSet.has(colName)) {
+          return;
+        }
+        if (typeof label === 'string' && label.trim()) {
+          cleaned[colName] = label.trim();
+        }
+      },
+    );
+    if (Object.keys(cleaned).length > 0) {
+      next.columnLabels = cleaned;
+    } else {
+      delete next.columnLabels;
+    }
+  }
+  return next;
+}
+
 function transformFormInput(
   id: string,
   formInputs: ChartCustomizationsFormItem,
@@ -116,7 +152,9 @@ function transformFormInput(
     description: (formInputs.description || '').trim(),
     targets: [buildCustomizationTarget(formInputs)],
     scope: formInputs.scope || defaultScope,
-    controlValues: formInputs.controlValues ?? {},
+    controlValues: sanitizeControlValues(
+      formInputs.controlValues as Record<string, unknown> | undefined,
+    ),
     defaultDataMask: formInputs.defaultDataMask ?? {},
     removed: false,
   };
