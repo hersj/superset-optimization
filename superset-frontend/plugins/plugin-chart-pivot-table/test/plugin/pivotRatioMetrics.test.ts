@@ -164,3 +164,29 @@ test('calendar count records retain the same full-selection days as daily averag
     }),
   );
 });
+
+test('keeps canonical helper aliases stable when earlier ratio metrics are hidden', () => {
+  const columnConfig = {
+    rate1: {
+      pivotRatioNumerator: 'SUM(cost1)',
+      pivotRatioDenominator: 'SUM(sales)',
+    },
+    rate2: {
+      pivotRatioNumerator: 'SUM(cost2)',
+      pivotRatioDenominator: 'SUM(sales)',
+    },
+  };
+  const full = getPivotRatioConfiguration(columnConfig, ['rate1', 'rate2']);
+  const pruned = getPivotRatioConfiguration(
+    columnConfig,
+    ['rate2'],
+    ['rate1', 'rate2'],
+  );
+  expect(pruned.metricRatioComponents.rate2).toEqual(
+    full.metricRatioComponents.rate2,
+  );
+  expect(pruned.helperMetrics.map(m => m.sqlExpression)).toEqual([
+    'SUM(cost2)',
+    'SUM(sales)',
+  ]);
+});

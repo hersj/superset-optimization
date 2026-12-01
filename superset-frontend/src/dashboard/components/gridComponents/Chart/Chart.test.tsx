@@ -1893,3 +1893,121 @@ test('column resize saves a user layout snapshot without overwriting its templat
   );
   expect(put).toHaveBeenCalledTimes(1);
 });
+
+test('hiding a pivot metric does not re-query, while un-hiding an unqueried metric triggers one re-query', async () => {
+  const hiddenSalesLayout = {
+    version: 1,
+    ordered_metric_ids: ['sales', 'profit'],
+    hidden_metric_ids: ['sales'],
+  };
+  const showAllLayout = {
+    version: 1,
+    ordered_metric_ids: ['sales', 'profit'],
+    hidden_metric_ids: [],
+  };
+  const store = createStore(
+    {
+      ...defaultState,
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: VizType.PivotTable,
+          },
+        },
+      },
+      charts: {
+        ...chartQueries,
+        [queryId]: {
+          ...chartQueries[queryId],
+          chartStatus: 'rendered',
+          triggerQuery: false,
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            viz_type: VizType.PivotTable,
+            pivot_renderer: 's2',
+            metrics: ['sales', 'profit'],
+            groupbyRows: ['date', 'lt'],
+          },
+          queriesResponse: [
+            { colnames: ['date', 'lt', 'profit'], data: [] },
+          ],
+        },
+      },
+      dashboardState: {
+        ...defaultState.dashboardState,
+        personalChartLayouts: { [queryId]: hiddenSalesLayout },
+      },
+    },
+    reducerIndex,
+  );
+  render(<Chart {...props} isComponentVisible />, { store, useRouter: true });
+  expect(capturedChartContainerProps.chartStatus).toBe('rendered');
+  expect(store.getState().charts[queryId].triggerQuery).toBe(false);
+
+  // Un-hide `sales`, which was pruned from queriesResponse[0].colnames.
+  act(() => {
+    store.dispatch({
+      type: 'UPSERT_PERSONAL_CHART_LAYOUT',
+      chartId: queryId,
+      layout: showAllLayout,
+    });
+  });
+  await waitFor(() =>
+    expect(store.getState().charts[queryId].triggerQuery).toBe(true),
+  );
+  expect(capturedChartContainerProps.chartStatus).toBe('loading');
+
+  act(() => {
+    store.dispatch(
+      chartUpdateSucceeded(
+        [{ colnames: ['date', 'lt', 'sales', 'profit'], data: [] }] as never,
+        queryId,
+      ),
+    );
+  });
+  expect(capturedChartContainerProps.chartStatus).toBe('success');
+});
+
+test('defers initial pivot query while pivotTemplateLibraryLoading is true', () => {
+  const store = createStore(
+    {
+      ...defaultState,
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: VizType.PivotTable,
+          },
+        },
+      },
+      charts: {
+        ...chartQueries,
+        [queryId]: {
+          ...chartQueries[queryId],
+          triggerQuery: true,
+          chartUpdateStartTime: 0,
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            viz_type: VizType.PivotTable,
+            metrics: ['sales', 'profit'],
+          },
+        },
+      },
+      dashboardState: {
+        ...defaultState.dashboardState,
+        pivotTemplateLibraryLoading: true,
+      },
+    },
+    reducerIndex,
+  );
+  render(<Chart {...props} isComponentVisible />, { store, useRouter: true });
+  expect(capturedChartContainerProps.triggerQuery).toBe(false);
+
+  act(() => {
+    store.dispatch(setPivotTemplateLibrary(null, false, false));
+  });
+  expect(capturedChartContainerProps.triggerQuery).toBe(true);
+});

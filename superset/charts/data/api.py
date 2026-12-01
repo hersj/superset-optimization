@@ -450,11 +450,7 @@ class ChartDataRestApi(ChartRestApi):
                 for query in queries:
                     query.pop("query", None)
             with event_logger.log_context(f"{self.__class__.__name__}.json_dumps"):
-                response_data = json.dumps(
-                    {"result": queries},
-                    default=json.json_int_dttm_ser,
-                    ignore_nan=True,
-                )
+                response_data = json.dumps_chart_data({"result": queries})
             resp = make_response(response_data, 200)
             resp.headers["Content-Type"] = "application/json; charset=utf-8"
             return resp

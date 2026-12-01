@@ -24,17 +24,23 @@ import {
   ensureIsArray,
   getMetricLabel,
   isPhysicalColumn,
+  normalizePersonalSort,
   QueryFormColumn,
   QueryFormMetric,
   QueryFormOrderBy,
 } from '@superset-ui/core';
+import type { PivotMetricLayout } from '../metricLayout';
 import { PivotTableQueryFormData } from '../types';
 import {
   getPivotRatioConfiguration,
+  resolvePivotVisibleQueryMetrics,
   type PivotRatioColumnConfig,
 } from './pivotRatioMetrics';
 
-export default function buildQuery(formData: PivotTableQueryFormData) {
+export default function buildQuery(
+  formData: PivotTableQueryFormData,
+  options?: { ownState?: Record<string, unknown> },
+) {
   const period = getCustomPeriodComparison(formData);
   const { groupbyColumns = [], groupbyRows = [], extra_form_data } = formData;
   const isDownloadQuery =
@@ -46,13 +52,37 @@ export default function buildQuery(formData: PivotTableQueryFormData) {
   }
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
+  const allMetrics = ensureIsArray<QueryFormMetric>(formData.metrics);
+  const allMetricLabels = allMetrics
+    .map(getMetricLabel)
+    .filter((name): name is string => Boolean(name));
+  const columnConfig = formData.column_config as
+    | Record<string, PivotRatioColumnConfig & { pivotAggregateFunction?: string }>
+    | undefined;
+  const savedMetricLayout = !isDownloadQuery
+    ? (options?.ownState?.pivot_table_metric_layout as
+        | PivotMetricLayout
+        | undefined)
+    : undefined;
+  const dashboardSharedLayout =
+    options?.ownState?.pivot_table_metric_layout_scope === 'dashboard';
+  const { queryMetrics } = savedMetricLayout
+    ? resolvePivotVisibleQueryMetrics({
+        allMetrics,
+        layout: savedMetricLayout,
+        dashboardSharedLayout,
+        columnConfig,
+        seriesLimitMetric: formData.series_limit_metric,
+        personalSort: normalizePersonalSort(formData.personal_sort, formData),
+      })
+    : { queryMetrics: allMetrics };
+  const queryMetricLabels = queryMetrics
+    .map(getMetricLabel)
+    .filter((name): name is string => Boolean(name));
   const { helperMetrics } = getPivotRatioConfiguration(
-    formData.column_config as
-      | Record<string, PivotRatioColumnConfig>
-      | undefined,
-    ensureIsArray<QueryFormMetric>(formData.metrics)
-      .map(getMetricLabel)
-      .filter((name): name is string => Boolean(name)),
+    columnConfig,
+    queryMetricLabels,
+    allMetricLabels,
   );
 
   // TODO: add deduping of AdhocColumns
@@ -79,9 +109,13 @@ export default function buildQuery(formData: PivotTableQueryFormData) {
     return col;
   });
 
+  const baseFormData =
+    savedMetricLayout && queryMetrics.length < allMetrics.length
+      ? { ...formData, metrics: queryMetrics }
+      : formData;
   const queryFormData = period
-    ? { ...formData, time_compare: [], time_range: period.currentTimeRange }
-    : formData;
+    ? { ...baseFormData, time_compare: [], time_range: period.currentTimeRange }
+    : baseFormData;
   return buildQueryContext(queryFormData, baseQueryObject => {
     const { series_limit_metric, metrics, order_desc } = baseQueryObject;
     let orderBy: QueryFormOrderBy[] | undefined;

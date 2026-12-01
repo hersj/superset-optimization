@@ -232,10 +232,15 @@ test('S2 replays saved sort order, physical freeze boundary and both remembered 
     count: 1,
   });
   expect(
-    model.dataConfig.sortParams?.find(
-      p => p.sortFieldId === 'lt' && p.query?.day === 'D1',
-    )?.sortBy,
+    Array.from(
+      new Set(
+        model.dataConfig.data
+          .filter(row => row.day === 'D1')
+          .map(row => row.lt),
+      ),
+    ),
   ).toEqual(['B', 'A']);
+  expect(model.dataConfig.sortParams).toEqual([]);
   const disabled = createS2PivotModel({
     ...props,
     tableOptions: {
@@ -564,4 +569,30 @@ test('HTML sorting survives layout re-transforms but resets for a new query or m
   view.rerender(<TableRenderer {...reordered} ref={ref} />);
   expect(ref.current!.state.activeSortColumn).toBeNull();
   expect(ref.current!.state.sortingOrder).toEqual([]);
+});
+
+test('S2 emits pre-sorted rows without row sortParams and only adds column sortParams when columns are sparse', () => {
+  const sparse = tableProps({
+    pivotRenderer: 's2',
+    data: [
+      { day: 'D1', lt: 'A', sales: null, profit: 10 },
+      { day: 'D2', lt: 'B', sales: 20, profit: 30 },
+    ],
+    metrics: ['sales', 'profit'],
+    groupbyRows: ['day', 'lt'],
+    pivotNullValue: undefined,
+  });
+  const model = createS2PivotModel(sparse);
+  expect(model.dataConfig.data.map(r => [r.day, r.lt, r[sparse.cols[0]]])).toEqual([
+    ['D1', 'A', 'profit'],
+    ['D2', 'B', 'sales'],
+    ['D2', 'B', 'profit'],
+  ]);
+  expect(model.dataConfig.sortParams).toEqual([
+    {
+      sortFieldId: sparse.cols[0],
+      sortBy: ['sales', 'profit'],
+      query: {},
+    },
+  ]);
 });

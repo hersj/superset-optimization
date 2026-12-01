@@ -176,6 +176,7 @@ export type DashboardState = {
   lastRefreshTime?: number;
   tabActivationTimes?: Record<string, number>;
   personalChartLayouts?: Record<string, PersonalChartLayout>;
+  pivotTemplateLibraryLoading?: boolean;
   personalChartTemplates?: Record<string, PersonalChartTemplate[]>;
   personalChartTemplateActiveSlots?: Record<
     string,

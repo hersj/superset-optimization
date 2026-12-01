@@ -17,7 +17,16 @@
  * under the License.
  */
 
-import type { AdhocMetric } from '@superset-ui/core';
+import {
+  getMetricLabel,
+  type AdhocMetric,
+  type QueryFormMetric,
+} from '@superset-ui/core';
+import {
+  buildMetricDescriptors,
+  reconcileMetricLayout,
+  type PivotMetricLayout,
+} from '../metricLayout';
 
 export const PIVOT_RATIO_AGGREGATE_FUNCTION = 'Ratio of sums';
 export const PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION = 'Absolute ratio of sums';
@@ -59,44 +68,132 @@ export function unpivotPivotTableData(
   dimensionFields?: string[],
   preserveNulls = false,
 ) {
-  const calendarTotalLabel = Object.values(metricRatioComponents).find(
-    components => components.totalDenominatorLabel,
-  )?.totalDenominatorLabel;
-  return data.flatMap(record => {
-    const dimensions = dimensionFields
-      ? Object.fromEntries(
-          dimensionFields
-            .filter(field => field in record)
-            .map(field => [field, record[field]]),
-        )
-      : record;
-    return metricNames
-      .map(name => {
-        const components = metricRatioComponents[name];
-        const totalLabel =
-          components?.totalDenominatorLabel ?? calendarTotalLabel;
-        return {
-          ...dimensions,
-          [metricKey]: name,
-          value: record[name],
-          [PIVOT_RATIO_NUMERATOR_FIELD]: components
-            ? record[components.numeratorLabel]
-            : undefined,
-          [PIVOT_RATIO_DENOMINATOR_FIELD]: components
-            ? record[components.denominatorLabel]
-            : undefined,
-          [PIVOT_TOTAL_DAYS_FIELD]: totalLabel ? record[totalLabel] : undefined,
-          [PIVOT_CALENDAR_COLUMN_FIELD]: calendarTimeColumn,
-          __currencyColumn: currencyCodeColumn,
-        };
-      })
-      .filter(
-        record =>
-          preserveNulls ||
-          record.value !== null ||
-          metricRatioComponents[record[metricKey] as string] !== undefined,
-      );
+  let calendarTotalLabel: string | undefined;
+  for (const components of Object.values(metricRatioComponents)) {
+    if (components.totalDenominatorLabel) {
+      calendarTotalLabel = components.totalDenominatorLabel;
+      break;
+    }
+  }
+  const metricCount = metricNames.length;
+  const componentsByIndex = metricNames.map(
+    name => metricRatioComponents[name],
+  );
+  const totalLabelByIndex = componentsByIndex.map(
+    components => components?.totalDenominatorLabel ?? calendarTotalLabel,
+  );
+  const dimLen = dimensionFields ? dimensionFields.length : 0;
+  const result: Record<string, unknown>[] = [];
+  for (let rowIndex = 0; rowIndex < data.length; rowIndex += 1) {
+    const record = data[rowIndex];
+    for (let m = 0; m < metricCount; m += 1) {
+      const name = metricNames[m];
+      const components = componentsByIndex[m];
+      const value = record[name];
+      if (!preserveNulls && value === null && components === undefined) {
+        continue;
+      }
+      const totalLabel = totalLabelByIndex[m];
+      const entry: Record<string, unknown> = dimensionFields
+        ? {}
+        : { ...record };
+      if (dimensionFields) {
+        for (let d = 0; d < dimLen; d += 1) {
+          const field = dimensionFields[d];
+          if (field in record) {
+            entry[field] = record[field];
+          }
+        }
+      }
+      entry[metricKey] = name;
+      entry.value = value;
+      entry[PIVOT_RATIO_NUMERATOR_FIELD] = components
+        ? record[components.numeratorLabel]
+        : undefined;
+      entry[PIVOT_RATIO_DENOMINATOR_FIELD] = components
+        ? record[components.denominatorLabel]
+        : undefined;
+      entry[PIVOT_TOTAL_DAYS_FIELD] = totalLabel
+        ? record[totalLabel]
+        : undefined;
+      entry[PIVOT_CALENDAR_COLUMN_FIELD] = calendarTimeColumn;
+      entry.__currencyColumn = currencyCodeColumn;
+      result.push(entry);
+    }
+  }
+  return result;
+}
+
+export function resolvePivotVisibleQueryMetrics({
+  allMetrics,
+  layout,
+  dashboardSharedLayout = false,
+  columnConfig = {},
+  seriesLimitMetric,
+  personalSort,
+}: {
+  allMetrics: QueryFormMetric[];
+  layout?: PivotMetricLayout | null;
+  dashboardSharedLayout?: boolean;
+  columnConfig?: Record<
+    string,
+    PivotRatioColumnConfig & { pivotAggregateFunction?: string }
+  >;
+  seriesLimitMetric?: QueryFormMetric;
+  personalSort?: { mode?: string; field?: string } | null;
+}): {
+  queryMetrics: QueryFormMetric[];
+  visibleMetricLabels: string[];
+} {
+  if (!allMetrics.length) {
+    return { queryMetrics: [], visibleMetricLabels: [] };
+  }
+  if (!layout) {
+    return {
+      queryMetrics: allMetrics,
+      visibleMetricLabels: allMetrics
+        .map(getMetricLabel)
+        .filter((name): name is string => Boolean(name)),
+    };
+  }
+  const reconciled = reconcileMetricLayout(
+    buildMetricDescriptors(allMetrics),
+    layout,
+    { includeMissingMetricsVisible: dashboardSharedLayout },
+  );
+  const visibleMetricLabels = reconciled.visibleMetrics.map(
+    metric => metric.label,
+  );
+  const keepLabels = new Set(visibleMetricLabels);
+  if (seriesLimitMetric) {
+    const limitLabel = getMetricLabel(seriesLimitMetric);
+    if (limitLabel) keepLabels.add(limitLabel);
+  }
+  if (personalSort?.mode === 'metric' && personalSort.field) {
+    keepLabels.add(personalSort.field);
+  }
+  // Keep paired calendar-ratio metric whenever a Calendar days metric is visible.
+  let needsCalendarRatio = false;
+  keepLabels.forEach(label => {
+    if (columnConfig[label]?.pivotAggregateFunction === 'Calendar days') {
+      needsCalendarRatio = true;
+    }
   });
+  if (needsCalendarRatio) {
+    allMetrics.forEach(metric => {
+      const label = getMetricLabel(metric);
+      if (label && columnConfig[label]?.pivotRatioTotalDenominator?.trim()) {
+        keepLabels.add(label);
+      }
+    });
+  }
+  const queryMetrics = allMetrics.filter(metric =>
+    keepLabels.has(getMetricLabel(metric)),
+  );
+  return {
+    queryMetrics: queryMetrics.length ? queryMetrics : allMetrics,
+    visibleMetricLabels,
+  };
 }
 
 const createHelperMetric = (
@@ -126,17 +223,22 @@ const createHelperMetric = (
 export function getPivotRatioConfiguration(
   columnConfig: Record<string, PivotRatioColumnConfig> = {},
   activeMetricNames?: readonly string[],
+  canonicalMetricNames?: readonly string[],
 ): PivotRatioConfiguration {
   const helperMetrics: AdhocMetric[] = [];
   const metricRatioComponents: Record<string, PivotRatioComponentLabels> = {};
   const helperLabelsBySql = new Map<string, string>();
+  const emittedHelperLabels = new Set<string>();
   const activeMetrics = activeMetricNames
     ? new Set(activeMetricNames)
     : undefined;
+  const canonicalMetrics = canonicalMetricNames
+    ? new Set(canonicalMetricNames)
+    : activeMetrics;
   let ratioIndex = 0;
 
   Object.entries(columnConfig).forEach(([metricName, config]) => {
-    if (activeMetrics && !activeMetrics.has(metricName)) {
+    if (canonicalMetrics && !canonicalMetrics.has(metricName)) {
       return;
     }
     const numerator = config?.pivotRatioNumerator?.trim();
@@ -144,36 +246,38 @@ export function getPivotRatioConfiguration(
     if (!numerator || !denominator) {
       return;
     }
+    const isActive = !activeMetrics || activeMetrics.has(metricName);
 
     // 辅助别名保持短且确定，避免长中文指标名被数据库截断后发生碰撞；
-    // 同一 SQL 即使跨分子/分母角色出现也只查询一次。
+    // 同一 SQL 即使跨分子/分母角色出现也只查询一次，且隐藏部分指标时不改变其余指标的规范别名。
     const getOrCreateHelperLabel = (
       sqlExpression: string,
       role: 'num' | 'den' | 'total',
     ) => {
-      const existingLabel = helperLabelsBySql.get(sqlExpression);
-      if (existingLabel) {
-        return existingLabel;
+      let label = helperLabelsBySql.get(sqlExpression);
+      if (!label) {
+        label = `__pivot_ratio_${role}_${ratioIndex}`;
+        helperLabelsBySql.set(sqlExpression, label);
       }
-      const label = `__pivot_ratio_${role}_${ratioIndex}`;
-      helperLabelsBySql.set(sqlExpression, label);
-      helperMetrics.push(createHelperMetric(label, sqlExpression));
+      if (isActive && !emittedHelperLabels.has(label)) {
+        emittedHelperLabels.add(label);
+        helperMetrics.push(createHelperMetric(label, sqlExpression));
+      }
       return label;
     };
     const numeratorLabel = getOrCreateHelperLabel(numerator, 'num');
     const denominatorLabel = getOrCreateHelperLabel(denominator, 'den');
-    metricRatioComponents[metricName] = {
-      numeratorLabel,
-      denominatorLabel,
-      ...(config.pivotRatioTotalDenominator?.trim()
-        ? {
-            totalDenominatorLabel: getOrCreateHelperLabel(
-              config.pivotRatioTotalDenominator.trim(),
-              'total',
-            ),
-          }
-        : {}),
-    };
+    const totalDenominator = config.pivotRatioTotalDenominator?.trim();
+    const totalDenominatorLabel = totalDenominator
+      ? getOrCreateHelperLabel(totalDenominator, 'total')
+      : undefined;
+    if (isActive) {
+      metricRatioComponents[metricName] = {
+        numeratorLabel,
+        denominatorLabel,
+        ...(totalDenominatorLabel ? { totalDenominatorLabel } : {}),
+      };
+    }
     ratioIndex += 1;
   });
 

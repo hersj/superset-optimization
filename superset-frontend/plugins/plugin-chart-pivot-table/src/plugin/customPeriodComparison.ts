@@ -226,52 +226,90 @@ export function unpivotCustomPeriodData(
   inline = false,
   aggregations?: Record<string, PeriodAggregation>,
 ) {
-  return data.flatMap(record => {
-    const dimensions = dimensionFields
-      ? Object.fromEntries(
-          dimensionFields
-            .filter(field => field in record)
-            .map(field => [field, record[field]]),
-        )
-      : record;
-    return metricNames.flatMap(name => {
-      const calendarRatio = aggregations?.[name]?.calendarRatio;
-      const totalLabel =
-        ratios[name]?.totalDenominatorLabel ??
-        (calendarRatio
-          ? ratios[calendarRatio]?.totalDenominatorLabel
-          : undefined);
-      return (inline ? [undefined] : PERIOD_COLUMNS).map(operation => ({
-        ...dimensions,
-        [metricKey]: name,
-        ...(operation ? { [PERIOD_KEY]: operation } : {}),
-        value: record[name],
-        __periodCurrent: record[name],
-        __periodComparison: record[`${name}__${CUSTOM_PERIOD_SUFFIX}`],
-        __periodCurrentPresent: record[PERIOD_PRESENT],
-        __periodComparisonPresent:
-          record[`${PERIOD_PRESENT}__${CUSTOM_PERIOD_SUFFIX}`],
-        __periodCurrentNum: ratios[name]
-          ? record[ratios[name].numeratorLabel]
-          : undefined,
-        __periodCurrentDen: ratios[name]
-          ? record[ratios[name].denominatorLabel]
-          : undefined,
-        __periodComparisonNum: ratios[name]
-          ? record[`${ratios[name].numeratorLabel}__${CUSTOM_PERIOD_SUFFIX}`]
-          : undefined,
-        __periodComparisonDen: ratios[name]
-          ? record[`${ratios[name].denominatorLabel}__${CUSTOM_PERIOD_SUFFIX}`]
-          : undefined,
-        __periodCurrentTotalDen: totalLabel ? record[totalLabel] : undefined,
-        __periodComparisonTotalDen: totalLabel
-          ? record[`${totalLabel}__${CUSTOM_PERIOD_SUFFIX}`]
-          : undefined,
-        __pivotRatioCalendarColumn: calendarTimeColumn,
-        __currencyColumn: currencyCodeColumn,
-      }));
-    });
+  const operations: (string | undefined)[] = inline
+    ? [undefined]
+    : PERIOD_COLUMNS;
+  const metricCount = metricNames.length;
+  const opCount = operations.length;
+  const dimLen = dimensionFields ? dimensionFields.length : 0;
+  const ratioMeta = metricNames.map(name => {
+    const ratio = ratios[name];
+    const calendarRatio = aggregations?.[name]?.calendarRatio;
+    const totalLabel =
+      ratio?.totalDenominatorLabel ??
+      (calendarRatio
+        ? ratios[calendarRatio]?.totalDenominatorLabel
+        : undefined);
+    return {
+      name,
+      comparisonKey: `${name}__${CUSTOM_PERIOD_SUFFIX}`,
+      numKey: ratio?.numeratorLabel,
+      denKey: ratio?.denominatorLabel,
+      compNumKey: ratio
+        ? `${ratio.numeratorLabel}__${CUSTOM_PERIOD_SUFFIX}`
+        : undefined,
+      compDenKey: ratio
+        ? `${ratio.denominatorLabel}__${CUSTOM_PERIOD_SUFFIX}`
+        : undefined,
+      totalLabel,
+      compTotalLabel: totalLabel
+        ? `${totalLabel}__${CUSTOM_PERIOD_SUFFIX}`
+        : undefined,
+    };
   });
+  const periodPresentCompKey = `${PERIOD_PRESENT}__${CUSTOM_PERIOD_SUFFIX}`;
+  const result: Record<string, unknown>[] = [];
+  for (let rowIndex = 0; rowIndex < data.length; rowIndex += 1) {
+    const record = data[rowIndex];
+    const currentPresent = record[PERIOD_PRESENT];
+    const compPresent = record[periodPresentCompKey];
+    for (let m = 0; m < metricCount; m += 1) {
+      const meta = ratioMeta[m];
+      const currentVal = record[meta.name];
+      const compVal = record[meta.comparisonKey];
+      const curNum = meta.numKey ? record[meta.numKey] : undefined;
+      const curDen = meta.denKey ? record[meta.denKey] : undefined;
+      const compNum = meta.compNumKey ? record[meta.compNumKey] : undefined;
+      const compDen = meta.compDenKey ? record[meta.compDenKey] : undefined;
+      const curTotal = meta.totalLabel ? record[meta.totalLabel] : undefined;
+      const compTotal = meta.compTotalLabel
+        ? record[meta.compTotalLabel]
+        : undefined;
+      for (let o = 0; o < opCount; o += 1) {
+        const operation = operations[o];
+        const entry: Record<string, unknown> = dimensionFields
+          ? {}
+          : { ...record };
+        if (dimensionFields) {
+          for (let d = 0; d < dimLen; d += 1) {
+            const field = dimensionFields[d];
+            if (field in record) {
+              entry[field] = record[field];
+            }
+          }
+        }
+        entry[metricKey] = meta.name;
+        if (operation) {
+          entry[PERIOD_KEY] = operation;
+        }
+        entry.value = currentVal;
+        entry.__periodCurrent = currentVal;
+        entry.__periodComparison = compVal;
+        entry.__periodCurrentPresent = currentPresent;
+        entry.__periodComparisonPresent = compPresent;
+        entry.__periodCurrentNum = curNum;
+        entry.__periodCurrentDen = curDen;
+        entry.__periodComparisonNum = compNum;
+        entry.__periodComparisonDen = compDen;
+        entry.__periodCurrentTotalDen = curTotal;
+        entry.__periodComparisonTotalDen = compTotal;
+        entry.__pivotRatioCalendarColumn = calendarTimeColumn;
+        entry.__currencyColumn = currencyCodeColumn;
+        result.push(entry);
+      }
+    }
+  }
+  return result;
 }
 
 export function createCustomPeriodAggregator(

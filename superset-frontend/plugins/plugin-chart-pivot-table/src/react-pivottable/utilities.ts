@@ -820,10 +820,11 @@ const derivers = {
   },
 };
 
+const FLAT_KEY_SEP = String.fromCharCode(0);
+
 // Given an array of attribute values, convert to a key that
 // can be used in objects.
-const flatKey = (attrVals: string[]): string =>
-  attrVals.join(String.fromCharCode(0));
+const flatKey = (attrVals: string[]): string => attrVals.join(FLAT_KEY_SEP);
 
 /*
 Data Model class
@@ -835,6 +836,9 @@ class PivotData {
   formattedAggregators:
     | Record<string, Record<string, (...args: unknown[]) => Aggregator>>
     | false;
+  formattedAggregatorKeys: string[];
+  rowAttrs: string[];
+  colAttrs: string[];
   tree: Record<string, Record<string, Aggregator>>;
   rowKeys: string[][];
   colKeys: string[][];
@@ -923,6 +927,11 @@ class PivotData {
           {},
         )
       : false;
+    this.formattedAggregatorKeys = this.formattedAggregators
+      ? Object.keys(this.formattedAggregators)
+      : [];
+    this.rowAttrs = (this.props.rows as string[]) || [];
+    this.colAttrs = (this.props.cols as string[]) || [];
     this.tree = {};
     this.rowKeys = [];
     this.colKeys = [];
@@ -941,18 +950,22 @@ class PivotData {
       return this.aggregator;
     }
     const fmtAggs = this.formattedAggregators;
-    const [groupName, groupValue] =
-      Object.entries(record).find(
-        ([name, value]) => fmtAggs[name] && fmtAggs[name][String(value)],
-      ) || [];
-    if (
-      !groupName ||
-      !groupValue ||
-      (totalsKeys && !totalsKeys.includes(String(groupValue)))
-    ) {
-      return this.aggregator;
+    const keys = this.formattedAggregatorKeys;
+    for (let i = 0; i < keys.length; i += 1) {
+      const groupName = keys[i];
+      if (!(groupName in record)) {
+        continue;
+      }
+      const groupValue = String(record[groupName]);
+      const agg = fmtAggs[groupName][groupValue];
+      if (agg) {
+        if (totalsKeys && !totalsKeys.includes(groupValue)) {
+          return this.aggregator;
+        }
+        return agg;
+      }
     }
-    return fmtAggs[groupName][String(groupValue)] || this.aggregator;
+    return this.aggregator;
   }
 
   arrSort(attrs: string[], partialOnTop: boolean | undefined, reverse = false) {
@@ -1029,75 +1042,99 @@ class PivotData {
 
   processRecord(record: PivotRecord): void {
     // this code is called in a tight loop
-    const colKey: string[] = [];
-    const rowKey: string[] = [];
-    (this.props.cols as string[]).forEach((col: string) => {
-      colKey.push(col in record ? String(record[col]) : 'null');
-    });
-    (this.props.rows as string[]).forEach((row: string) => {
-      rowKey.push(row in record ? String(record[row]) : 'null');
-    });
+    const { colAttrs, rowAttrs } = this;
+    const colLen = colAttrs.length;
+    const rowLen = rowAttrs.length;
+    const colKey: string[] = new Array(colLen);
+    const rowKey: string[] = new Array(rowLen);
+    for (let i = 0; i < colLen; i += 1) {
+      const col = colAttrs[i];
+      colKey[i] = col in record ? String(record[col]) : 'null';
+    }
+    for (let i = 0; i < rowLen; i += 1) {
+      const row = rowAttrs[i];
+      rowKey[i] = row in record ? String(record[row]) : 'null';
+    }
 
     this.allTotal.push(record);
 
-    const rowStart = this.subtotals.rowEnabled ? 1 : Math.max(1, rowKey.length);
-    const colStart = this.subtotals.colEnabled ? 1 : Math.max(1, colKey.length);
+    const rowStart = this.subtotals.rowEnabled ? 1 : Math.max(1, rowLen);
+    const colStart = this.subtotals.colEnabled ? 1 : Math.max(1, colLen);
 
-    let isRowSubtotal;
-    let isColSubtotal;
-    for (let ri = rowStart; ri <= rowKey.length; ri += 1) {
-      isRowSubtotal = ri < rowKey.length;
-      const fRowKey = rowKey.slice(0, ri);
+    const rowKeySlices: string[][] = [];
+    const rowFlatKeys: string[] = [];
+    for (let ri = rowStart; ri <= rowLen; ri += 1) {
+      const isRowSubtotal = ri < rowLen;
+      const fRowKey = ri === rowLen ? rowKey : rowKey.slice(0, ri);
       const flatRowKey = flatKey(fRowKey);
-      if (!this.rowTotals[flatRowKey]) {
+      rowKeySlices.push(fRowKey);
+      rowFlatKeys.push(flatRowKey);
+      let rowTotal = this.rowTotals[flatRowKey];
+      if (!rowTotal) {
         this.rowKeys.push(fRowKey);
-        this.rowTotals[flatRowKey] = this.getFormattedAggregator(
-          record,
-          rowKey,
-        )(this, fRowKey, []);
+        rowTotal = this.getFormattedAggregator(record, rowKey)(
+          this,
+          fRowKey,
+          [],
+        );
+        this.rowTotals[flatRowKey] = rowTotal;
       }
-      this.rowTotals[flatRowKey].push(record);
-      this.rowTotals[flatRowKey].isSubtotal = isRowSubtotal;
+      rowTotal.push(record);
+      rowTotal.isSubtotal = isRowSubtotal;
     }
 
-    for (let ci = colStart; ci <= colKey.length; ci += 1) {
-      isColSubtotal = ci < colKey.length;
-      const fColKey = colKey.slice(0, ci);
+    const colKeySlices: string[][] = [];
+    const colFlatKeys: string[] = [];
+    for (let ci = colStart; ci <= colLen; ci += 1) {
+      const isColSubtotal = ci < colLen;
+      const fColKey = ci === colLen ? colKey : colKey.slice(0, ci);
       const flatColKey = flatKey(fColKey);
-      if (!this.colTotals[flatColKey]) {
+      colKeySlices.push(fColKey);
+      colFlatKeys.push(flatColKey);
+      let colTotal = this.colTotals[flatColKey];
+      if (!colTotal) {
         this.colKeys.push(fColKey);
-        this.colTotals[flatColKey] = this.getFormattedAggregator(
-          record,
-          colKey,
-        )(this, [], fColKey);
+        colTotal = this.getFormattedAggregator(record, colKey)(
+          this,
+          [],
+          fColKey,
+        );
+        this.colTotals[flatColKey] = colTotal;
       }
-      this.colTotals[flatColKey].push(record);
-      this.colTotals[flatColKey].isSubtotal = isColSubtotal;
+      colTotal.push(record);
+      colTotal.isSubtotal = isColSubtotal;
     }
 
     // And now fill in for all the sub-cells.
-    for (let ri = rowStart; ri <= rowKey.length; ri += 1) {
-      isRowSubtotal = ri < rowKey.length;
-      const fRowKey = rowKey.slice(0, ri);
-      const flatRowKey = flatKey(fRowKey);
-      if (!this.tree[flatRowKey]) {
-        this.tree[flatRowKey] = {};
+    const rowSliceCount = rowFlatKeys.length;
+    const colSliceCount = colFlatKeys.length;
+    let cellAggBuilder: ((...args: unknown[]) => Aggregator) | undefined;
+    for (let rIdx = 0; rIdx < rowSliceCount; rIdx += 1) {
+      const isRowSubtotal = rowStart + rIdx < rowLen;
+      const fRowKey = rowKeySlices[rIdx];
+      const flatRowKey = rowFlatKeys[rIdx];
+      let rowTree = this.tree[flatRowKey];
+      if (!rowTree) {
+        rowTree = {};
+        this.tree[flatRowKey] = rowTree;
       }
-      for (let ci = colStart; ci <= colKey.length; ci += 1) {
-        isColSubtotal = ci < colKey.length;
-        const fColKey = colKey.slice(0, ci);
-        const flatColKey = flatKey(fColKey);
-        if (!this.tree[flatRowKey][flatColKey]) {
-          this.tree[flatRowKey][flatColKey] = this.getFormattedAggregator(
-            record,
-          )(this, fRowKey, fColKey);
+      for (let cIdx = 0; cIdx < colSliceCount; cIdx += 1) {
+        const isColSubtotal = colStart + cIdx < colLen;
+        const fColKey = colKeySlices[cIdx];
+        const flatColKey = colFlatKeys[cIdx];
+        let cell = rowTree[flatColKey];
+        if (!cell) {
+          if (!cellAggBuilder) {
+            cellAggBuilder = this.getFormattedAggregator(record);
+          }
+          cell = cellAggBuilder(this, fRowKey, fColKey);
+          rowTree[flatColKey] = cell;
         }
-        this.tree[flatRowKey][flatColKey].push(record);
+        cell.push(record);
 
-        this.tree[flatRowKey][flatColKey].isRowSubtotal = isRowSubtotal;
-        this.tree[flatRowKey][flatColKey].isColSubtotal = isColSubtotal;
-        this.tree[flatRowKey][flatColKey].isSubtotal =
-          isRowSubtotal || isColSubtotal;
+        cell.isRowSubtotal = isRowSubtotal;
+        cell.isColSubtotal = isColSubtotal;
+        cell.isSubtotal = isRowSubtotal || isColSubtotal;
       }
     }
   }
@@ -1135,7 +1172,10 @@ PivotData.forEachRecord = function (
 ) {
   if (Array.isArray(input)) {
     // array of objects
-    return input.map(record => processRecord(record));
+    for (let i = 0; i < input.length; i += 1) {
+      processRecord(input[i]);
+    }
+    return;
   }
   throw new Error(t('Unknown input format'));
 };

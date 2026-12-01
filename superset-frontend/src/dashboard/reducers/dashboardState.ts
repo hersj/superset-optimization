@@ -133,6 +133,7 @@ interface DashboardStateShape {
   chartSorts?: Record<string, PersonalChartSort> | null;
   personalChartLayouts?: Record<string, JsonObject>;
   pivotTemplateLibrary?: PivotTemplateLibrary | null;
+  pivotTemplateLibraryLoading?: boolean;
   personalChartTemplates?: Record<
     string,
     import('../actions/personalChartLayout').PersonalChartTemplate[]
@@ -196,6 +197,7 @@ interface DashboardStateAction {
   templates?: PersonalChartTemplatesMap;
   library?: PivotTemplateLibrary | null;
   initialize?: boolean;
+  loading?: boolean;
   template?: PersonalChartTemplate;
   slot?: PersonalChartTemplateSelection;
   status?: string;
@@ -553,6 +555,7 @@ export default function dashboardStateReducer(
       return {
         ...state,
         pivotTemplateLibrary: action.library || null,
+        pivotTemplateLibraryLoading: Boolean(action.loading),
         ...(action.initialize
           ? {
               personalChartTemplateActiveSlots: {

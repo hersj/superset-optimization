@@ -954,18 +954,51 @@ export function refreshChart(
     dispatch: ChartThunkDispatch,
     getState: () => RootState,
   ): Promise<void> => {
-    const chart = (getState().charts || {})[chartKey];
+    const state = getState();
+    const chart = (state.charts || {})[chartKey];
     if (!chart) {
       return Promise.resolve();
     }
     const timeout =
-      getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
+      state.dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
 
     if (
       !chart.latestQueryFormData ||
       Object.keys(chart.latestQueryFormData).length === 0
     ) {
       return Promise.resolve();
+    }
+    let ownState = state.dataMask[chart.id]?.ownState;
+    if (chart.latestQueryFormData?.viz_type === 'pivot_table_v2') {
+      const dashboardState = (
+        state as {
+          dashboardState?: {
+            personalChartLayouts?: Record<string, JsonObject>;
+            pivotTemplateLibrary?: { legacy_layout?: JsonObject | null } | null;
+          };
+        }
+      ).dashboardState;
+      const savedLayout =
+        dashboardState?.personalChartLayouts?.[chart.id] ||
+        dashboardState?.pivotTemplateLibrary?.legacy_layout;
+      const defaultHidden = chart.latestQueryFormData
+        .pivot_default_hidden_metric_ids as string[] | undefined;
+      const activeLayout =
+        savedLayout ||
+        (Array.isArray(defaultHidden) && defaultHidden.length
+          ? {
+              version: 1,
+              ordered_metric_ids: [],
+              hidden_metric_ids: defaultHidden,
+            }
+          : undefined);
+      if (activeLayout) {
+        ownState = {
+          ...(ownState || {}),
+          pivot_table_metric_layout: activeLayout,
+          pivot_table_metric_layout_scope: 'dashboard',
+        };
+      }
     }
     return dispatch(
       postChartFormData(
@@ -974,7 +1007,7 @@ export function refreshChart(
         timeout,
         chart.id,
         dashboardId,
-        getState().dataMask[chart.id]?.ownState,
+        ownState,
       ),
     ) as unknown as Promise<void>;
   };

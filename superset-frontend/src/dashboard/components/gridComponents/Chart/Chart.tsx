@@ -48,6 +48,7 @@ import { Loading } from '@superset-ui/core/components';
 import {
   ensureIsArray,
   getColumnLabel,
+  getMetricLabel,
   normalizePersonalSort,
 } from '@superset-ui/core';
 import {
@@ -144,6 +145,11 @@ import {
   PIVOT_METRIC_LAYOUT_VERSION,
   reconcileMetricLayout,
 } from '../../../../../plugins/plugin-chart-pivot-table/src/metricLayout';
+import {
+  getPivotRatioConfiguration,
+  resolvePivotVisibleQueryMetrics,
+  type PivotRatioColumnConfig,
+} from '../../../../../plugins/plugin-chart-pivot-table/src/plugin/pivotRatioMetrics';
 import type { PivotTotals } from '../../../../../plugins/plugin-chart-pivot-table/src/types';
 
 interface ChartProps {
@@ -590,6 +596,9 @@ const Chart = (props: ChartProps) => {
   const library = useSelector(
     (state: RootState) => state.dashboardState.pivotTemplateLibrary,
   );
+  const pivotTemplateLibraryLoading = useSelector((state: RootState) =>
+    Boolean(state.dashboardState.pivotTemplateLibraryLoading),
+  );
   const dashboardPivotLayout = library?.legacy_layout;
   const legacyChartTemplates = useSelector(
     (state: RootState) =>
@@ -974,7 +983,108 @@ const Chart = (props: ChartProps) => {
           col => !response.colnames!.includes(col),
         ),
     );
-  const keepS2Mounted = isS2Pivot && !pivotDimensionsPending;
+  const systemDefaultLayout = useMemo<PersonalChartLayout>(
+    () => ({
+      version: PIVOT_METRIC_LAYOUT_VERSION,
+      ordered_metric_ids: buildMetricDescriptors(
+        (pivotFormData.metrics || []) as QueryFormMetric[],
+      ).map(metric => metric.id),
+      hidden_metric_ids: (pivotFormData.pivot_default_hidden_metric_ids ||
+        []) as string[],
+      frozen_column_count: 0,
+      frozen_column_key: null,
+    }),
+    [pivotFormData.metrics, pivotFormData.pivot_default_hidden_metric_ids],
+  );
+
+  const activePivotLayout =
+    personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
+  const { allPivotMetricLabels, requiredPivotColumns } = useMemo(() => {
+    if (sliceVizType !== 'pivot_table_v2') {
+      return { allPivotMetricLabels: [] as string[], requiredPivotColumns: [] as string[] };
+    }
+    const allMetrics = (pivotFormData.metrics || []) as QueryFormMetric[];
+    if (!allMetrics.length) {
+      return { allPivotMetricLabels: [] as string[], requiredPivotColumns: [] as string[] };
+    }
+    const allMetricLabels = allMetrics
+      .map(getMetricLabel)
+      .filter((name): name is string => Boolean(name));
+    const columnConfig = (pivotFormData.column_config || {}) as Record<
+      string,
+      PivotRatioColumnConfig & { pivotAggregateFunction?: string }
+    >;
+    const { queryMetrics } = resolvePivotVisibleQueryMetrics({
+      allMetrics,
+      layout: activePivotLayout,
+      dashboardSharedLayout: true,
+      columnConfig,
+      seriesLimitMetric: pivotFormData.series_limit_metric as
+        | QueryFormMetric
+        | undefined,
+      personalSort: normalizePersonalSort(
+        pivotFormData.personal_sort,
+        pivotFormData as QueryFormData,
+      ),
+    });
+    const queryMetricLabels = queryMetrics
+      .map(getMetricLabel)
+      .filter((name): name is string => Boolean(name));
+    const { helperMetrics } = getPivotRatioConfiguration(
+      columnConfig,
+      queryMetricLabels,
+      allMetricLabels,
+    );
+    return {
+      allPivotMetricLabels: allMetricLabels,
+      requiredPivotColumns: [
+        ...queryMetricLabels,
+        ...helperMetrics
+          .map(metric => metric.label)
+          .filter((name): name is string => Boolean(name)),
+      ],
+    };
+  }, [activePivotLayout, pivotFormData, sliceVizType]);
+  // Un-hiding metrics or switching to a broader personal layout requires fetching
+  // columns that were pruned from the previous query.
+  const pivotColumnsPending =
+    sliceVizType === 'pivot_table_v2' &&
+    requiredPivotColumns.length > 0 &&
+    (queriesResponse || []).some(
+      (response: { colnames?: string[] } | undefined) =>
+        Array.isArray(response?.colnames) &&
+        response.colnames.length > 0 &&
+        allPivotMetricLabels.some(col => response.colnames!.includes(col)) &&
+        requiredPivotColumns.some(col => !response.colnames!.includes(col)),
+    );
+  const requiredPivotColumnsSignature = JSON.stringify(requiredPivotColumns);
+  const lastRequestedPivotColumnsSignature = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pivotColumnsPending) {
+      lastRequestedPivotColumnsSignature.current = null;
+      return;
+    }
+    if (
+      chart?.triggerQuery ||
+      chartStatus === 'loading' ||
+      chartStatus === 'failed' ||
+      lastRequestedPivotColumnsSignature.current ===
+        requiredPivotColumnsSignature
+    ) {
+      return;
+    }
+    lastRequestedPivotColumnsSignature.current = requiredPivotColumnsSignature;
+    dispatch(triggerQuery(true, props.id));
+  }, [
+    chart?.triggerQuery,
+    chartStatus,
+    dispatch,
+    pivotColumnsPending,
+    props.id,
+    requiredPivotColumnsSignature,
+  ]);
+  const keepS2Mounted =
+    isS2Pivot && !pivotDimensionsPending && !pivotColumnsPending;
   const pivotTotals = useMemo<PivotTotals>(
     () => ({
       rowSubTotals:
@@ -993,23 +1103,6 @@ const Chart = (props: ChartProps) => {
     },
     [totalsKey],
   );
-
-  const systemDefaultLayout = useMemo<PersonalChartLayout>(
-    () => ({
-      version: PIVOT_METRIC_LAYOUT_VERSION,
-      ordered_metric_ids: buildMetricDescriptors(
-        (pivotFormData.metrics || []) as QueryFormMetric[],
-      ).map(metric => metric.id),
-      hidden_metric_ids: (pivotFormData.pivot_default_hidden_metric_ids ||
-        []) as string[],
-      frozen_column_count: 0,
-      frozen_column_key: null,
-    }),
-    [pivotFormData.metrics, pivotFormData.pivot_default_hidden_metric_ids],
-  );
-
-  const activePivotLayout =
-    personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
   const pivotSortMetrics = useMemo(
     () =>
       slice.viz_type === 'pivot_table_v2'
@@ -1542,7 +1635,9 @@ const Chart = (props: ChartProps) => {
           chartAlert={chart.chartAlert ?? undefined}
           chartId={props.id}
           chartStatus={
-            (pivotDimensionsPending || periodQueryPending) &&
+            (pivotDimensionsPending ||
+              pivotColumnsPending ||
+              periodQueryPending) &&
             chartStatus !== 'failed'
               ? 'loading'
               : (chartStatus ?? undefined)
@@ -1558,6 +1653,11 @@ const Chart = (props: ChartProps) => {
           timeout={timeout}
           triggerQuery={
             chart.triggerQuery &&
+            !(
+              !chart.chartUpdateStartTime &&
+              sliceVizType === 'pivot_table_v2' &&
+              pivotTemplateLibraryLoading
+            ) &&
             (Boolean(chart.chartUpdateStartTime) ||
               editMode ||
               getUrlParam(URL_PARAMS.showFilters) === false ||

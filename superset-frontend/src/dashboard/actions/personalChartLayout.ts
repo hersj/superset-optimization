@@ -59,8 +59,9 @@ export const SET_PIVOT_TEMPLATE_LIBRARY = 'SET_PIVOT_TEMPLATE_LIBRARY';
 export function setPivotTemplateLibrary(
   library: PivotTemplateLibrary | null,
   initialize = false,
+  loading = false,
 ) {
-  return { type: SET_PIVOT_TEMPLATE_LIBRARY, library, initialize };
+  return { type: SET_PIVOT_TEMPLATE_LIBRARY, library, initialize, loading };
 }
 export async function getPivotTemplateLibrary(
   dashboardId: number,

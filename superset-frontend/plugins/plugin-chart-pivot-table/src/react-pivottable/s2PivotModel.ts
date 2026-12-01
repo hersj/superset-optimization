@@ -27,7 +27,7 @@ import {
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { t } from '@apache-superset/core/translation';
-import { PivotData, type PivotRecord } from './utilities';
+import { PivotData, flatKey, type PivotRecord } from './utilities';
 import {
   applyPivotPersonalSort,
   getCellColor,
@@ -161,32 +161,84 @@ export function createS2PivotModel(props: TableRendererProps) {
       this.addTextShape(changeShape);
     }
   }
+  const makeRecord = (row: string[], col: string[]) => {
+    const record: Record<string, unknown> = {};
+    for (let i = 0; i < row.length; i += 1) record[rows[i]] = row[i];
+    for (let i = 0; i < col.length; i += 1) record[cols[i]] = col[i];
+    return record;
+  };
+  // Emit S2 rows directly in pre-sorted (leafRows x leafCols) order so PivotDataSet
+  // preserves exact per-parent row order in O(N) insertion order without sortParams
+  // triggering S2's O(M*K) sortByCustom loop across every parent group.
+  const s2Data: Record<string, unknown>[] = [];
   const sortParams: SortParams = [];
-  for (const [attrs, paths] of [
-    [rows, leafRows],
-    [cols, leafCols],
-  ] as const) {
-    attrs.forEach((field, index) => {
-      const groups = new Map<string, string[]>();
-      paths.forEach(path => {
-        const prefix = JSON.stringify(path.slice(0, index));
-        if (!groups.has(prefix)) groups.set(prefix, []);
-        const values = groups.get(prefix)!;
-        if (!values.includes(path[index])) values.push(path[index]);
+  const flatColKeys = leafCols.map(flatKey);
+  if (rows.length > 0 && cols.length > 0) {
+    const seenColIndices = new Set<number>();
+    let lastFirstSeenColIndex = -1;
+    let colsOutOfOrder = false;
+    for (let ri = 0; ri < leafRows.length; ri += 1) {
+      const rowKey = leafRows[ri];
+      const rowBucket = pivot.tree[flatKey(rowKey)];
+      if (!rowBucket) continue;
+      for (let ci = 0; ci < leafCols.length; ci += 1) {
+        const agg = rowBucket[flatColKeys[ci]];
+        if (!agg) continue;
+        if (!seenColIndices.has(ci)) {
+          seenColIndices.add(ci);
+          if (ci < lastFirstSeenColIndex) colsOutOfOrder = true;
+          else lastFirstSeenColIndex = ci;
+        }
+        const item = makeRecord(rowKey, leafCols[ci]);
+        item.value = agg.value();
+        s2Data.push(item);
+      }
+    }
+    if (colsOutOfOrder) {
+      cols.forEach((field, index) => {
+        const groups = new Map<string, Set<string>>();
+        leafCols.forEach(path => {
+          const prefix = JSON.stringify(path.slice(0, index));
+          let values = groups.get(prefix);
+          if (!values) {
+            values = new Set<string>();
+            groups.set(prefix, values);
+          }
+          values.add(path[index]);
+        });
+        groups.forEach((values, prefix) =>
+          sortParams.push({
+            sortFieldId: field,
+            sortBy: Array.from(values),
+            query: Object.fromEntries(
+              (JSON.parse(prefix) as string[]).map((value, i) => [
+                cols[i],
+                value,
+              ]),
+            ),
+          }),
+        );
       });
-      groups.forEach((sortBy, prefix) =>
-        sortParams.push({
-          sortFieldId: field,
-          sortBy,
-          query: Object.fromEntries(
-            (JSON.parse(prefix) as string[]).map((value, i) => [
-              attrs[i],
-              value,
-            ]),
-          ),
-        }),
-      );
-    });
+    }
+  } else if (rows.length === 0 && cols.length > 0) {
+    for (let ci = 0; ci < leafCols.length; ci += 1) {
+      const agg = pivot.colTotals[flatColKeys[ci]];
+      if (!agg) continue;
+      const item = makeRecord([], leafCols[ci]);
+      item.value = agg.value();
+      s2Data.push(item);
+    }
+  } else if (cols.length === 0 && rows.length > 0) {
+    for (let ri = 0; ri < leafRows.length; ri += 1) {
+      const rowKey = leafRows[ri];
+      const agg = pivot.rowTotals[flatKey(rowKey)];
+      if (!agg) continue;
+      const item = makeRecord(rowKey, []);
+      item.value = agg.value();
+      s2Data.push(item);
+    }
+  } else if ((props.data as PivotRecord[]).length > 0) {
+    s2Data.push({ value: pivot.allTotal.value() });
   }
   // S2 passes CellData wrappers; cell metadata supplies the complete subtotal query.
   const cellRecord = (
@@ -198,15 +250,7 @@ export function createS2PivotModel(props: TableRendererProps) {
     (data as Record<string, unknown> | undefined);
   const dataConfig: S2DataConfig = {
     fields: { rows, columns: cols, values: ['value'] },
-    data: (props.data as PivotRecord[]).map(record => {
-      const dimensions = Object.fromEntries(
-        [...rows, ...cols].map(field => [
-          field,
-          field in record ? String(record[field]) : 'null',
-        ]),
-      );
-      return { ...dimensions, value: aggregator(dimensions).value() };
-    }),
+    data: s2Data,
     sortParams,
     meta: [
       ...[...rows, ...cols].map(field => ({
@@ -271,10 +315,7 @@ export function createS2PivotModel(props: TableRendererProps) {
     } else {
       const col = leafCols[index - rows.length];
       for (const row of [...paths, ...(tableOptions.colTotals ? [[]] : [])]) {
-        const record = Object.fromEntries([
-          ...row.map((value, i) => [rows[i], value]),
-          ...col.map((value, i) => [cols[i], value]),
-        ]);
+        const record = makeRecord(row, col);
         width = Math.max(width, measure(String(format(record))));
         const values =
           tableOptions.customPeriodInline &&
@@ -526,10 +567,7 @@ export function createS2PivotModel(props: TableRendererProps) {
         ),
         ...leafCols.map(col =>
           (() => {
-            const record = Object.fromEntries([
-              ...row.map((v, i) => [rows[i], v]),
-              ...col.map((v, i) => [cols[i], v]),
-            ]);
+            const record = makeRecord(row, col);
             const current = format(record);
             const values =
               tableOptions.customPeriodInline &&

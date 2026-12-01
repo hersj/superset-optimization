@@ -28,6 +28,11 @@ from flask_babel.speaklater import LazyString
 from jsonpath_ng import parse
 from simplejson import JSONDecodeError
 
+try:
+    import msgspec
+except ImportError:  # pragma: no cover
+    msgspec = None  # type: ignore[assignment]
+
 from superset.constants import PASSWORD_MASK
 from superset.utils.dates import datetime_to_epoch, EPOCH
 
@@ -79,6 +84,8 @@ def base_json_conv(obj: Any) -> Any:  # noqa: C901
     :see: https://docs.python.org/3/library/json.html#encoders-and-decoders
     """
 
+    if isinstance(obj, decimal.Decimal):
+        return float(obj)
     if isinstance(obj, memoryview):
         obj = obj.tobytes()
     if isinstance(obj, np.int64):
@@ -89,8 +96,6 @@ def base_json_conv(obj: Any) -> Any:  # noqa: C901
         return obj.tolist()
     if isinstance(obj, set):
         return list(obj)
-    if isinstance(obj, decimal.Decimal):
-        return float(obj)
     if isinstance(obj, (uuid.UUID, time, LazyString)):
         return str(obj)
     if isinstance(obj, timedelta):
@@ -194,6 +199,7 @@ def dumps(  # pylint: disable=too-many-arguments
     separators: Union[tuple[str, str], None] = None,
     cls: Union[type[simplejson.JSONEncoder], None] = None,
     encoding: Optional[str] = "utf-8",
+    ensure_ascii: bool = True,
 ) -> str:
     """
     Dumps object to compatible JSON format
@@ -206,6 +212,7 @@ def dumps(  # pylint: disable=too-many-arguments
     :param indent: when set elements and object members will be pretty-printed
     :param separators: when specified dumps will use (item_separator, key_separator)
     :param cls: custom `JSONEncoder` subclass
+    :param ensure_ascii: when False emit raw UTF-8 instead of \\uXXXX escapes
     :returns: String object in the JSON compatible form
     """
 
@@ -219,6 +226,7 @@ def dumps(  # pylint: disable=too-many-arguments
         "separators": separators,
         "cls": cls,
         "encoding": encoding,
+        "ensure_ascii": ensure_ascii,
     }
     try:
         results_string = simplejson.dumps(obj, **dumps_kwargs)
@@ -226,6 +234,69 @@ def dumps(  # pylint: disable=too-many-arguments
         dumps_kwargs["encoding"] = None
         results_string = simplejson.dumps(obj, **dumps_kwargs)
     return results_string
+
+
+def _normalize_chart_scalar(value: Any) -> Any:
+    """Convert types that msgspec encodes differently from json_int_dttm_ser."""
+    vtype = type(value)
+    if (
+        value is None
+        or vtype is str
+        or vtype is int
+        or vtype is float
+        or vtype is bool
+    ):
+        return value
+    if vtype is decimal.Decimal:
+        if not value.is_finite():
+            return None
+        if value == 0:
+            return 0
+        if value == value.to_integral_value():
+            return int(value)
+        return float(value)
+    if isinstance(value, (datetime, pd.Timestamp)):
+        return datetime_to_epoch(value)
+    if vtype is date:
+        return (value - EPOCH.date()).total_seconds() * 1000
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, np.ndarray):
+        return _normalize_chart_scalar(value.tolist())
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return base_json_conv(value)
+    if vtype is dict:
+        return {k: _normalize_chart_scalar(v) for k, v in value.items()}
+    if vtype is list or vtype is tuple:
+        return [_normalize_chart_scalar(v) for v in value]
+    return value
+
+
+def dumps_chart_data(payload: dict[str, Any]) -> bytes:
+    """Serialize /api/v1/chart/data JSON as compact UTF-8 bytes.
+
+    Uses msgspec when available after normalizing Decimal/date/datetime/bytes
+    to match json_int_dttm_ser semantics, cutting raw payload size (no \\uXXXX
+    escapes, no whitespace, normalized zero decimals) and serialization CPU.
+    Falls back to compact UTF-8 simplejson on non-string dict keys or missing msgspec.
+    """
+    if msgspec is not None:
+        try:
+            normalized = _normalize_chart_scalar(payload)
+            return msgspec.json.encode(normalized, enc_hook=json_int_dttm_ser)
+        except TypeError:
+            pass
+    return dumps(
+        payload,
+        default=json_int_dttm_ser,
+        ignore_nan=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
 
 
 def loads(

@@ -300,7 +300,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
     dispatch(setPersonalChartTemplates({}));
     dispatch(setDashboardPivotLayout(null));
-    dispatch(setPivotTemplateLibrary(null));
+    dispatch(setPivotTemplateLibrary(null, false, true));
     Promise.all([getDashboardChartTemplates(id), getPivotTemplateLibrary(id)])
       .then(([templates, library]) => {
         if (isMounted) {

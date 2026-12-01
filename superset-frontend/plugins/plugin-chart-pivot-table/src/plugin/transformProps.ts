@@ -61,6 +61,7 @@ import {
   PIVOT_ABSOLUTE_RATIO_AGGREGATE_FUNCTION,
   PIVOT_CALENDAR_AVERAGE_FUNCTION,
   PIVOT_RATIO_AGGREGATE_FUNCTION,
+  resolvePivotVisibleQueryMetrics,
   type PivotRatioComponentLabels,
   type PivotRatioColumnConfig,
 } from './pivotRatioMetrics';
@@ -315,11 +316,47 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     currencyFormats,
     columnConfig,
   );
+  const savedMetricLayout = (
+    chartProps.ownState as
+      | { pivot_table_metric_layout?: PivotMetricLayout }
+      | undefined
+  )?.pivot_table_metric_layout;
+  const dashboardSharedLayout = Boolean(
+    (
+      chartProps.ownState as
+        | { pivot_table_metric_layout_scope?: string }
+        | undefined
+    )?.pivot_table_metric_layout_scope === 'dashboard',
+  );
+  const allMetricDescriptors = buildMetricDescriptors(metrics);
+  const reconciledMetricLayout = reconcileMetricLayout(
+    allMetricDescriptors,
+    savedMetricLayout,
+    { includeMissingMetricsVisible: dashboardSharedLayout },
+  );
+  const allMetricLabels = metrics
+    .map((metric: QueryFormMetric) => getMetricLabel(metric))
+    .filter((name: string | undefined): name is string => Boolean(name));
+  const { queryMetrics: activeMetrics } = savedMetricLayout
+    ? resolvePivotVisibleQueryMetrics({
+        allMetrics: metrics,
+        layout: savedMetricLayout,
+        dashboardSharedLayout,
+        columnConfig,
+        seriesLimitMetric: rawFormData.series_limit_metric,
+        personalSort: normalizePersonalSort(
+          rawFormData.personal_sort,
+          rawFormData,
+        ),
+      })
+    : { queryMetrics: metrics };
+  const activeMetricLabels = activeMetrics
+    .map((metric: QueryFormMetric) => getMetricLabel(metric))
+    .filter((name: string | undefined): name is string => Boolean(name));
   const { metricRatioComponents } = getPivotRatioConfiguration(
     columnConfig,
-    metrics
-      .map((metric: QueryFormMetric) => getMetricLabel(metric))
-      .filter((name: string | undefined): name is string => Boolean(name)),
+    activeMetricLabels,
+    allMetricLabels,
   );
   const metricAggregateFunctions = getMetricAggregateFunctions(
     columnConfig,
@@ -372,7 +409,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       );
     }
     periodAggregation = validateCustomPeriodMetrics(
-      metrics,
+      activeMetrics,
       columnConfig,
       chartProps.datasource.metrics || [],
       aggregateFunction,
@@ -413,7 +450,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
         [...new Set([...groupbyRows, ...groupbyColumns].map(getColumnLabel))],
         [
           ...new Set([
-            ...metrics.map(getMetricLabel),
+            ...activeMetricLabels,
             ...helperLabels,
             PERIOD_PRESENT,
           ]),
@@ -497,26 +534,9 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     theme,
     false,
   );
-  const savedMetricLayout = (
-    chartProps.ownState as
-      | { pivot_table_metric_layout?: PivotMetricLayout }
-      | undefined
-  )?.pivot_table_metric_layout;
   const totals = chartProps.ownState?.pivot_table_totals as
     | PivotTotals
     | undefined;
-  const dashboardSharedLayout = Boolean(
-    (
-      chartProps.ownState as
-        | { pivot_table_metric_layout_scope?: string }
-        | undefined
-    )?.pivot_table_metric_layout_scope === 'dashboard',
-  );
-  const reconciledMetricLayout = reconcileMetricLayout(
-    buildMetricDescriptors(metrics),
-    savedMetricLayout,
-    { includeMissingMetricsVisible: dashboardSharedLayout },
-  );
 
   // AUTO symbol passed through - PivotTableChart handles per-cell currency detection
 
@@ -558,7 +578,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     frozenColumnKey: savedMetricLayout?.frozen_column_key,
     columnWidths: savedMetricLayout?.column_widths,
     freezeMetricIds: Object.fromEntries(
-      buildMetricDescriptors(metrics).map(metric => [metric.label, metric.id]),
+      allMetricDescriptors.map(metric => [metric.label, metric.id]),
     ),
     width,
     height,

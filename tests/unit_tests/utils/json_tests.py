@@ -415,3 +415,74 @@ def test_format_timedelta():
         json.format_timedelta(timedelta(0) - timedelta(days=16, hours=4, minutes=3))
         == "-16 days, 4:03:00"
     )
+
+
+def test_dumps_chart_data_compact_utf8_and_types():
+    payload = {
+        "result": [
+            {
+                "data": [
+                    {
+                        "lt": "LT_001",
+                        "配送销售额": Decimal("0.000000"),
+                        "配送商品数": Decimal("42.0000"),
+                        "毛利润额": Decimal("-13.530489"),
+                        "大整数": Decimal("9007199254740993"),
+                        "nan_d": Decimal("NaN"),
+                        "inf_d": Decimal("Infinity"),
+                        "nan_f": float("nan"),
+                        "inf_f": float("inf"),
+                        "np_f": np.float64(1.5),
+                        "np_nan": np.float64("nan"),
+                        "np_i": np.int64(7),
+                        "np_b": np.bool_(True),
+                        "np_arr": np.array([1, 2]),
+                        "np_none": np.array(None),
+                        "day": date(2026, 11, 1),
+                        "dt": datetime(2026, 11, 1, 8, 30),
+                        "ts": pd.Timestamp("2026-11-01"),
+                        "u": uuid.UUID("12345678-1234-5678-1234-567812345678"),
+                        "b": b"hello",
+                        "t": (date(2026, 11, 2), Decimal("1.5")),
+                    }
+                ],
+                "from_dttm": datetime(2026, 11, 1),
+            }
+        ]
+    }
+    raw = json.dumps_chart_data(payload)
+    assert isinstance(raw, bytes)
+    text = raw.decode("utf-8")
+    # Compact UTF-8: no \\uXXXX escaping for Chinese keys and no ": " / ", " spaces.
+    assert '"配送销售额":0' in text
+    assert "\\u" not in text
+    assert ": " not in text
+    parsed = json.loads(raw)
+    row = parsed["result"][0]["data"][0]
+    assert row["配送销售额"] == 0 and type(row["配送销售额"]) is int
+    assert row["配送商品数"] == 42 and type(row["配送商品数"]) is int
+    assert row["毛利润额"] == -13.530489
+    assert row["大整数"] == 9007199254740993
+    assert row["nan_d"] is None
+    assert row["inf_d"] is None
+    assert row["nan_f"] is None
+    assert row["inf_f"] is None
+    assert row["np_f"] == 1.5
+    assert row["np_nan"] is None
+    assert row["np_i"] == 7
+    assert row["np_b"] is True
+    assert row["np_arr"] == [1, 2]
+    assert row["np_none"] is None
+    assert row["day"] == 1793491200000.0
+    assert row["dt"] == 1793521800000.0
+    assert row["ts"] == 1793491200000.0
+    assert row["b"] == "hello"
+    assert row["t"] == [1793577600000.0, 1.5]
+    assert parsed["result"][0]["from_dttm"] == 1793491200000.0
+
+
+def test_dumps_chart_data_falls_back_on_non_string_keys():
+    raw = json.dumps_chart_data({"result": [{1: "中文值"}]})
+    text = raw.decode("utf-8")
+    assert '"1":"中文值"' in text
+    assert json.loads(raw) == {"result": [{"1": "中文值"}]}

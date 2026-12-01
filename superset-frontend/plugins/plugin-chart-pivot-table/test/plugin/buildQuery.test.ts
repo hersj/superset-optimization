@@ -383,3 +383,95 @@ test('calendar totals add the full-selection day helper to the same query', () =
     ]),
   );
 });
+
+test('prunes hidden metrics and their ratio helpers while preserving canonical helper labels', () => {
+  const context = buildQuery(
+    {
+      ...formData,
+      metrics: ['rate1', 'rate2', 'sales'],
+      column_config: {
+        rate1: {
+          pivotRatioNumerator: 'SUM(cost1)',
+          pivotRatioDenominator: 'SUM(sales)',
+        },
+        rate2: {
+          pivotRatioNumerator: 'SUM(cost2)',
+          pivotRatioDenominator: 'SUM(sales)',
+        },
+      },
+    } as PivotTableQueryFormData,
+    {
+      ownState: {
+        pivot_table_metric_layout: {
+          version: 1,
+          ordered_metric_ids: ['rate1', 'rate2', 'sales'],
+          hidden_metric_ids: ['rate1'],
+        },
+        pivot_table_metric_layout_scope: 'dashboard',
+      },
+    },
+  );
+  const [query] = context.queries;
+  expect(query.metrics).toEqual([
+    'rate2',
+    'sales',
+    {
+      expressionType: 'SQL',
+      hasCustomLabel: true,
+      label: '__pivot_ratio_num_1',
+      sqlExpression: 'SUM(cost2)',
+    },
+    {
+      expressionType: 'SQL',
+      hasCustomLabel: true,
+      label: '__pivot_ratio_den_0',
+      sqlExpression: 'SUM(sales)',
+    },
+  ]);
+  expect(query.orderby).toEqual([['rate2', false]]);
+});
+
+test('keeps series_limit_metric, personal_sort metric, and paired calendar ratio when hidden, and never prunes downloads', () => {
+  const base = {
+    ...formData,
+    metrics: ['sales', 'profit', 'daily', 'days'],
+    series_limit_metric: 'profit',
+    column_config: {
+      daily: {
+        pivotRatioNumerator: 'SUM(units)',
+        pivotRatioDenominator: 'bucket_days',
+        pivotRatioTotalDenominator: 'selected_days',
+      },
+      days: {
+        pivotAggregateFunction: 'Calendar days',
+      },
+    },
+  } as PivotTableQueryFormData;
+  const ownState = {
+    pivot_table_metric_layout: {
+      version: 1,
+      ordered_metric_ids: ['sales', 'profit', 'daily', 'days'],
+      hidden_metric_ids: ['profit', 'daily', 'sales'],
+    },
+    pivot_table_metric_layout_scope: 'dashboard',
+  };
+  const interactive = buildQuery(base, { ownState });
+  const queriedNames = (interactive.queries[0].metrics || []).map(metric =>
+    typeof metric === 'string' ? metric : metric.label,
+  );
+  expect(queriedNames).toEqual(
+    expect.arrayContaining(['profit', 'daily', 'days', '__pivot_ratio_total_0']),
+  );
+  expect(queriedNames).not.toContain('sales');
+
+  const csvDownload = buildQuery(
+    { ...base, result_format: 'csv', result_type: 'results' },
+    { ownState },
+  );
+  expect(csvDownload.queries[0].metrics).toEqual([
+    'sales',
+    'profit',
+    'daily',
+    'days',
+  ]);
+});
