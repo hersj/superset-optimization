@@ -904,3 +904,132 @@ def test_postgres_date_cohort_uses_ranges_without_crossing_category_pairs(
     assert f"biz_day < CAST('{end}' AS DATE)" in statement
     assert "(shop, lt) IN (('S1', 'A'), ('S2', 'B'))" in statement
     assert "(DATE_TRUNC(" not in statement.split("WHERE")[1]
+
+
+def test_postgres_large_multidim_cohort_uses_unnest_arrays():
+    from sqlalchemy.dialects import postgresql
+
+    lt = sa.column("lt", sa.String())
+    eng = sa.column("operator_engineer_name", sa.String())
+    sku = sa.column("kk_sku", sa.String())
+    grade = sa.column("grade", sa.String())
+    rows = [
+        [f"直杆LED-{i}", "O'Reilly" if i == 0 else f"eng-{i % 4}", f"SKU-{i}", "A"]
+        for i in range(40)
+    ]
+    rows.append(["直杆LED-NULL", None, "SKU-NULL", "B"])
+    sort = {
+        "cohort_columns": ["lt", "operator_engineer_name", "kk_sku", "grade"],
+        "cohort_values": rows,
+    }
+    query = apply_sort_predicate(
+        sa.select([lt, eng, sku, grade]),
+        sort,
+        {
+            "lt": lt,
+            "operator_engineer_name": eng,
+            "kk_sku": sku,
+            "grade": grade,
+        },
+        engine="postgresql",
+    )
+    literal_sql = str(
+        query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "FROM unnest(ARRAY['直杆LED-0'" in literal_sql
+    assert "AS _cohort(c0, c1, c2, c3)" in literal_sql
+    assert "'O''Reilly'" in literal_sql
+    assert "operator_engineer_name IS NULL" in literal_sql
+    bound_sql = str(query.compile(dialect=postgresql.dialect()))
+    assert "FROM unnest(" in bound_sql
+    assert "AS _cohort(c0, c1, c2, c3)" in bound_sql
+
+    # Non-postgresql keeps standard tuple IN even when large.
+    sqlite_sql = str(
+        apply_sort_predicate(
+            sa.select([lt, eng]),
+            {
+                "cohort_columns": ["lt", "operator_engineer_name"],
+                "cohort_values": [r[:2] for r in rows[:40]],
+            },
+            {"lt": lt, "operator_engineer_name": eng},
+            engine="sqlite",
+        ).compile(compile_kwargs={"literal_binds": True})
+    )
+    assert "unnest(" not in sqlite_sql
+    assert "(lt, operator_engineer_name) IN" in sqlite_sql
+
+
+def test_postgres_large_nullable_cohort_groups_and_mismatched_types_fallback():
+    from sqlalchemy.dialects import postgresql
+
+    lt = sa.column("lt", sa.String())
+    eng = sa.column("operator_engineer_name", sa.String())
+    sku = sa.column("kk_sku", sa.String())
+    nullable_rows = [[f"LT-{i}", None, f"SKU-{i}"] for i in range(35)]
+    sql = str(
+        apply_sort_predicate(
+            sa.select([lt, eng, sku]),
+            {
+                "cohort_columns": ["lt", "operator_engineer_name", "kk_sku"],
+                "cohort_values": nullable_rows,
+            },
+            {"lt": lt, "operator_engineer_name": eng, "kk_sku": sku},
+            engine="postgresql",
+        ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert sql.count("operator_engineer_name IS NULL") == 1
+    assert "FROM unnest(ARRAY['LT-0'" in sql
+    assert "AS _cohort(c0, c1)" in sql
+
+    # String values against an Integer column fall back safely to standard tuple IN.
+    int_col = sa.column("shop_num", sa.Integer())
+    fallback_sql = str(
+        apply_sort_predicate(
+            sa.select([int_col, lt]),
+            {
+                "cohort_columns": ["shop_num", "lt"],
+                "cohort_values": [[str(i), f"LT-{i}"] for i in range(35)],
+            },
+            {"shop_num": int_col, "lt": lt},
+            engine="postgresql",
+        ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "unnest(" not in fallback_sql
+    assert "(shop_num, lt) IN" in fallback_sql
+
+
+def test_postgres_date_bucket_cohort_handles_null_and_large_category_pairs():
+    from datetime import date
+
+    from sqlalchemy.dialects import postgresql
+
+    from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+    day = sa.column("biz_day", sa.Date())
+    month = PostgresEngineSpec.get_timestamp_expr(day, None, "P1M").label("biz_day")
+    shop, lt = sa.column("shop", sa.String()), sa.column("lt", sa.String())
+    rows = [[date(2026, 11, 1), f"S{i}", f"LT-{i}"] for i in range(35)]
+    rows.append([date(2026, 11, 1), "S-NULL", None])
+    sql = str(
+        apply_sort_predicate(
+            sa.select([month, shop, lt]),
+            {
+                "cohort_columns": [
+                    {"columnType": "BASE_AXIS", "timeGrain": "P1M", "label": "biz_day"},
+                    "shop",
+                    "lt",
+                ],
+                "cohort_values": rows,
+            },
+            {"biz_day": month, "shop": shop, "lt": lt},
+            engine="postgresql",
+        ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "biz_day >= CAST('2026-11-01' AS DATE)" in sql
+    assert "biz_day < CAST('2026-12-01' AS DATE)" in sql
+    assert "FROM unnest(ARRAY['S0'" in sql
+    assert "AS _cohort(c0, c1)" in sql
+    assert "lt IS NULL" in sql

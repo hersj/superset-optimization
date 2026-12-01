@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -56,13 +57,70 @@ PROFIT_OPTION_COLUMNS = frozenset(
         "shop_name",
     }
 )
-# Only this complete, compiled shop rule can be applied unchanged on that grain.
+# Only these complete, compiled shop/lt rules can be applied unchanged on that grain.
 # Keep all other predicates on the original facts, including ASIN/SKU permissions.
 SHOP_STAFF_RLS = re.compile(
     r"""\(\(\s*"shop_id"\s+IN\s+\(\s*SELECT\s+ss\.shop_id\s+FROM\s+shop_staff\s+ss\s+"""
     r"JOIN\s+operators\s+o\s+ON\s+o\.operator_id\s*=\s*ss\.operator_id\s+"
     r"WHERE\s+o\.login_username\s*=\s*'(?:''|[^'])*'\s+AND\s+o\.is_active\s*\)\s*\)\s*\)"
 )
+_SQL_STRING_LITERAL = r"'(?:''|[^'])*'"
+BI_RLS_CONSTANT_BOOL = re.compile(r"1\s*=\s*[01]")
+BI_RLS_SHOP_IN = re.compile(
+    rf'"shop_id"::text\s+IN\s*\(\s*{_SQL_STRING_LITERAL}'
+    rf"(?:\s*,\s*{_SQL_STRING_LITERAL})*\s*\)"
+)
+BI_RLS_SHOP_LT_IN = re.compile(
+    rf'\(\s*"shop_id"::text\s*,\s*"lt"::text\s*\)\s+IN\s*\(\s*'
+    rf"\(\s*{_SQL_STRING_LITERAL}\s*,\s*{_SQL_STRING_LITERAL}\s*\)"
+    rf"(?:\s*,\s*\(\s*{_SQL_STRING_LITERAL}\s*,\s*{_SQL_STRING_LITERAL}\s*\))*\s*\)"
+)
+
+
+def _outer_parens_wrap_whole(text_clause: str) -> bool:
+    if not (text_clause.startswith("(") and text_clause.endswith(")")):
+        return False
+    depth = 0
+    in_quote = False
+    idx = 0
+    length = len(text_clause)
+    while idx < length:
+        ch = text_clause[idx]
+        if ch == "'":
+            if in_quote and idx + 1 < length and text_clause[idx + 1] == "'":
+                idx += 2
+                continue
+            in_quote = not in_quote
+        elif not in_quote and ch == "(":
+            depth += 1
+        elif not in_quote and ch == ")":
+            depth -= 1
+            if depth == 0 and idx < length - 1:
+                return False
+        idx += 1
+    return depth == 0 and not in_quote
+
+
+def _unwrap_outer_parens(clause: str) -> str:
+    text_clause = clause.strip()
+    while _outer_parens_wrap_whole(text_clause):
+        text_clause = text_clause[1:-1].strip()
+    return text_clause
+
+
+def _is_cacheable_bi_rls(rule: str) -> bool:
+    """Match pure-constant bi_rls predicates (already resolved from live policy)."""
+    inner = _unwrap_outer_parens(rule)
+    return bool(
+        BI_RLS_CONSTANT_BOOL.fullmatch(inner)
+        or BI_RLS_SHOP_IN.fullmatch(inner)
+        or BI_RLS_SHOP_LT_IN.fullmatch(inner)
+    )
+
+
+def _is_compact_profit_rls(rule: str) -> bool:
+    """Allow compact profit view only for legacy shop_staff or constant bi_rls rules."""
+    return bool(SHOP_STAFF_RLS.fullmatch(rule) or _is_cacheable_bi_rls(rule))
 
 GENERIC_STRING_TYPE = 1
 CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS = 30
@@ -221,10 +279,11 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
     # - 输出契约：每列返回去重、排序、限量后的选项，不能包含规则外值。
     # - 处理流程：先激活请求身份(JWT→g.user)，再解析时间和 RLS，
     #   并按目标数据库方言编译完整谓词；
-    #   仅无 RLS 请求可读写既有缓存，各列分组前必须应用原权限谓词。
+    #   无 RLS 或纯常量 bi_rls 谓词（缓存键包含编译后 RLS 摘要）可读写短期缓存，
+    #   其余动态/自定义 RLS 不进入共享进程缓存，各列分组前必须应用原权限谓词。
     # - 业务规则：复用 dataset.get_sqla_row_level_filters 的角色与模板语义。
-    #   RLS 为空时可复用已有的短期缓存。
-    # - 状态与副作用：只读数据库；有 RLS 的响应不得进入共享进程缓存。
+    #   RLS 为空或仅为纯常量 bi_rls 谓词时可复用短期缓存（按编译后 RLS 隔离）。
+    # - 状态与副作用：只读数据库；动态/自定义 RLS 响应不得进入共享进程缓存。
     # - 外部依赖：SqlaTable、当前 Flask 用户、security_manager 和原生筛选元数据。
     # - 异常与边界：RLS 模板解析或方言编译失败时请求失败，不能退回无 RLS 查询。
     #   无 RLS 数据集继续使用既有缓存。
@@ -246,11 +305,18 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                 return cached_result
 
         result: dict[str, dict[str, Any]] = {}
+        cacheable_rls = False
         with dataset.database.get_sqla_engine(
             catalog=dataset.catalog,
             schema=dataset.schema,
         ) as engine:
             rls_clauses = self._compile_rls_clauses(rls_filters, engine.dialect)
+            if rls_clauses and all(_is_cacheable_bi_rls(rule) for rule in rls_clauses):
+                cacheable_rls = True
+                cache_key = self._get_cache_key(rls_clauses)
+                cached_result = _get_cached_options(cache_key)
+                if cached_result is not None:
+                    return cached_result
             statement, params = self._build_statement(
                 dataset, since, until, rls_clauses, engine=engine,
             )
@@ -273,26 +339,31 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         for column_result in result.values():
             column_result["rowcount"] = len(column_result["data"])
 
-        if not rls_filters:
+        if not rls_filters or cacheable_rls:
             _set_cached_options(cache_key, result)
         return result
 
-    def _get_cache_key(self) -> str:
+    def _get_cache_key(self, rls_clauses: list[str] | None = None) -> str:
+        payload: dict[str, Any] = {
+            "dashboard_id": self._dashboard_id,
+            "dataset_id": self._dataset_id,
+            "columns": self._columns,
+            "applied_filters": self._applied_filters,
+            "filter_operators": self._filter_operators,
+            "search": self._search,
+            "time_range": self._time_range,
+            "time_ranges": self._time_ranges,
+            "time_column": self._time_column,
+            "comparison_time_ranges": self._comparison_time_ranges,
+            "time_offsets": self._time_offsets,
+            "limit": self._limit,
+        }
+        if rls_clauses:
+            payload["rls_sha256"] = hashlib.sha256(
+                json.dumps(rls_clauses, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
         return json.dumps(
-            {
-                "dashboard_id": self._dashboard_id,
-                "dataset_id": self._dataset_id,
-                "columns": self._columns,
-                "applied_filters": self._applied_filters,
-                "filter_operators": self._filter_operators,
-                "search": self._search,
-                "time_range": self._time_range,
-                "time_ranges": self._time_ranges,
-                "time_column": self._time_column,
-                "comparison_time_ranges": self._comparison_time_ranges,
-                "time_offsets": self._time_offsets,
-                "limit": self._limit,
-            },
+            payload,
             sort_keys=True,
             default=str,
         )
@@ -511,7 +582,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                     and selected
                     and time_expression == '"biz_day"'
                     and scope_columns <= PROFIT_OPTION_COLUMNS
-                    and all(SHOP_STAFF_RLS.fullmatch(rule) for rule in rls_clauses)
+                    and all(_is_compact_profit_rls(rule) for rule in rls_clauses)
                     and all(
                         value.tzinfo is None and value.time() == datetime.min.time()
                         for interval in selected

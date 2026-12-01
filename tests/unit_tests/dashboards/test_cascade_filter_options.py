@@ -1134,6 +1134,17 @@ def test_comparison_options_reject_invalid_offsets_before_query(app, offsets):
             False,
         ),
         ("""(("asin" = 'X'))""", False),
+        ("((1 = 1))", True),
+        ("((1 = 0))", True),
+        ("""(("shop_id"::text IN ('185005','203100','239967')))""", True),
+        (
+            '((("shop_id"::text,"lt"::text) IN '
+            "(('258345','直杆LED1-EU'),('258345','O''Brien'))))",
+            True,
+        ),
+        ("""((1 = 1) OR ("asin" = 'X'))""", False),
+        ("""(("shop_id"::text IN ('185005')) OR ("asin" = 'X'))""", False),
+        ("""(("asin"::text IN ('B001')))""", False),
     ],
 )
 def test_profit_option_source_keeps_exact_ranges_and_unsupported_rls_on_facts(
@@ -1176,3 +1187,92 @@ def test_profit_option_source_keeps_exact_ranges_and_unsupported_rls_on_facts(
         assert "profit_v3_cascade_source" not in str(fallback)
     else:
         engine.execute.assert_not_called()
+
+
+def test_cascade_filter_options_caches_constant_bi_rls_and_isolates_scopes(mocker):
+    clear_cascade_filter_options_cache()
+    fake_engine = MagicMock()
+    fake_engine.dialect = postgresql_dialect()
+    fake_context = MagicMock()
+    fake_context.__enter__.return_value = fake_engine
+
+    responses = iter(
+        [
+            [{"__column": "country", "__value": "US"}],
+            [{"__column": "country", "__value": "DE"}],
+            [{"__column": "country", "__value": "JP"}],
+        ]
+    )
+
+    def execute_side_effect(*_args, **_kwargs):
+        result = MagicMock()
+        result.mappings.return_value.all.return_value = next(responses)
+        return result
+
+    fake_engine.execute.side_effect = execute_side_effect
+
+    fake_dataset = MagicMock()
+    fake_dataset.database.get_sqla_engine.return_value = fake_context
+    fake_dataset.catalog = None
+    fake_dataset.schema = "public"
+    fake_dataset.table_name = "profit_dws_daily_v3_usd"
+    fake_dataset.main_dttm_col = "biz_day"
+    fake_dataset.columns = []
+
+    mocker.patch(
+        "superset.commands.dashboard.cascade_filter_options.GetCascadeFilterOptionsCommand._get_dataset",
+        return_value=fake_dataset,
+    )
+    mocker.patch(
+        "superset.commands.dashboard.cascade_filter_options.GetCascadeFilterOptionsCommand._get_dashboard_filter_metadata",
+        return_value={
+            "columns": ["country"],
+            "parent_columns_by_column": {"country": []},
+            "applicable_time_filter_count": 0,
+            "time_columns": {"biz_day"},
+        },
+    )
+
+    command_kwargs = {
+        "dashboard_id": 85,
+        "dataset_id": 184,
+        "columns": ["country"],
+    }
+
+    # Same constant bi_rls scope hits cache on second call.
+    fake_dataset.get_sqla_row_level_filters.return_value = [text("(1 = 1)")]
+    first_all = GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    second_all = GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    assert first_all == second_all
+    assert first_all["country"]["data"] == [{"country": "US"}]
+    assert fake_engine.execute.call_count == 1
+
+    # Different constant bi_rls scope misses cache and does not leak previous scope.
+    fake_dataset.get_sqla_row_level_filters.return_value = [
+        text("""("shop_id"::text IN ('185005','203100'))""")
+    ]
+    first_staff = GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    second_staff = GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    assert first_staff == second_staff
+    assert first_staff["country"]["data"] == [{"country": "DE"}]
+    assert fake_engine.execute.call_count == 2
+
+    # Admin (no RLS) is isolated from ALL ((1 = 1)) cache entry.
+    fake_dataset.get_sqla_row_level_filters.return_value = []
+    admin_res = GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    assert admin_res["country"]["data"] == [{"country": "JP"}]
+    assert fake_engine.execute.call_count == 3
+
+    # Legacy subquery RLS remains strictly uncached.
+    fake_dataset.get_sqla_row_level_filters.return_value = [
+        text(
+            """("shop_id" IN (SELECT ss.shop_id FROM shop_staff ss """
+            """JOIN operators o ON o.operator_id = ss.operator_id """
+            """WHERE o.login_username = 'alice' AND o.is_active))"""
+        )
+    ]
+    fake_engine.execute.side_effect = None
+    fake_engine.execute.return_value.mappings.return_value.all.return_value = []
+    GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    GetCascadeFilterOptionsCommand(**command_kwargs).run()
+    assert fake_engine.execute.call_count == 5
