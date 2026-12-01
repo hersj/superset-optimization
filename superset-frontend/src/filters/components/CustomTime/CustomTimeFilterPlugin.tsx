@@ -1306,7 +1306,7 @@ export default function CustomTimeFilterPlugin(props: any) {
         filterState.value,
         ownState.fiscalYear,
       );
-      if (filterState.value === null) {
+      if (filterState.value === null || filterState.value === undefined) {
         setActivePreset(null);
         setActiveFiscalYear(null);
         setActiveFiscalYearEnd(null);

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { PureComponent } from 'react';
+import { Fragment, PureComponent } from 'react';
 import { logging } from '@apache-superset/core/utils';
 import { t } from '@apache-superset/core/translation';
 import {
@@ -370,11 +370,28 @@ class Chart extends PureComponent<ChartProps, {}> {
     const showSpinner = isLoading && !this.props.suppressLoadingSpinner;
 
     if (chartStatus === 'failed') {
+      const responses = ensureIsArray(queriesResponse) as ChartErrorType[];
+      const failingResponses = responses.filter(
+        item => Boolean(item?.errors?.length) || Boolean(item?.error),
+      );
+      const seenErrors = new Set<string>();
+      const errorItems =
+        failingResponses.length > 0
+          ? failingResponses.filter(item => {
+              const key = JSON.stringify([
+                item?.errors?.[0]?.error_type,
+                item?.errors?.[0]?.message ?? item?.error ?? item?.message,
+              ]);
+              if (seenErrors.has(key)) return false;
+              seenErrors.add(key);
+              return true;
+            })
+          : [responses[0] ?? ({} as ChartErrorType)];
       return (
         <ErrorContainer height={height}>
-          {queriesResponse?.map(item =>
-            this.renderErrorMessage(item as ChartErrorType),
-          )}
+          {errorItems.map((item, index) => (
+            <Fragment key={index}>{this.renderErrorMessage(item)}</Fragment>
+          ))}
         </ErrorContainer>
       );
     }

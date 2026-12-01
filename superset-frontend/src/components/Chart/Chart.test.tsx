@@ -130,3 +130,68 @@ test('shows loading spinner for client-side errors without errors array when dat
   expect(screen.getByRole('status')).toBeInTheDocument();
   expect(screen.queryByText(/Some client-side error/)).not.toBeInTheDocument();
 });
+
+test('renders a single error banner for a client-side render error on a multi-query chart', () => {
+  render(
+    <Chart
+      {...baseProps}
+      chartStatus="failed"
+      chartAlert="渲染可视化时发生错误: Error: 自定义期间对比结果超过当前行数限制（500 行）"
+      datasource={{ id: 1, type: 'table' } as unknown as typeof PLACEHOLDER_DATASOURCE}
+      queriesResponse={[{ data: [] }, { data: [] }]}
+    />,
+  );
+
+  expect(
+    screen.getAllByText(/自定义期间对比结果超过当前行数限制/),
+  ).toHaveLength(1);
+});
+
+test('deduplicates identical backend query errors and preserves distinct ones', () => {
+  const errA = {
+    error_type: 'GENERIC_BACKEND_ERROR',
+    message: 'Same error on both queries',
+    extra: { issue_codes: [{ code: 1011, message: 'Issue 1011' }] },
+    level: 'error',
+  };
+  const errB = {
+    error_type: 'GENERIC_BACKEND_ERROR',
+    message: 'Different error on query B',
+    extra: { issue_codes: [{ code: 1012, message: 'Issue 1012' }] },
+    level: 'error',
+  };
+  const { rerender } = render(
+    <Chart
+      {...baseProps}
+      chartStatus="failed"
+      datasource={
+        { id: 1, type: 'table' } as unknown as typeof PLACEHOLDER_DATASOURCE
+      }
+      queriesResponse={[
+        { message: errA.message, errors: [errA] },
+        { message: errA.message, errors: [errA] },
+      ]}
+    />,
+  );
+
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(screen.getAllByText(/Same error on both queries/)).toHaveLength(1);
+
+  rerender(
+    <Chart
+      {...baseProps}
+      chartStatus="failed"
+      datasource={
+        { id: 1, type: 'table' } as unknown as typeof PLACEHOLDER_DATASOURCE
+      }
+      queriesResponse={[
+        { message: errA.message, errors: [errA] },
+        { message: errB.message, errors: [errB] },
+      ]}
+    />,
+  );
+
+  expect(screen.getAllByRole('alert')).toHaveLength(2);
+  expect(screen.getByText(/Same error on both queries/)).toBeInTheDocument();
+  expect(screen.getByText(/Different error on query B/)).toBeInTheDocument();
+});

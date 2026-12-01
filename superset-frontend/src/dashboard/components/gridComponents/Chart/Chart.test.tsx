@@ -1008,6 +1008,56 @@ test('waits for replacement S2 dimensions instead of rendering the old period ro
   expect(capturedChartContainerProps.suppressLoadingSpinner).toBe(true);
 });
 
+test('waits for replacement table-rendered pivot dimensions across period queries', () => {
+  const store = createStore(
+    {
+      ...defaultState,
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: 'pivot_table_v2',
+          },
+        },
+      },
+      charts: {
+        ...chartQueries,
+        [queryId]: {
+          ...chartQueries[queryId],
+          chartStatus: 'rendered',
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            pivot_renderer: 'table',
+            groupbyRows: ['biz_day', 'shop_name'],
+            groupbyColumns: [],
+          },
+          queriesResponse: [
+            { colnames: ['biz_day', 'lt'], data: [] },
+            { colnames: ['biz_day', 'lt'], data: [] },
+          ],
+        },
+      },
+    },
+    reducerIndex,
+  );
+  render(<Chart {...props} isComponentVisible />, { store, useRouter: true });
+  expect(capturedChartContainerProps.chartStatus).toBe('loading');
+
+  act(() =>
+    store.dispatch(
+      chartUpdateSucceeded(
+        [
+          { colnames: ['biz_day', 'shop_name'], data: [] },
+          { colnames: ['biz_day', 'shop_name'], data: [] },
+        ] as never,
+        queryId,
+      ),
+    ),
+  );
+  expect(capturedChartContainerProps.chartStatus).toBe('success');
+});
+
 test('table sort events reset the page once and cannot replay stale selection after refresh', async () => {
   const save = jest.spyOn(SupersetClient, 'put').mockResolvedValue({} as never);
   const sort = { mode: 'metric', field: 'sales', direction: 'asc' };

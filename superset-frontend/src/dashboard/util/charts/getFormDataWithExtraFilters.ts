@@ -143,6 +143,7 @@ type DynamicDimensionTarget = 'auto' | 'groupby' | 'x_axis' | 'pivot_rows';
 const DEFAULT_DYNAMIC_SERIES_LIMIT = 10;
 const DEFAULT_CATEGORICAL_X_AXIS_ROW_LIMIT = 20;
 const DEFAULT_PIE_ROW_LIMIT = 15;
+const DEFAULT_DYNAMIC_PIVOT_ROW_LIMIT = 10000;
 
 const TEMPORAL_COLUMN_NAME_RE =
   /^(?:ds|dt|dttm|ts|date|datetime|day|week|month|quarter|year|biz_day|biz_date|biz_month|month_start|month_end|week_start|week_end|snapshot_month|snapshot_date|snapshot_at|stat_month|stat_date|.*_(?:date|day|month|week|time|at|dttm|ts|dt|month_start|week_start)|.*(?:日期|时间))$/i;
@@ -583,6 +584,17 @@ function processGroupByCustomizations(
     groupByFormData.groupbyColumns = ensureIsArray<QueryFormColumn>(
       chart.form_data?.groupbyColumns,
     ).filter(column => !groupByColumns.includes(getColumnLabel(column)));
+    // Switching a low-cardinality pivot (e.g. department, row_limit=500) to a
+    // finer dimension (e.g. lt / sku) must not immediately truncate or abort
+    // custom period comparisons; personalRowLimit still overrides if set.
+    const existingRowLimit = Number(chart.form_data?.row_limit);
+    if (
+      !Number.isFinite(existingRowLimit) ||
+      existingRowLimit <= 0 ||
+      existingRowLimit < DEFAULT_DYNAMIC_PIVOT_ROW_LIMIT
+    ) {
+      groupByFormData.row_limit = DEFAULT_DYNAMIC_PIVOT_ROW_LIMIT;
+    }
   }
 
   // Apply Top-N series guard on temporal line/bar/mixed series splits & pies

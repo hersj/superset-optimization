@@ -746,6 +746,38 @@ const FilterBar: FC<FiltersBarProps> = ({
       // Only clear in-scope filters
       if (!inScopeFilterIds.has(id)) return;
 
+      // CustomTime filters with a configured defaultPreset reset to their
+      // default preset instead of clearing extraFormData to {}, which would
+      // dispatch an unbounded "No filter" query on bounded-date datasets.
+      const customTimeDefaultPreset =
+        filterType === 'filter_custom_time'
+          ? filter.controlValues?.defaultPreset
+          : undefined;
+      if (customTimeDefaultPreset && dataMaskSelected[id]) {
+        const defaultGrain = filter.controlValues?.defaultGrain || 'day';
+        const resetFilterState = {
+          value: customTimeDefaultPreset,
+          grain: defaultGrain,
+          selectionMode: 'continuous',
+          selectedRanges: [],
+          customComparisonMode: 'none',
+        };
+        const preservedExtraFormData =
+          dataMaskSelected[id]?.extraFormData ||
+          filter.defaultDataMask?.extraFormData ||
+          {};
+        dataMasksToClear[id] = {
+          filterState: resetFilterState,
+          extraFormData: preservedExtraFormData,
+        };
+        setDataMaskSelected(draft => {
+          draft[id].filterState = resetFilterState;
+          draft[id].extraFormData = preservedExtraFormData;
+        });
+        newClearAllTriggers[id] = true;
+        return;
+      }
+
       // Range filters use [null, null] as the cleared value; others use undefined
       const clearedValue =
         filterType === 'filter_range' ? [null, null] : undefined;

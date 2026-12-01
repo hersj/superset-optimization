@@ -22,6 +22,8 @@ from datetime import datetime
 from pprint import pformat
 from typing import Any, NamedTuple, TYPE_CHECKING
 
+import numpy as np
+import pandas as pd
 from flask import g
 from flask_babel import gettext as _
 from jinja2.exceptions import TemplateError
@@ -549,8 +551,13 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                  is incorrect
         """
         logger.debug("post_processing: \n %s", pformat(self.post_processing))
+        if df.empty:
+            return df
         with event_logger.log_context(f"{self.__class__.__name__}.post_processing"):
+            pre_pivot_columns: set[Any] | None = None
             for post_process in self.post_processing:
+                if df.empty:
+                    return df
                 operation = post_process.get("operation")
                 if not operation:
                     raise InvalidPostProcessingError(
@@ -564,5 +571,78 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                         )
                     )
                 options = post_process.get("options", {})
+                if operation == "pivot":
+                    pre_pivot_columns = set(df.columns)
+                elif pre_pivot_columns is not None and operation == "rename":
+                    rename_columns = options.get("columns")
+                    if isinstance(rename_columns, dict) and rename_columns:
+                        level = options.get("level")
+                        try:
+                            present = set(df.columns.get_level_values(level=level))
+                        except (IndexError, KeyError):
+                            present = set()
+                        # Columns that existed before pivot but were dropped by
+                        # pivot(dropna=True) because all values were NaN (e.g. an
+                        # empty comparison period) should not fail rename with HTTP 400.
+                        dropped_by_pivot = {
+                            col
+                            for col in rename_columns
+                            if col not in present and col in pre_pivot_columns
+                        }
+                        if dropped_by_pivot:
+                            filtered = {
+                                k: v
+                                for k, v in rename_columns.items()
+                                if k not in dropped_by_pivot
+                            }
+                            if not filtered:
+                                continue
+                            options = {**options, "columns": filtered}
+                elif pre_pivot_columns is not None and operation == "compare":
+                    source_cols = options.get("source_columns") or []
+                    compare_cols = options.get("compare_columns") or []
+                    if (
+                        isinstance(source_cols, list)
+                        and isinstance(compare_cols, list)
+                        and len(source_cols) == len(compare_cols)
+                    ):
+                        level0 = (
+                            set(df.columns.get_level_values(0))
+                            if isinstance(df.columns, pd.MultiIndex)
+                            else set(df.columns)
+                        )
+                        missing_dropped = list(
+                            dict.fromkeys(
+                                col
+                                for col in (*source_cols, *compare_cols)
+                                if col not in level0 and col in pre_pivot_columns
+                            )
+                        )
+                        if missing_dropped:
+                            df = df.copy()
+                            if (
+                                isinstance(df.columns, pd.MultiIndex)
+                                and df.columns.nlevels > 1
+                            ):
+                                suffixes = list(
+                                    dict.fromkeys(col[1:] for col in df.columns)
+                                )
+                                extra_cols = [
+                                    (missing, *suffix)
+                                    for missing in missing_dropped
+                                    for suffix in suffixes
+                                ]
+                                if extra_cols:
+                                    nan_df = pd.DataFrame(
+                                        np.nan,
+                                        index=df.index,
+                                        columns=pd.MultiIndex.from_tuples(
+                                            extra_cols, names=df.columns.names
+                                        ),
+                                    )
+                                    df = pd.concat([df, nan_df], axis=1)
+                            else:
+                                for missing in missing_dropped:
+                                    df[missing] = np.nan
                 df = getattr(pandas_postprocessing, operation)(df, **options)
             return df

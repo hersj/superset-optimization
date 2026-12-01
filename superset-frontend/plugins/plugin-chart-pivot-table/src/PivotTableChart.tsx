@@ -34,12 +34,14 @@ import {
   getColumnLabel,
   getNumberFormatter,
   getSelectedText,
+  getTimeFormatter,
   hasMixedCurrencies,
   isAdhocColumn,
   isFeatureEnabled,
   isPhysicalColumn,
   normalizeCurrency,
   NumberFormatter,
+  TimeGranularity,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import {
@@ -592,6 +594,22 @@ export default function PivotTableChart(props: PivotTableProps) {
     transposePivot,
   ]);
 
+  const normalizeTemporalFilterValue = useCallback(
+    (value: unknown): string | number | boolean => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return getTimeFormatter(undefined, TimeGranularity.DAY)(value);
+      }
+      if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
+        const parsed = Number(value.trim());
+        if (Number.isFinite(parsed)) {
+          return getTimeFormatter(undefined, TimeGranularity.DAY)(parsed);
+        }
+      }
+      return value as string | number | boolean;
+    },
+    [],
+  );
+
   const handleChange = useCallback(
     (filters: SelectedFiltersType) => {
       const filterKeys = Object.keys(filters);
@@ -618,10 +636,16 @@ export default function PivotTableChart(props: PivotTableProps) {
                       col,
                       op: 'IS NULL',
                     };
+                  const isTemporalCol = Boolean(dateFormatters[key]);
                   return {
                     col,
                     op: 'IN',
-                    val: val as (string | number | boolean)[],
+                    val: isTemporalCol
+                      ? val.map(v => normalizeTemporalFilterValue(v))
+                      : (val as (string | number | boolean)[]),
+                    ...(isTemporalCol && timeGrainSqla
+                      ? { grain: timeGrainSqla }
+                      : {}),
                   };
                 }),
         },
@@ -635,7 +659,14 @@ export default function PivotTableChart(props: PivotTableProps) {
         },
       });
     },
-    [groupbyColumnsRaw, groupbyRowsRaw, setDataMask],
+    [
+      dateFormatters,
+      groupbyColumnsRaw,
+      groupbyRowsRaw,
+      normalizeTemporalFilterValue,
+      setDataMask,
+      timeGrainSqla,
+    ],
   );
 
   const isActiveFilterValue = useCallback(
@@ -698,10 +729,16 @@ export default function PivotTableChart(props: PivotTableProps) {
                         col,
                         op: 'IS NULL' as const,
                       };
+                    const isTemporalCol = Boolean(dateFormatters[key]);
                     return {
                       col,
                       op: 'IN' as const,
-                      val: val as (string | number | boolean)[],
+                      val: isTemporalCol
+                        ? val.map(v => normalizeTemporalFilterValue(v))
+                        : (val as (string | number | boolean)[]),
+                      ...(isTemporalCol && timeGrainSqla
+                        ? { grain: timeGrainSqla }
+                        : {}),
                     };
                   }),
           },
@@ -718,12 +755,15 @@ export default function PivotTableChart(props: PivotTableProps) {
       };
     },
     [
+      dateFormatters,
       groupbyColumnsRaw,
       groupbyRowsRaw,
       isActiveFilterValue,
+      normalizeTemporalFilterValue,
       selectedFilters,
       customPeriodComparison,
       customPeriodTemporalDimensions,
+      timeGrainSqla,
     ],
   );
 
@@ -891,7 +931,7 @@ export default function PivotTableChart(props: PivotTableProps) {
               drillToDetailFilters.push({
                 col,
                 op: '==',
-                val,
+                val: formatter ? normalizeTemporalFilterValue(val) : val,
                 formattedVal,
                 grain: formatter ? timeGrainSqla : undefined,
               });
@@ -913,7 +953,7 @@ export default function PivotTableChart(props: PivotTableProps) {
             drillToDetailFilters.push({
               col,
               op: '==',
-              val,
+              val: formatter ? normalizeTemporalFilterValue(val) : val,
               formattedVal,
               grain: formatter ? timeGrainSqla : undefined,
             });
@@ -930,21 +970,36 @@ export default function PivotTableChart(props: PivotTableProps) {
           )
             ? undefined
             : dataPoint;
+        const drillByCol = drillDataPoint
+          ? Object.keys(drillDataPoint)[0]
+          : undefined;
+        const drillByRawVal = drillDataPoint
+          ? Object.values(drillDataPoint)[0]
+          : undefined;
+        const drillByIsTemporal = Boolean(
+          drillByCol && dateFormatters[drillByCol],
+        );
         onContextMenu(e.clientX, e.clientY, {
           drillToDetail: drillToDetailFilters,
           crossFilter: dataPoint
             ? getCrossFilterDataMask(dataPoint)
             : undefined,
-          drillBy: drillDataPoint && {
-            filters: [
-              {
-                col: Object.keys(drillDataPoint)[0],
-                op: '==',
-                val: Object.values(drillDataPoint)[0],
-              },
-            ],
-            groupbyFieldName: rowKey ? 'groupbyRows' : 'groupbyColumns',
-          },
+          drillBy: drillDataPoint &&
+            drillByCol && {
+              filters: [
+                {
+                  col: drillByCol,
+                  op: '==',
+                  val: drillByIsTemporal
+                    ? normalizeTemporalFilterValue(drillByRawVal)
+                    : drillByRawVal,
+                  ...(drillByIsTemporal && timeGrainSqla
+                    ? { grain: timeGrainSqla }
+                    : {}),
+                },
+              ],
+              groupbyFieldName: rowKey ? 'groupbyRows' : 'groupbyColumns',
+            },
         });
       }
     },
@@ -954,6 +1009,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       getCrossFilterDataMask,
       customPeriodComparison,
       customPeriodTemporalDimensions,
+      normalizeTemporalFilterValue,
       onContextMenu,
       rows,
       timeGrainSqla,

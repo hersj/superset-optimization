@@ -767,3 +767,60 @@ test('auto dimensionTarget detects temporal x_axis even when temporal_columns_lo
     }),
   );
 });
+
+test('replacePivotRows raises small saved row_limit to 10000 while respecting larger limits and personal rowLimit', () => {
+  const smallLimitArgs = makeGroupByArgs(['lt']);
+  smallLimitArgs.sliceId = 9001;
+  smallLimitArgs.chart.id = 9001;
+  smallLimitArgs.chartCustomizationItems![0].chartsInScope = [9001];
+  smallLimitArgs.chart.form_data = {
+    ...smallLimitArgs.chart.form_data,
+    viz_type: 'pivot_table_v2',
+    pivot_renderer: 'table',
+    groupbyRows: ['biz_day', 'department_label'],
+    groupbyColumns: [],
+    row_limit: 500,
+    temporal_columns_lookup: { biz_day: true },
+  };
+  smallLimitArgs.chartCustomizationItems![0].controlValues.dimensionTarget =
+    'auto';
+  expect(getFormDataWithExtraFilters(smallLimitArgs)).toEqual(
+    expect.objectContaining({
+      groupbyRows: ['biz_day', 'lt'],
+      row_limit: 10000,
+    }),
+  );
+
+  const largeLimitArgs = makeGroupByArgs(['lt']);
+  largeLimitArgs.sliceId = 9002;
+  largeLimitArgs.chart.id = 9002;
+  largeLimitArgs.chartCustomizationItems![0].chartsInScope = [9002];
+  largeLimitArgs.chart.form_data = {
+    ...smallLimitArgs.chart.form_data,
+    row_limit: 50000,
+  };
+  largeLimitArgs.chartCustomizationItems![0].controlValues.dimensionTarget =
+    'auto';
+  expect(getFormDataWithExtraFilters(largeLimitArgs)).toEqual(
+    expect.objectContaining({
+      row_limit: 50000,
+    }),
+  );
+
+  const personalLimitArgs = makeGroupByArgs(['lt']);
+  personalLimitArgs.sliceId = 9003;
+  personalLimitArgs.chart.id = 9003;
+  personalLimitArgs.chartCustomizationItems![0].chartsInScope = [9003];
+  personalLimitArgs.chart.form_data = {
+    ...smallLimitArgs.chart.form_data,
+    row_limit: 500,
+  };
+  personalLimitArgs.rowLimit = 2000;
+  personalLimitArgs.chartCustomizationItems![0].controlValues.dimensionTarget =
+    'auto';
+  expect(getFormDataWithExtraFilters(personalLimitArgs)).toEqual(
+    expect.objectContaining({
+      row_limit: 2000,
+    }),
+  );
+});

@@ -392,7 +392,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       queriesData[1].data.length > rowLimit
     ) {
       throw new Error(
-        '自定义期间对比结果超过行数限制，请提高行数限制后重试；不计算截断结果。',
+        `自定义期间对比结果超过当前行数限制（${rowLimit} 行），请在图表右上角调高「行限制」或缩小日期/筛选范围后重试；不计算截断结果。`,
       );
     }
   }

@@ -950,19 +950,30 @@ const Chart = (props: ChartProps) => {
     (dashboardChartControlQueryMismatch ||
       chartStatus === 'loading' ||
       Boolean(chart?.triggerQuery));
+  const isPivotTable =
+    sliceVizType === 'pivot_table_v2' || sliceVizType === 'antv_s2_pivot';
   const isS2Pivot =
     sliceVizType === 'pivot_table_v2' && pivotFormData.pivot_renderer === 's2';
-  // A replacement dimension cannot render against the previous query's rows.
-  const s2DimensionsPending =
-    isS2Pivot &&
-    [
-      ...((pivotFormData.groupbyRows || []) as QueryFormColumn[]),
-      ...((pivotFormData.groupbyColumns || []) as QueryFormColumn[]),
-    ].some(
-      column =>
-        !queriesResponse?.[0]?.colnames?.includes(getColumnLabel(column)),
+  const requestedPivotDimensions = isPivotTable
+    ? [
+        ...((pivotFormData.groupbyRows || []) as QueryFormColumn[]),
+        ...((pivotFormData.groupbyColumns || []) as QueryFormColumn[]),
+      ].map(getColumnLabel)
+    : [];
+  // A replacement dimension cannot render against the previous query's rows
+  // (applies to both HTML table and S2 pivot renderers, and both custom-period queries).
+  const pivotDimensionsPending =
+    isPivotTable &&
+    requestedPivotDimensions.length > 0 &&
+    (queriesResponse || []).some(
+      (response: { colnames?: string[] } | undefined) =>
+        Array.isArray(response?.colnames) &&
+        response.colnames.length > 0 &&
+        requestedPivotDimensions.some(
+          col => !response.colnames!.includes(col),
+        ),
     );
-  const keepS2Mounted = isS2Pivot && !s2DimensionsPending;
+  const keepS2Mounted = isS2Pivot && !pivotDimensionsPending;
   const pivotTotals = useMemo<PivotTotals>(
     () => ({
       rowSubTotals:
@@ -1523,7 +1534,7 @@ const Chart = (props: ChartProps) => {
           chartAlert={chart.chartAlert ?? undefined}
           chartId={props.id}
           chartStatus={
-            (s2DimensionsPending || periodQueryPending) &&
+            (pivotDimensionsPending || periodQueryPending) &&
             chartStatus !== 'failed'
               ? 'loading'
               : (chartStatus ?? undefined)
