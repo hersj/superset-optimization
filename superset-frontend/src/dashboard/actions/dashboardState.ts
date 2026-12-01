@@ -1253,14 +1253,16 @@ export const persistDashboardLabelsColor =
   () =>
   async (dispatch: AppDispatch, getState: GetState): Promise<void> => {
     const {
-      dashboardInfo: { id, metadata },
+      dashboardInfo: { id, metadata, dash_edit_perm },
       dashboardState: { labelsColorMapMustSync, sharedLabelsColorsMustSync },
     } = getState();
 
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      if (dash_edit_perm) {
+        storeDashboardColorConfig(id, metadata);
+      }
     }
   };
 

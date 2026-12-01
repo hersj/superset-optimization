@@ -33,7 +33,10 @@ import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
 import GroupByFilterCard from './GroupByFilterCard';
 
 const mockDispatch = jest.fn();
-const mockState = { dataMask: {}, nativeFilters: { filters: {} } };
+let mockState: Record<string, any> = {
+  dataMask: {},
+  nativeFilters: { filters: {} },
+};
 jest.mock('src/utils/cachedSupersetGet', () => ({
   cachedSupersetGet: jest.fn(),
 }));
@@ -41,6 +44,14 @@ jest.mock('react-redux', () => ({
   useDispatch: () => mockDispatch,
   useSelector: (select: (state: unknown) => unknown) => select(mockState),
 }));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockState = {
+    dataMask: {},
+    nativeFilters: { filters: {} },
+  };
+});
 
 test('displays selected labels and retains the dataset after clearing the grouping', async () => {
   (cachedSupersetGet as jest.Mock).mockResolvedValue({
@@ -199,5 +210,89 @@ test('single-select grouping replaces the previous selection and accepts a legac
       filterState: { value: 'lt', label: 'LT' },
       extraFormData: { custom_form_data: { groupby: ['lt'] } },
     }),
+  );
+});
+
+test('uses Redux dashboard datasources without calling /api/v1/dataset for Dashboard RBAC viewers', async () => {
+  mockState = {
+    dataMask: {},
+    nativeFilters: { filters: {} },
+    dashboardState: { datasetsStatus: 'complete' },
+    datasources: {
+      '184__table': {
+        id: 184,
+        uid: '184__table',
+        name: 'profit_dws_daily_v3_usd',
+        columns: [
+          { column_name: 'department_label', verbose_name: null, filterable: true },
+          { column_name: 'grade', verbose_name: '分级', filterable: true },
+        ],
+        verbose_map: {
+          department_label: 'department_label',
+          grade: '分级',
+        },
+      },
+    },
+  };
+  const onSelection = jest.fn();
+  render(
+    <GroupByFilterCard
+      customizationItem={{
+        id: 'CHART_CUSTOMIZATION-sf-dim-85',
+        type: ChartCustomizationType.ChartCustomization,
+        name: '分析维度',
+        filterType: 'chart_customization_dynamic_groupby',
+        targets: [{ datasetId: 184 }],
+        scope: { rootPath: ['ROOT_ID'], excluded: [] },
+        controlValues: {
+          canSelectMultiple: false,
+          allowedColumns: ['department_label', 'grade', 'lt'],
+        },
+        defaultDataMask: {},
+      }}
+      onFilterSelectionChange={onSelection}
+    />,
+  );
+  await userEvent.click(screen.getByRole('combobox'));
+  expect(
+    await screen.findByRole('option', { name: '分级' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('option', { name: 'department_label' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'lt' })).toBeInTheDocument();
+  expect(cachedSupersetGet).not.toHaveBeenCalled();
+  expect(mockDispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'ADD_TOAST' }),
+  );
+});
+
+test('falls back cleanly to allowedColumns without danger toast when /api/v1/dataset returns 404', async () => {
+  (cachedSupersetGet as jest.Mock).mockRejectedValue({ status: 404 });
+  render(
+    <GroupByFilterCard
+      customizationItem={{
+        id: 'CHART_CUSTOMIZATION-sf-dim-85',
+        type: ChartCustomizationType.ChartCustomization,
+        name: '分析维度',
+        filterType: 'chart_customization_dynamic_groupby',
+        targets: [{ datasetId: 184 }],
+        scope: { rootPath: ['ROOT_ID'], excluded: [] },
+        controlValues: {
+          canSelectMultiple: false,
+          allowedColumns: ['department_label', 'lt'],
+        },
+        defaultDataMask: {},
+      }}
+    />,
+  );
+  await waitFor(() => expect(cachedSupersetGet).toHaveBeenCalled());
+  await userEvent.click(screen.getByRole('combobox'));
+  expect(
+    await screen.findByRole('option', { name: 'department_label' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'lt' })).toBeInTheDocument();
+  expect(mockDispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'ADD_TOAST' }),
   );
 });

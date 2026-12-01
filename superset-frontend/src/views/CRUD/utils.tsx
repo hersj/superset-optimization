@@ -309,13 +309,16 @@ export const getRecentActivityObjs = (
     // Recent-activity access must not block the accessible charts and dashboards.
     SupersetClient.get({ endpoint: recent })
       .then(({ json }) => json.result as RecentActivity[])
-      .catch(
-        createErrorHandler(errMsg =>
+      .catch(err => {
+        if ((err as { status?: number })?.status === 403) {
+          return [];
+        }
+        return createErrorHandler(errMsg =>
           addDangerToast(
             t('There was an issue fetching your recent activity: %s', errMsg),
           ),
-        ),
-      ),
+        )(err);
+      }),
     getFilteredChartsandDashboards(addDangerToast, filters),
   ]).then(([recents, { other }]) => {
     const distinctRes = lruCache<RecentActivity>(6);

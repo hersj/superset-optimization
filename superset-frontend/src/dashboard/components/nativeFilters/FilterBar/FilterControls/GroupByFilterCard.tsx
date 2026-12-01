@@ -436,6 +436,12 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
   const filters = useSelector<RootState, Filters>(
     state => state.nativeFilters.filters,
   );
+  const datasources = useSelector<RootState, RootState['datasources']>(
+    state => state.datasources,
+  );
+  const datasetsStatus = useSelector<RootState, string | undefined>(
+    state => (state.dashboardState as { datasetsStatus?: string } | undefined)?.datasetsStatus,
+  );
 
   const dependencies = useMemo(() => {
     let deps = {};
@@ -455,27 +461,96 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
     return deps;
   }, [effectiveDataMask, filters]);
 
+  const resolvedDatasetId = useMemo(() => {
+    const datasetSource = dataset;
+    if (!datasetSource) {
+      return null;
+    }
+    return typeof datasetSource === 'number'
+      ? datasetSource
+      : typeof datasetSource === 'string'
+        ? datasetSource
+        : typeof datasetSource === 'object' &&
+            datasetSource !== null &&
+            'value' in datasetSource
+          ? (datasetSource as { value: string | number }).value
+          : null;
+  }, [dataset]);
+
+  const dashboardDatasource = useMemo(() => {
+    if (!resolvedDatasetId || !datasources) {
+      return undefined;
+    }
+    const direct = datasources[`${resolvedDatasetId}__table`];
+    if (direct) {
+      return direct;
+    }
+    return Object.values(datasources).find(
+      ds => ds && String(ds.id) === String(resolvedDatasetId),
+    );
+  }, [datasources, resolvedDatasetId]);
+
   useEffect(() => {
     const fetchColumnOptions = async () => {
-      const datasetSource = dataset;
-
-      if (!datasetSource) {
-        return;
-      }
-
-      const datasetId =
-        typeof datasetSource === 'number'
-          ? datasetSource
-          : typeof datasetSource === 'string'
-            ? datasetSource
-            : typeof datasetSource === 'object' &&
-                datasetSource !== null &&
-                'value' in datasetSource
-              ? (datasetSource as { value: string | number }).value
-              : null;
+      const datasetId = resolvedDatasetId;
 
       if (!datasetId) {
         return;
+      }
+
+      const dsColumns = Array.isArray(dashboardDatasource?.columns)
+        ? (dashboardDatasource.columns as ColumnApiResponse[])
+            .filter(col => col.filterable !== false)
+            .map(col => ({
+              label: col.verbose_name || col.column_name || col.name || '',
+              value: col.column_name || col.name || '',
+            }))
+            .filter(opt => opt.value.length > 0)
+        : [];
+      const dsVerboseMap = (dashboardDatasource?.verbose_map || {}) as Record<
+        string,
+        string
+      >;
+      const dsTableName =
+        (dashboardDatasource as { name?: string; table_name?: string } | undefined)
+          ?.name ||
+        (dashboardDatasource as { name?: string; table_name?: string } | undefined)
+          ?.table_name;
+
+      const buildDashboardOptions = (): { label: string; value: string }[] => {
+        const byValue = new Map(dsColumns.map(opt => [opt.value, opt]));
+        if (Array.isArray(allowedColumns) && allowedColumns.length > 0) {
+          allowedColumns.forEach(colName => {
+            if (!byValue.has(colName)) {
+              byValue.set(colName, {
+                label: dsVerboseMap[colName] || colName,
+                value: colName,
+              });
+            }
+          });
+        }
+        return Array.from(byValue.values());
+      };
+
+      // Dashboard RBAC viewers do not hold direct datasource_access on
+      // /api/v1/dataset/<id>, but /api/v1/dashboard/<id>/datasets hydrates
+      // state.datasources (including allowedColumns). Prefer Redux metadata
+      // directly when allowedColumns is configured to avoid 404 errors.
+      const hasAllowedColumns =
+        Array.isArray(allowedColumns) && allowedColumns.length > 0;
+      if (hasAllowedColumns) {
+        if (dashboardDatasource) {
+          if (dsTableName) {
+            setDatasetName(dsTableName);
+          }
+          setColumnOptions(buildDashboardOptions());
+          setLoading(false);
+          return;
+        }
+        if (datasetsStatus === 'loading') {
+          setLoading(true);
+          return;
+        }
       }
 
       setLoading(true);
@@ -498,17 +573,34 @@ const GroupByFilterCard: FC<GroupByFilterCardProps> = ({
           }
         }
       } catch (error) {
-        setColumnOptions([]);
-        dispatch(
-          addDangerToast(t('Failed to load columns for dataset %s', datasetId)),
-        );
+        const fallbackOptions = buildDashboardOptions();
+        if (fallbackOptions.length > 0) {
+          if (dsTableName) {
+            setDatasetName(dsTableName);
+          }
+          setColumnOptions(fallbackOptions);
+        } else {
+          setColumnOptions([]);
+          dispatch(
+            addDangerToast(
+              t('Failed to load columns for dataset %s', datasetId),
+            ),
+          );
+        }
       } finally {
         setLoading(false);
       }
     };
 
     fetchColumnOptions();
-  }, [dataset, dependencies, dispatch]);
+  }, [
+    resolvedDatasetId,
+    dashboardDatasource,
+    datasetsStatus,
+    allowedColumns,
+    dependencies,
+    dispatch,
+  ]);
 
   const displayTitle = columnDisplayName;
 
