@@ -347,6 +347,14 @@ export function createS2PivotModel(props: TableRendererProps) {
   // S2's types omit nullable totals; keep the existing aggregator's NULL values.
   const calcFunc = (query: Record<string, unknown>) =>
     aggregator(query).value() as number;
+  const rowExpandDepth =
+    tableOptions.rowSubTotals &&
+    rows.length > 1 &&
+    typeof tableOptions.rowExpandDepth === 'number' &&
+    Number.isInteger(tableOptions.rowExpandDepth) &&
+    tableOptions.rowExpandDepth >= 0
+      ? tableOptions.rowExpandDepth
+      : null;
   const realSubtotalFields = (fields: string[]) =>
     fields
       .slice(0, -1)
@@ -517,6 +525,7 @@ export function createS2PivotModel(props: TableRendererProps) {
         rowCell: {
           widthByField: rowWidths,
           height: tableOptions.customPeriodInline ? 56 : 32,
+          expandDepth: rowExpandDepth,
         },
         colCell: {
           hideValue: true,

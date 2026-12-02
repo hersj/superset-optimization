@@ -71,6 +71,7 @@ interface PivotTableCustomizeProps {
   colSubTotals: boolean;
   rowTotals: boolean;
   rowSubTotals: boolean;
+  rowExpandDepth?: number | null;
   valueFormat: string;
   currencyFormat: Currency;
   currencyCodeColumn?: string;

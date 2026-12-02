@@ -596,3 +596,94 @@ test('S2 emits pre-sorted rows without row sortParams and only adds column sortP
     },
   ]);
 });
+
+test('rowExpandDepth configures S2 grid-tree expandDepth and HTML default collapsed rows', () => {
+  const transformedDefault = transformProps(
+    new ChartProps({
+      formData: {
+        datasource: '1__table',
+        viz_type: 'pivot_table_v2',
+        groupbyRows: ['day', 'lt', 'kk_sku', 'country'],
+        groupbyColumns: [],
+        metrics: ['sales'],
+        rowSubTotals: true,
+        rowExpandDepth: '',
+      } as unknown as QueryFormData,
+      queriesData: [{ data: source, colnames: ['day', 'lt', 'sales'], coltypes: [GenericDataType.String, GenericDataType.String, GenericDataType.Numeric] }],
+      width: 800,
+      height: 600,
+      theme: supersetTheme,
+    }),
+  );
+  expect(transformedDefault.rowExpandDepth).toBeUndefined();
+
+  const transformedLevel2 = transformProps(
+    new ChartProps({
+      formData: {
+        datasource: '1__table',
+        viz_type: 'pivot_table_v2',
+        groupbyRows: ['day', 'lt', 'kk_sku', 'country'],
+        groupbyColumns: [],
+        metrics: ['sales'],
+        rowSubTotals: true,
+        rowExpandDepth: 1,
+      } as unknown as QueryFormData,
+      queriesData: [{ data: source, colnames: ['day', 'lt', 'sales'], coltypes: [GenericDataType.String, GenericDataType.String, GenericDataType.Numeric] }],
+      width: 800,
+      height: 600,
+      theme: supersetTheme,
+    }),
+  );
+  expect(transformedLevel2.rowExpandDepth).toBe(1);
+
+  const hierarchicalData = [
+    { day: '2026-11', lt: 'LED19-EU', kk_sku: 'SKU-1', country: 'DE', sales: 100 },
+    { day: '2026-11', lt: 'LED19-EU', kk_sku: 'SKU-1', country: 'FR', sales: 50 },
+    { day: '2026-11', lt: 'LED19-EU', kk_sku: 'SKU-2', country: 'IT', sales: 80 },
+  ];
+  const s2Props = tableProps({
+    pivotRenderer: 's2',
+    data: hierarchicalData,
+    groupbyRows: ['day', 'lt', 'kk_sku', 'country'],
+    metrics: ['sales'],
+    metricRatioComponents: {},
+    metricAggregateFunctions: {},
+    rowSubTotals: true,
+    rowExpandDepth: 1,
+  });
+  const s2Model = createS2PivotModel(s2Props);
+  expect(s2Model.options.hierarchyType).toBe('grid-tree');
+  expect(s2Model.options.style?.rowCell?.expandDepth).toBe(1);
+
+  const s2NoSubtotal = createS2PivotModel(
+    tableProps({
+      pivotRenderer: 's2',
+      data: hierarchicalData,
+      groupbyRows: ['day', 'lt', 'kk_sku', 'country'],
+      metrics: ['sales'],
+      metricRatioComponents: {},
+      metricAggregateFunctions: {},
+      rowSubTotals: false,
+      rowExpandDepth: 1,
+    }),
+  );
+  expect(s2NoSubtotal.options.style?.rowCell?.expandDepth).toBeNull();
+
+  const htmlRef = createRef<TableRenderer>();
+  const htmlProps = tableProps({
+    pivotRenderer: 'table',
+    data: hierarchicalData,
+    groupbyRows: ['day', 'lt', 'kk_sku', 'country'],
+    metrics: ['sales'],
+    metricRatioComponents: {},
+    metricAggregateFunctions: {},
+    rowSubTotals: true,
+    rowExpandDepth: 1,
+  });
+  render(<TableRenderer {...htmlProps} ref={htmlRef} />);
+  expect(htmlRef.current!.state.collapsedRows).toEqual({
+    ['2026-11\0LED19-EU']: true,
+    ['2026-11\0LED19-EU\0SKU-1']: true,
+    ['2026-11\0LED19-EU\0SKU-2']: true,
+  });
+});

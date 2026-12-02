@@ -47,6 +47,7 @@ export default function AntvS2Chart({
   const initial = useRef({ width, height, dataConfig });
   const sheet = useRef<PivotSheet>();
   const previousData = useRef<S2DataConfig>();
+  const previousExpandDepth = useRef<number | null | undefined>(undefined);
   const theme = useTheme();
   const [error, setError] = useState<Error>();
   const mounted = useRef(false);
@@ -64,6 +65,7 @@ export default function AntvS2Chart({
       sheet.current?.destroy();
       sheet.current = undefined;
       previousData.current = undefined;
+      previousExpandDepth.current = undefined;
     };
   }, []);
   useEffect(() => {
@@ -76,6 +78,25 @@ export default function AntvS2Chart({
     const reloadData = previousData.current !== dataConfig;
     if (reloadData) instance.setDataCfg(dataConfig, true);
     previousData.current = dataConfig;
+    const nextExpandDepth = options?.style?.rowCell?.expandDepth ?? null;
+    const expandDepthChanged =
+      previousExpandDepth.current !== undefined &&
+      previousExpandDepth.current !== nextExpandDepth;
+    previousExpandDepth.current = nextExpandDepth;
+    const shouldResetCollapse =
+      expandDepthChanged || (reloadData && nextExpandDepth !== null);
+    const mergedOptions: Partial<S2Options> = shouldResetCollapse
+      ? {
+          ...options,
+          style: {
+            ...options?.style,
+            rowCell: {
+              ...options?.style?.rowCell,
+              collapseFields: null,
+            },
+          },
+        }
+      : options || {};
     // Merge into the same sheet to retain scroll offsets and collapsed tree nodes.
     instance.setOptions({
       hierarchyType: tree ? 'tree' : 'grid',
@@ -87,7 +108,7 @@ export default function AntvS2Chart({
       interaction: { copy: { enable: true } },
       style: { layoutWidthType: 'adaptive' },
       facet: spreadsheet => new AccumulatingPivotFacet(spreadsheet),
-      ...options,
+      ...mergedOptions,
     });
     instance.changeSheetSize(width, height);
     instance.setThemeCfg({

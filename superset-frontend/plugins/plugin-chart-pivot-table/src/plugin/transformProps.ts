@@ -290,6 +290,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     colSubTotals,
     rowTotals,
     rowSubTotals,
+    rowExpandDepth,
     valueFormat,
     dateFormat,
     metricsLayout,
@@ -537,6 +538,18 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   const totals = chartProps.ownState?.pivot_table_totals as
     | PivotTotals
     | undefined;
+  const parsedRowExpandDepth =
+    rowExpandDepth === null ||
+    rowExpandDepth === undefined ||
+    rowExpandDepth === ''
+      ? null
+      : Number(rowExpandDepth);
+  const normalizedRowExpandDepth =
+    parsedRowExpandDepth !== null &&
+    Number.isInteger(parsedRowExpandDepth) &&
+    parsedRowExpandDepth >= 0
+      ? parsedRowExpandDepth
+      : null;
 
   // AUTO symbol passed through - PivotTableChart handles per-cell currency detection
 
@@ -599,6 +612,9 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     colSubTotals: totals?.colSubTotals ?? colSubTotals,
     rowTotals: totals?.rowTotals ?? rowTotals,
     rowSubTotals: totals?.rowSubTotals ?? rowSubTotals,
+    ...(normalizedRowExpandDepth !== null
+      ? { rowExpandDepth: normalizedRowExpandDepth }
+      : {}),
     valueFormat,
     currencyFormat,
     currencyCodeColumn,

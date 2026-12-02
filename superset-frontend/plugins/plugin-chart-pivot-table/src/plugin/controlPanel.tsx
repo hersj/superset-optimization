@@ -295,6 +295,28 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'rowExpandDepth',
+            config: {
+              type: 'SelectControl',
+              label: t('行默认收起层级'),
+              default: '',
+              clearable: false,
+              choices: [
+                ['', t('全部展开')],
+                [0, t('默认收起到第 1 层行')],
+                [1, t('默认收起到第 2 层行')],
+                [2, t('默认收起到第 3 层行')],
+                [3, t('默认收起到第 4 层行')],
+              ],
+              renderTrigger: true,
+              description: t(
+                '开启「显示行小计」时生效：打开图表默认仅展示到指定层级的合并小计，点击 + 按需展开下级明细',
+              ),
+            },
+          },
+        ],
+        [
+          {
             name: 'colTotals',
             config: {
               type: 'CheckboxControl',

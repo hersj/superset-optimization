@@ -82,6 +82,7 @@ interface TableOptions {
   rowTotals?: boolean;
   colTotals?: boolean;
   rowSubTotals?: boolean;
+  rowExpandDepth?: number | null;
   colSubTotals?: boolean;
   clickCallback?: ClickCallback;
   clickColumnHeaderCallback?: HeaderClickCallback;
@@ -644,6 +645,9 @@ export class TableRenderer extends Component<
   scrollContainer?: HTMLDivElement;
   rowHeights = new Map<string, number>();
   lastViewportWidth = 0;
+  lastDefaultCollapseData?: unknown;
+  lastDefaultCollapseKey?: string;
+  lastAppliedExpandDepth?: number | null;
 
   static propTypes: Record<string, unknown>;
   static defaultProps: Record<string, unknown>;
@@ -1917,7 +1921,53 @@ export class TableRenderer extends Component<
     return document.contains(document.querySelector('.dashboard--editing'));
   }
 
+  syncDefaultRowCollapse() {
+    const { rows, tableOptions } = this.props;
+    const expandDepth =
+      tableOptions.rowSubTotals &&
+      rows.length > 1 &&
+      typeof tableOptions.rowExpandDepth === 'number' &&
+      Number.isInteger(tableOptions.rowExpandDepth) &&
+      tableOptions.rowExpandDepth >= 0
+        ? tableOptions.rowExpandDepth
+        : null;
+    const collapseData = this.props.sortData || this.props.data;
+    const collapseKey = JSON.stringify([
+      this.props.sortKey || [rows, this.props.cols, this.props.vals],
+      expandDepth,
+    ]);
+    if (
+      this.lastDefaultCollapseData === collapseData &&
+      this.lastDefaultCollapseKey === collapseKey
+    ) {
+      return;
+    }
+    const previousDepth = this.lastAppliedExpandDepth;
+    this.lastDefaultCollapseData = collapseData;
+    this.lastDefaultCollapseKey = collapseKey;
+    this.lastAppliedExpandDepth = expandDepth;
+    if (expandDepth === null) {
+      if (
+        previousDepth !== undefined &&
+        previousDepth !== null &&
+        Object.keys(this.state.collapsedRows).length > 0
+      ) {
+        this.setState({ collapsedRows: {} });
+      }
+      return;
+    }
+    const rowKeys = this.cachedBasePivotSettings?.rowKeys || [];
+    const collapsedRows: Record<string, boolean> = {};
+    rowKeys.forEach(key => {
+      if (key.length >= expandDepth + 1 && key.length < rows.length) {
+        collapsedRows[flatKey(key)] = true;
+      }
+    });
+    this.setState({ collapsedRows });
+  }
+
   componentDidMount() {
+    this.syncDefaultRowCollapse();
     this.viewportFrame = requestAnimationFrame(() => {
       const container = this.props.scrollContainerRef?.current;
       if (container) {
@@ -1935,6 +1985,7 @@ export class TableRenderer extends Component<
   }
 
   componentDidUpdate() {
+    this.syncDefaultRowCollapse();
     this.measureRows();
     this.scheduleFreeze();
   }
