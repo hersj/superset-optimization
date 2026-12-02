@@ -825,10 +825,19 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         if isinstance(raw_extra, dict):
             cfg = raw_extra.get("cascade_source")
             if isinstance(cfg, dict) and isinstance(cfg.get("table"), str) and cfg["table"].strip():
+                raw_calc = cfg.get("allow_calculated_columns")
+                allowed_calc = (
+                    frozenset(
+                        col for col in raw_calc if isinstance(col, str) and col
+                    )
+                    if isinstance(raw_calc, list)
+                    else frozenset()
+                )
                 return {
                     "table": cfg["table"].strip(),
                     "date_mode": cfg.get("date_mode") or "column",
                     "time_column": cfg.get("time_column") or getattr(dataset, "main_dttm_col", None),
+                    "allow_calculated_columns": allowed_calc,
                 }
         if (
             self._dataset_id == 184
@@ -839,6 +848,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                 "table": "public.profit_v3_cascade_source",
                 "date_mode": "active_days_daterange",
                 "time_column": "biz_day",
+                "allow_calculated_columns": frozenset(),
             }
         return None
 
@@ -959,12 +969,17 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             for parent in metadata["parent_columns_by_column"].get(column, [])
             if self._applied_filters.get(parent)
         )
-        physical_only = scope_columns.isdisjoint(calculated_columns)
+        used_calculated = scope_columns & set(calculated_columns)
+        physical_only = not used_calculated
 
         # Resolve optional compact/pre-aggregated option source (metadata-driven or
         # built-in profit_v3_cascade_source) for both multi-column batches and
         # single-column searches.
-        compact_cfg = self._get_compact_source_config(dataset) if physical_only else None
+        compact_cfg = self._get_compact_source_config(dataset)
+        if compact_cfg is not None:
+            allowed_calc = compact_cfg.get("allow_calculated_columns") or frozenset()
+            if not used_calculated.issubset(allowed_calc):
+                compact_cfg = None
         if compact_cfg is not None and engine is not None:
             date_mode = compact_cfg["date_mode"]
             source_rel = compact_cfg["table"]
@@ -977,7 +992,11 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             selected = ranges
             if selected is None and since is not None and until is not None:
                 selected = [(since, until)]
+            has_time_filter = bool(
+                ranges is not None or since is not None or until is not None
+            )
             date_ok = True
+            required_cols = set(scope_columns - used_calculated)
             if date_mode == "active_days_daterange":
                 cfg_time_col = compact_cfg.get("time_column")
                 date_ok = bool(
@@ -991,6 +1010,12 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                     )
                     and all(left < right for left, right in selected)
                 )
+            elif date_mode == "column" and has_time_filter:
+                date_ok = bool(
+                    time_column and time_expression == quote_identifier(time_column)
+                )
+                if date_ok and time_column:
+                    required_cols.add(time_column)
             is_real_db = isinstance(getattr(dataset, "database_id", None), int)
             static_cols_ok = is_real_db or (
                 date_mode != "active_days_daterange"
@@ -1000,7 +1025,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                 available_cols = self._resolve_compact_source_columns(
                     engine, dataset, source_rel, base_rel
                 )
-                if available_cols is not None and scope_columns <= available_cols:
+                if available_cols is not None and required_cols <= available_cols:
                     table_name = quote_table_name(source_rel)
                     self._last_used_compact_source = True
                     if date_mode == "active_days_daterange" and selected:
@@ -1032,8 +1057,14 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         # Default-fast single scan for ALL multi-column datasets (tables & views):
         # scan and filter the underlying relation once, projecting only required columns.
         source_cte = ""
-        if len(self._columns) > 1 and physical_only:
-            projection = ", ".join(map(quote_identifier, sorted(scope_columns)))
+        cte_projected = False
+        if len(self._columns) > 1 and (physical_only or self._last_used_compact_source):
+            projection = ", ".join(
+                f"{column_sql(col)} AS {quote_identifier(col)}"
+                if col in calculated_columns
+                else quote_identifier(col)
+                for col in sorted(scope_columns)
+            )
             where = " AND ".join(source_filters) or "TRUE"
             dialect_name = getattr(getattr(engine, "dialect", None), "name", "postgresql")
             materialized = "MATERIALIZED " if dialect_name == "postgresql" else ""
@@ -1043,10 +1074,14 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             )
             table_name = "cascade_source"
             source_filters = []
+            cte_projected = True
+
+        def subquery_column_sql(name: str) -> str:
+            return quote_identifier(name) if cte_projected else column_sql(name)
 
         subqueries = []
         for column_index, column in enumerate(self._columns):
-            quoted_column = column_sql(column)
+            quoted_column = subquery_column_sql(column)
             where_clauses = [f"{quoted_column} IS NOT NULL", *source_filters]
             params[f"column_{column_index}"] = column
             params[f"limit_{column_index}"] = self._limit
@@ -1072,7 +1107,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
                     param_name = f"column_{column_index}_parent_{parent_index}_values"
                     operator = self._filter_operators.get(parent_column, "IN")
                     is_pattern = operator in {"ILIKE", "NOT ILIKE"}
-                    parent_expression = column_sql(parent_column)
+                    parent_expression = subquery_column_sql(parent_column)
                     parent_expression = (
                         f"CAST({parent_expression} AS TEXT)"
                         if is_pattern

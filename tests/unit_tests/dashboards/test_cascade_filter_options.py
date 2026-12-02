@@ -1493,3 +1493,108 @@ def test_shared_redis_cache_version_invalidation_and_swr(app, mocker):
         res4 = GetCascadeFilterOptionsCommand(44, 98, ["country"]).run()
         assert res4["country"]["data"] == [{"country": "DE"}]
         assert fake_engine.execute.call_count == 2
+
+
+def test_dataset_extra_cascade_source_supports_allowlisted_calculated_columns():
+    import json
+
+    pl_expr = "CASE WHEN pl = '__DWS_FORWARD__' THEN '待分类' ELSE pl END"
+    pl_col = MagicMock(column_name="pl", expression=pl_expr)
+    pl_col.get_sqla_col.return_value = literal_column(pl_expr).label("pl")
+    extra_col = MagicMock(column_name="other_calc", expression="COALESCE(brand, 'N/A')")
+    extra_col.get_sqla_col.return_value = literal_column("COALESCE(brand, 'N/A')").label(
+        "other_calc"
+    )
+    dataset = MagicMock(
+        schema="market_layers",
+        table_name="ads_market_monthly_standard_classification",
+        database_id=3,
+        main_dttm_col="snapshot_month",
+        extra=json.dumps(
+            {
+                "cascade_source": {
+                    "table": "market_layers.ads_market_monthly_std_cascade_cache",
+                    "date_mode": "column",
+                    "time_column": "snapshot_month",
+                    "allow_calculated_columns": ["pl"],
+                }
+            }
+        ),
+    )
+    dataset.columns = [pl_col, extra_col]
+    engine = MagicMock()
+    engine.dialect = postgresql_dialect()
+    engine.execute.return_value.scalar.return_value = "snapshot_month,site,brand,pl,pf,spu"
+
+    # Allowlisted calculated column uses compact cache + single-scan CTE projecting pl once
+    cmd_ok = GetCascadeFilterOptionsCommand(
+        73,
+        156,
+        ["site", "pl", "pf"],
+        applied_filters={"pl": ["待分类"]},
+        time_column="snapshot_month",
+    )
+    cmd_ok._filter_metadata = {
+        "time_columns": {"snapshot_month"},
+        "parent_columns_by_column": {"site": [], "pl": [], "pf": ["pl"]},
+    }
+    stmt_ok, _ = cmd_ok._build_statement(
+        dataset, datetime(2026, 10, 1), datetime(2026, 11, 1), [], engine=engine
+    )
+    sql_ok = str(stmt_ok)
+    scope, options = sql_ok.split("SELECT __column, __value", 1)
+    assert cmd_ok._last_used_compact_source is True
+    assert 'FROM "market_layers"."ads_market_monthly_std_cascade_cache"' in scope
+    assert f'({pl_expr}) AS "pl"' in scope
+    assert "ads_market_monthly_standard_classification" not in sql_ok
+    assert options.count("FROM cascade_source") == 3
+    assert '"pl" IN ' in options
+
+    # Non-allowlisted calculated column falls back safely to base relation
+    cmd_fallback = GetCascadeFilterOptionsCommand(
+        73,
+        156,
+        ["site", "other_calc"],
+        time_column="snapshot_month",
+    )
+    cmd_fallback._filter_metadata = {
+        "time_columns": {"snapshot_month"},
+        "parent_columns_by_column": {"site": [], "other_calc": []},
+    }
+    stmt_fb, _ = cmd_fallback._build_statement(
+        dataset, datetime(2026, 10, 1), datetime(2026, 11, 1), [], engine=engine
+    )
+    assert cmd_fallback._last_used_compact_source is False
+    assert "ads_market_monthly_standard_classification" in str(stmt_fb)
+
+
+def test_dataset_extra_cascade_source_column_date_mode_requires_time_column():
+    dataset = MagicMock(
+        schema="voc_workbench",
+        table_name="voc_bi_return_details",
+        database_id=9,
+        main_dttm_col="event_date",
+        extra='{"cascade_source": {"table": "voc_workbench.voc_bi_return_details_cascade_cache", "date_mode": "column"}}',
+    )
+    dataset.columns = []
+    engine = MagicMock()
+    engine.dialect = postgresql_dialect()
+    engine.execute.return_value.scalar.return_value = "shop_id,lt,reason_cn,return_status"
+
+    # When a time filter applies on event_date, cache table without event_date falls back safely
+    cmd = GetCascadeFilterOptionsCommand(
+        100,
+        231,
+        ["reason_cn", "return_status"],
+        time_column="event_date",
+    )
+    cmd._filter_metadata = {
+        "time_columns": {"event_date"},
+        "parent_columns_by_column": {"reason_cn": [], "return_status": []},
+    }
+    stmt, _ = cmd._build_statement(
+        dataset, datetime(2026, 10, 1), datetime(2026, 11, 1), [], engine=engine
+    )
+    assert cmd._last_used_compact_source is False
+    assert '"voc_workbench"."voc_bi_return_details"' in str(stmt)
+
