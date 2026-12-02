@@ -284,6 +284,30 @@ class ChartDataRestApi(ChartRestApi):
             return self._run_async(json_body, command, add_extra_log_payload)
 
         form_data = json_body.get("form_data")
+        # Sentinel: surface silent filter fallbacks onto /api/v1/chart/data
+        # (excluding chart slice queries and single-row latest-date probes).
+        if not (
+            (isinstance(form_data, dict) and form_data.get("slice_id"))
+            or ("slice_id" in (request.args.get("form_data") or ""))
+        ):
+            raw_queries = json_body.get("queries")
+            if (
+                isinstance(raw_queries, list)
+                and len(raw_queries) == 1
+                and isinstance(raw_queries[0], dict)
+                and not raw_queries[0].get("metrics")
+                and len(raw_queries[0].get("columns") or []) == 1
+                and raw_queries[0].get("row_limit") != 1
+            ):
+                q0 = raw_queries[0]
+                logger.warning(
+                    "Filter options fell back to /api/v1/chart/data: "
+                    "datasource=%s columns=%s filters=%s time_range=%s",
+                    json_body.get("datasource"),
+                    q0.get("columns"),
+                    q0.get("filters"),
+                    q0.get("time_range"),
+                )
         filename, expected_rows = self._extract_export_params_from_request()
 
         return self._get_data_response(

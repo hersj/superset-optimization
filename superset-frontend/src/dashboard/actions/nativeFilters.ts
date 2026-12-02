@@ -52,6 +52,13 @@ export interface SetNativeFiltersConfigComplete {
   >;
 }
 
+export const SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE =
+  'SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE';
+export interface SetChartCustomizationsConfigComplete {
+  type: typeof SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE;
+  customizations: Array<ChartCustomization | ChartCustomizationDivider>;
+}
+
 export const SET_NATIVE_FILTERS_CONFIG_FAIL = 'SET_NATIVE_FILTERS_CONFIG_FAIL';
 export interface SetNativeFiltersConfigFail {
   type: typeof SET_NATIVE_FILTERS_CONFIG_FAIL;
@@ -248,6 +255,7 @@ export function updateCascadeParentIds(
 export type AnyFilterAction =
   | SetNativeFiltersConfigBegin
   | SetNativeFiltersConfigComplete
+  | SetChartCustomizationsConfigComplete
   | SetNativeFiltersConfigFail
   | SetInScopeStatusOfFilters
   | SetBootstrapData

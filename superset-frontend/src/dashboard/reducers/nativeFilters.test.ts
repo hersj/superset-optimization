@@ -23,7 +23,10 @@ import {
   ChartCustomizationType,
 } from '@superset-ui/core';
 import nativeFilterReducer from './nativeFilters';
-import { SET_NATIVE_FILTERS_CONFIG_COMPLETE } from '../actions/nativeFilters';
+import {
+  SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE,
+  SET_NATIVE_FILTERS_CONFIG_COMPLETE,
+} from '../actions/nativeFilters';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 
 const createMockFilter = (
@@ -448,4 +451,59 @@ test('SET_NATIVE_FILTERS_CONFIG_COMPLETE treats backend response as source of tr
   expect(result.filters.filter2.tabsInScope).toEqual(['tab5']);
   expect(result.filters.customization1.chartsInScope).toEqual([12, 13]);
   expect(result.filters.customization1.tabsInScope).toEqual(['tab6']);
+});
+
+test('SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE preserves all native filters intact', () => {
+  const timeFilter = {
+    ...createMockFilter('NATIVE_FILTER-time', [807, 808], ['tab1']),
+    filterType: 'filter_custom_time',
+  };
+  const selectFilter = createMockFilter(
+    'NATIVE_FILTER-shop',
+    [808],
+    ['tab1'],
+  );
+  const oldCustomization = createMockChartCustomization(
+    'CHART_CUSTOMIZATION-groupby',
+    [808],
+    ['tab1'],
+  );
+  const removedCustomization = createMockChartCustomization(
+    'CHART_CUSTOMIZATION-old',
+    [808],
+    ['tab1'],
+  );
+  const initialState = {
+    filters: {
+      [timeFilter.id]: timeFilter,
+      [selectFilter.id]: selectFilter,
+      [oldCustomization.id]: oldCustomization,
+      [removedCustomization.id]: removedCustomization,
+    },
+    hoveredChartCustomizationId: removedCustomization.id,
+  };
+
+  const updatedCustomization = {
+    ...oldCustomization,
+    targets: [{ datasetId: 184, column: { name: 'kk_sku' } }],
+    chartsInScope: undefined,
+    tabsInScope: undefined,
+  };
+
+  const result = nativeFilterReducer(initialState, {
+    type: SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE,
+    customizations: [updatedCustomization],
+  });
+
+  // Invariant: all native filters (time + select) survive untouched
+  expect(result.filters[timeFilter.id]).toBe(timeFilter);
+  expect(result.filters[selectFilter.id]).toBe(selectFilter);
+  // Only customizations are replaced/updated, preserving existing scope when omitted
+  expect(result.filters[removedCustomization.id]).toBeUndefined();
+  expect(result.filters[oldCustomization.id].targets?.[0]?.column?.name).toBe(
+    'kk_sku',
+  );
+  expect(result.filters[oldCustomization.id].chartsInScope).toEqual([808]);
+  expect(result.filters[oldCustomization.id].tabsInScope).toEqual(['tab1']);
+  expect(result.hoveredChartCustomizationId).toBeUndefined();
 });

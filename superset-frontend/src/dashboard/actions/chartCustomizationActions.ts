@@ -36,7 +36,7 @@ import {
 } from 'src/dataMask/actions';
 import { dashboardInfoChanged } from './dashboardInfo';
 import {
-  SET_NATIVE_FILTERS_CONFIG_COMPLETE,
+  SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE,
   SET_IN_SCOPE_STATUS_OF_FILTERS,
 } from './nativeFilters';
 import { SaveFilterChangesType } from '../components/nativeFilters/FiltersConfigModal/types';
@@ -114,8 +114,8 @@ export function applyLocalChartCustomizations(
     });
 
     dispatch({
-      type: SET_NATIVE_FILTERS_CONFIG_COMPLETE,
-      filterChanges: mergedResult,
+      type: SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE,
+      customizations: mergedResult,
     });
 
     dispatch(
@@ -197,8 +197,8 @@ export function saveChartCustomization(
       );
 
       dispatch({
-        type: SET_NATIVE_FILTERS_CONFIG_COMPLETE,
-        filterChanges: mergedResult,
+        type: SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE,
+        customizations: mergedResult,
       });
 
       dispatch(

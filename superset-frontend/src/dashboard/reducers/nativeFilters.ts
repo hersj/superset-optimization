@@ -19,6 +19,7 @@
 import {
   AnyFilterAction,
   SET_NATIVE_FILTERS_CONFIG_COMPLETE,
+  SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE,
   SET_IN_SCOPE_STATUS_OF_FILTERS,
   SET_FOCUSED_NATIVE_FILTER,
   UNSET_FOCUSED_NATIVE_FILTER,
@@ -34,7 +35,10 @@ import {
   NativeFiltersState,
   ChartCustomization,
   ChartCustomizationDivider,
+  isChartCustomization,
+  isChartCustomizationDivider,
 } from '@superset-ui/core';
+import { isChartCustomizationId } from 'src/dashboard/components/nativeFilters/FiltersConfigModal/utils';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 
 interface ExtendedNativeFiltersState extends NativeFiltersState {
@@ -113,6 +117,60 @@ function handleFilterChangesComplete(
   } as ExtendedNativeFiltersState;
 }
 
+function isCustomizationFilterEntry(
+  id: string,
+  item: Filter | Divider | ChartCustomization | ChartCustomizationDivider,
+): boolean {
+  return (
+    isChartCustomization(item) ||
+    isChartCustomizationDivider(item) ||
+    isChartCustomizationId(id)
+  );
+}
+
+function handleChartCustomizationChangesComplete(
+  state: ExtendedNativeFiltersState,
+  customizations: Array<ChartCustomization | ChartCustomizationDivider>,
+) {
+  // Strictly preserve all native filter entries so display-control updates
+  // never wipe filter metadata or break time/cascade option dependencies.
+  const newFilters: Record<
+    string,
+    Filter | Divider | ChartCustomization | ChartCustomizationDivider
+  > = {};
+
+  Object.entries(state.filters).forEach(([id, existingItem]) => {
+    if (!isCustomizationFilterEntry(id, existingItem)) {
+      newFilters[id] = existingItem;
+    }
+  });
+
+  customizations.forEach(item => {
+    const existingItem = state.filters[item.id];
+    if (item.chartsInScope != null && item.tabsInScope != null) {
+      newFilters[item.id] = item;
+    } else {
+      newFilters[item.id] = {
+        ...item,
+        chartsInScope: item.chartsInScope ?? existingItem?.chartsInScope,
+        tabsInScope: item.tabsInScope ?? existingItem?.tabsInScope,
+      };
+    }
+  });
+
+  const hoveredChartCustomizationId =
+    state.hoveredChartCustomizationId &&
+    newFilters[state.hoveredChartCustomizationId]
+      ? state.hoveredChartCustomizationId
+      : undefined;
+
+  return {
+    ...state,
+    filters: newFilters,
+    hoveredChartCustomizationId,
+  } as ExtendedNativeFiltersState;
+}
+
 export default function nativeFilterReducer(
   state: ExtendedNativeFiltersState = {
     filters: {},
@@ -158,6 +216,12 @@ export default function nativeFilterReducer(
 
     case SET_NATIVE_FILTERS_CONFIG_COMPLETE:
       return handleFilterChangesComplete(state, action.filterChanges);
+
+    case SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE:
+      return handleChartCustomizationChangesComplete(
+        state,
+        action.customizations,
+      );
 
     case SET_FOCUSED_NATIVE_FILTER:
       return {

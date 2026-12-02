@@ -130,8 +130,13 @@ def test_point_cascade_compiles_union_in_every_column_with_rls():
     command._get_dashboard_filter_metadata = MagicMock(return_value=metadata)
     statement, params = command._build_statement(dataset, None, None, ["(shop = 42)"])
     sql = str(statement)
-    assert sql.count("range_0_since") == 2 and sql.count("range_1_since") == 2
-    assert sql.count("(shop = 42)") == 2
+    scope, options = sql.split("SELECT __column, __value", 1)
+    assert 'WITH cascade_source AS MATERIALIZED' in scope
+    assert scope.count('FROM "public"."point_events"') == 1
+    assert scope.count("range_0_since") == 1 and scope.count("range_1_since") == 1
+    assert scope.count("(shop = 42)") == 1
+    assert "point_events" not in options
+    assert options.count("FROM cascade_source") == 2
     assert "wrong_date" not in sql
     assert params["range_0_until"] == datetime(2025, 5, 4)
     assert params["range_1_since"] == datetime(2026, 7, 5)
@@ -848,10 +853,15 @@ def test_cascade_filter_options_applies_rls_and_does_not_share_cached_options(mo
 
     assert fake_engine.execute.call_count == 2
     sql = str(fake_engine.execute.call_args.args[0])
-    assert sql.count('AND ("shop_id" = 42 OR "shop_id" = 43) AND') == 2
-    assert sql.count('"department_label" IN') == 2
-    assert sql.count('"earliest_ship_date" >= :since') == 2
-    assert sql.count('"earliest_ship_date" < :until') == 2
+    scope, options = sql.split("SELECT __column, __value", 1)
+    assert 'WITH cascade_source AS MATERIALIZED' in scope
+    assert scope.count('FROM "public"."profit_dws_daily_v2"') == 1
+    assert scope.count('("shop_id" = 42 OR "shop_id" = 43)') == 1
+    assert scope.count('"earliest_ship_date" >= :since') == 1
+    assert scope.count('"earliest_ship_date" < :until') == 1
+    assert "profit_dws_daily_v2" not in options
+    assert options.count("FROM cascade_source") == 2
+    assert options.count('"department_label" IN') == 2
     assert ":shop_a" not in sql
     assert ":shop_b" not in sql
 
@@ -1276,3 +1286,210 @@ def test_cascade_filter_options_caches_constant_bi_rls_and_isolates_scopes(mocke
     GetCascadeFilterOptionsCommand(**command_kwargs).run()
     GetCascadeFilterOptionsCommand(**command_kwargs).run()
     assert fake_engine.execute.call_count == 5
+
+
+def test_generic_multi_column_view_scans_source_once_via_materialized_cte():
+    dataset = MagicMock(
+        schema="voc_workbench",
+        table_name="voc_bi_return_details",
+        main_dttm_col=None,
+        extra=None,
+    )
+    dataset.columns = []
+    command = GetCascadeFilterOptionsCommand(
+        100,
+        231,
+        ["reason_cn", "return_status"],
+    )
+    command._filter_metadata = {
+        "time_columns": set(),
+        "parent_columns_by_column": {"reason_cn": [], "return_status": []},
+    }
+    statement, _ = command._build_statement(dataset, None, None, ["(1 = 1)"])
+    scope, options = str(statement).split("SELECT __column, __value", 1)
+    assert "WITH cascade_source AS MATERIALIZED" in scope
+    assert scope.count('FROM "voc_workbench"."voc_bi_return_details"') == 1
+    assert "voc_bi_return_details" not in options
+    assert options.count("FROM cascade_source") == 2
+
+
+def test_single_column_search_and_live_columns_use_compact_source():
+    dataset = MagicMock(
+        schema="public",
+        table_name="profit_dws_daily_v3_usd",
+        database_id=2,
+        extra=None,
+    )
+    dataset.columns = []
+    engine = MagicMock()
+    engine.dialect = postgresql_dialect()
+    # Live PG catalog includes main_pl without requiring a hardcoded allowlist update.
+    engine.execute.return_value.scalar.return_value = (
+        "month_start,shop_id,country,lt,main_pl,active_days"
+    )
+    command = GetCascadeFilterOptionsCommand(
+        87,
+        184,
+        ["main_pl"],
+        search={"column": "main_pl", "value": "LED"},
+        time_column="biz_day",
+    )
+    command._filter_metadata = {
+        "time_columns": {"biz_day"},
+        "parent_columns_by_column": {"main_pl": []},
+    }
+    statement, params = command._build_statement(
+        dataset,
+        datetime(2026, 11, 1),
+        datetime(2026, 12, 1),
+        ["((1 = 1))"],
+        engine=engine,
+    )
+    sql = str(statement)
+    assert 'FROM "public"."profit_v3_cascade_source"' in sql
+    assert "WITH cascade_source" not in sql
+    assert "active_days && daterange" in sql
+    assert 'CAST("main_pl" AS TEXT) ILIKE :search' in sql
+    assert params["search"] == "%LED%"
+    # Second call reuses cached compact-source metadata without hitting PG catalog again.
+    command._build_statement(
+        dataset,
+        datetime(2026, 11, 1),
+        datetime(2026, 12, 1),
+        ["((1 = 1))"],
+        engine=engine,
+    )
+    assert engine.execute.call_count == 1
+
+
+def test_dataset_extra_cascade_source_routes_any_dataset_without_hardcoding():
+    dataset = MagicMock(
+        schema="voc_workbench",
+        table_name="voc_bi_return_details",
+        database_id=9,
+        main_dttm_col=None,
+        extra='{"cascade_source": {"table": "voc_workbench.voc_return_dim_mv", "date_mode": "column"}}',
+    )
+    dataset.columns = []
+    engine = MagicMock()
+    engine.dialect = postgresql_dialect()
+    engine.execute.return_value.scalar.return_value = "reason_cn,return_status,shop_id"
+    command = GetCascadeFilterOptionsCommand(
+        100,
+        231,
+        ["reason_cn", "return_status"],
+    )
+    command._filter_metadata = {
+        "time_columns": set(),
+        "parent_columns_by_column": {"reason_cn": [], "return_status": []},
+    }
+    statement, _ = command._build_statement(
+        dataset, None, None, [], engine=engine
+    )
+    scope, options = str(statement).split("SELECT __column, __value", 1)
+    assert 'FROM "voc_workbench"."voc_return_dim_mv"' in scope
+    assert "voc_bi_return_details" not in str(statement)
+    assert options.count("FROM cascade_source") == 2
+
+
+def test_shared_redis_cache_version_invalidation_and_swr(app, mocker):
+    clear_cascade_filter_options_cache()
+
+    class FakeSharedCache:
+        def __init__(self):
+            self.store = {}
+            self.cache = object()  # Non-NullCache sentinel
+
+        def get(self, key):
+            return self.store.get(key)
+
+        def get_many(self, *keys):
+            return [self.store.get(k) for k in keys]
+
+        def set(self, key, value, timeout=None):
+            self.store[key] = value
+            return True
+
+        def add(self, key, value, timeout=None):
+            if key in self.store:
+                return False
+            self.store[key] = value
+            return True
+
+        def delete(self, key):
+            self.store.pop(key, None)
+
+    fake_redis = FakeSharedCache()
+    mocker.patch(
+        "superset.commands.dashboard.cascade_filter_options._get_shared_cache",
+        return_value=fake_redis,
+    )
+    swr_spy = mocker.patch.object(
+        GetCascadeFilterOptionsCommand, "_schedule_swr_refresh"
+    )
+
+    fake_engine = MagicMock()
+    fake_engine.dialect = postgresql_dialect()
+    responses = iter(
+        [
+            [{"__column": "country", "__value": "US"}],
+            [{"__column": "country", "__value": "DE"}],
+        ]
+    )
+    fake_engine.execute.side_effect = lambda *_a, **_kw: FakeRows(next(responses))
+    fake_context = MagicMock()
+    fake_context.__enter__.return_value = fake_engine
+
+    fake_dataset = MagicMock()
+    fake_dataset.database.get_sqla_engine.return_value = fake_context
+    fake_dataset.catalog = None
+    fake_dataset.schema = "public"
+    fake_dataset.table_name = "profit_dws_daily_v2"
+    fake_dataset.main_dttm_col = "earliest_ship_date"
+    fake_dataset.columns = []
+    fake_dataset.extra = None
+    fake_dataset.get_sqla_row_level_filters.return_value = []
+
+    mocker.patch.object(
+        GetCascadeFilterOptionsCommand, "_get_dataset", return_value=fake_dataset
+    )
+    mocker.patch.object(
+        GetCascadeFilterOptionsCommand,
+        "_get_dashboard_filter_metadata",
+        return_value={
+            "columns": ["country"],
+            "parent_columns_by_column": {"country": []},
+            "applicable_time_filter_count": 0,
+            "time_columns": set(),
+        },
+    )
+
+    with app.app_context():
+        # 1. Cold miss writes Redis
+        res1 = GetCascadeFilterOptionsCommand(44, 98, ["country"]).run()
+        assert res1["country"]["data"] == [{"country": "US"}]
+        assert fake_engine.execute.call_count == 1
+
+        # 2. Clear L1 (simulating another Gunicorn worker): hits shared Redis fresh!
+        clear_cascade_filter_options_cache()
+        res2 = GetCascadeFilterOptionsCommand(44, 98, ["country"]).run()
+        assert res2["country"]["data"] == [{"country": "US"}]
+        assert fake_engine.execute.call_count == 1
+        swr_spy.assert_not_called()
+
+        # 3. Age entry past fresh TTL (300s) but inside stale TTL (1800s): returns stale + schedules SWR!
+        clear_cascade_filter_options_cache()
+        for k, v in fake_redis.store.items():
+            if isinstance(v, dict) and "ts" in v:
+                v["ts"] -= 600
+        res3 = GetCascadeFilterOptionsCommand(44, 98, ["country"]).run()
+        assert res3["country"]["data"] == [{"country": "US"}]
+        assert fake_engine.execute.call_count == 1
+        assert swr_spy.call_count == 1
+
+        # 4. Bump dataset version in Redis (simulating ETL refresh): forces fresh DB reload!
+        clear_cascade_filter_options_cache()
+        fake_redis.set("cascade_opts:version:98", "2026-12-02T12:00:00")
+        res4 = GetCascadeFilterOptionsCommand(44, 98, ["country"]).run()
+        assert res4["country"]["data"] == [{"country": "DE"}]
+        assert fake_engine.execute.call_count == 2

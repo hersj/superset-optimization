@@ -174,8 +174,8 @@ test('server-search filters preload column metadata before their first interacti
   );
 });
 
-test('a superseded exact search is aborted and unmount cancels the remaining search', async () => {
-  chartDataRequestMock.mockImplementation(() => new Promise(() => {}));
+test('a superseded exact search uses cascade_filter_options, aborts prior signal, and never falls back to chart/data', async () => {
+  filterOptionsRequestMock.mockImplementation(() => new Promise(() => {}));
   const filter = { ...childFilter, dataMask: { ownState: { search: 'a' } } };
   const store = mockStore(createState({ shop: filter }));
   const props = {
@@ -189,8 +189,16 @@ test('a superseded exact search is aborted and unmount cancels the remaining sea
   const view = render(
     createElement(Provider, { store }, createElement(FilterValue, props)),
   );
-  await waitFor(() => expect(chartDataRequestMock).toHaveBeenCalledTimes(1));
-  const first = chartDataRequestMock.mock.calls[0][0].requestParams
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1),
+  );
+  expect(chartDataRequestMock).not.toHaveBeenCalled();
+  expect(filterOptionsRequestMock.mock.calls[0][5]).toEqual(
+    expect.objectContaining({
+      search: { column: 'shop_name', value: 'a' },
+    }),
+  );
+  const first = filterOptionsRequestMock.mock.calls[0][5]
     .signal as AbortSignal;
   view.rerender(
     createElement(
@@ -202,8 +210,11 @@ test('a superseded exact search is aborted and unmount cancels the remaining sea
       }),
     ),
   );
-  await waitFor(() => expect(chartDataRequestMock).toHaveBeenCalledTimes(2));
-  const second = chartDataRequestMock.mock.calls[1][0].requestParams
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(2),
+  );
+  expect(chartDataRequestMock).not.toHaveBeenCalled();
+  const second = filterOptionsRequestMock.mock.calls[1][5]
     .signal as AbortSignal;
   expect(first.aborted).toBe(true);
   expect(second.aborted).toBe(false);
@@ -857,3 +868,130 @@ test.each([false, true])(
     expect(filterOptionsRequestMock).toHaveBeenCalledTimes(4);
   },
 );
+
+test('non-query ownState updates (coltypeMap / empty search) do not duplicate cascade_filter_options requests', async () => {
+  filterOptionsRequestMock.mockResolvedValue({
+    shop_name: {
+      colnames: ['shop_name'],
+      coltypes: [1],
+      data: [{ shop_name: 'Shop A' }],
+      rowcount: 1,
+    },
+  });
+  const filter = { ...childFilter, controlValues: { searchAllOptions: true } };
+  const store = mockStore(createState({ shop: filter }));
+  const props = {
+    filter: filter as any,
+    dataMaskSelected: {},
+    onFilterSelectionChange: jest.fn(),
+    inView: true,
+    isFilterActive: false,
+    orientation: FilterBarOrientation.Vertical,
+  };
+  const view = render(
+    createElement(Provider, { store }, createElement(FilterValue, props)),
+  );
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1),
+  );
+  view.rerender(
+    createElement(
+      Provider,
+      { store },
+      createElement(FilterValue, {
+        ...props,
+        filter: {
+          ...filter,
+          dataMask: {
+            ownState: {
+              coltypeMap: { shop_name: 1 },
+              search: '',
+              searchMatchMode: 'exact',
+            },
+          },
+        } as any,
+      }),
+    ),
+  );
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1);
+  expect(chartDataRequestMock).not.toHaveBeenCalled();
+});
+
+test('hidden inactive-tab filter pauses background cascade refreshes until visible again', async () => {
+  filterOptionsRequestMock.mockResolvedValue({
+    shop_name: {
+      colnames: ['shop_name'],
+      coltypes: [1],
+      data: [{ shop_name: 'Shop A' }],
+      rowcount: 1,
+    },
+  });
+  const parentFilter = {
+    id: 'country',
+    name: 'Country',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 98, column: { name: 'country' } }],
+    chartsInScope: [1],
+    scope: { rootPath: ['ROOT_ID'], excluded: [] },
+  };
+  const dependentChildFilter = {
+    ...childFilter,
+    cascadeParentIds: ['country'],
+  };
+  const store = mockStore(
+    createState({ country: parentFilter, shop: dependentChildFilter }),
+  );
+  const baseProps = {
+    filter: dependentChildFilter as any,
+    dataMaskSelected: {},
+    onFilterSelectionChange: jest.fn(),
+    inView: true,
+    isFilterActive: false,
+    orientation: FilterBarOrientation.Vertical,
+  };
+  const view = render(
+    createElement(Provider, { store }, createElement(FilterValue, baseProps)),
+  );
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1),
+  );
+
+  // Switch away to another tab (inView=false) and update parent filter: no background fetch.
+  const updatedMask = {
+    country: {
+      id: 'country',
+      extraFormData: { filters: [{ col: 'country', op: 'IN', val: ['US'] }] },
+    },
+  };
+  view.rerender(
+    createElement(
+      Provider,
+      { store },
+      createElement(FilterValue, {
+        ...baseProps,
+        inView: false,
+        dataMaskSelected: updatedMask as any,
+      }),
+    ),
+  );
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(filterOptionsRequestMock).toHaveBeenCalledTimes(1);
+
+  // Return to this tab (inView=true): immediately fetches with the latest parent filter.
+  view.rerender(
+    createElement(
+      Provider,
+      { store },
+      createElement(FilterValue, {
+        ...baseProps,
+        inView: true,
+        dataMaskSelected: updatedMask as any,
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(filterOptionsRequestMock).toHaveBeenCalledTimes(2),
+  );
+  expect(chartDataRequestMock).not.toHaveBeenCalled();
+});

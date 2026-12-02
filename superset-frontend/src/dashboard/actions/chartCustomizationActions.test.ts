@@ -22,7 +22,7 @@ import {
   SupersetClient,
 } from '@superset-ui/core';
 import { applyLocalChartCustomizations } from './chartCustomizationActions';
-import { SET_NATIVE_FILTERS_CONFIG_COMPLETE } from './nativeFilters';
+import { SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE } from './nativeFilters';
 import { DASHBOARD_INFO_UPDATED } from './dashboardInfo';
 
 describe('applyLocalChartCustomizations', () => {
@@ -76,14 +76,14 @@ describe('applyLocalChartCustomizations', () => {
     expect(requestSpy).not.toHaveBeenCalled();
 
     expect(dispatched).toHaveLength(2);
-    expect(dispatched[0].type).toBe(SET_NATIVE_FILTERS_CONFIG_COMPLETE);
-    expect(dispatched[0].filterChanges).toHaveLength(1);
-    expect(dispatched[0].filterChanges[0].targets[0].column.name).toBe(
+    expect(dispatched[0].type).toBe(SET_CHART_CUSTOMIZATIONS_CONFIG_COMPLETE);
+    expect(dispatched[0].customizations).toHaveLength(1);
+    expect(dispatched[0].customizations[0].targets[0].column.name).toBe(
       'shop_name',
     );
-    expect(dispatched[0].filterChanges[0].chartsInScope).toEqual([809]);
-    expect(dispatched[0].filterChanges[0].tabsInScope).toEqual(['TAB-1']);
-    expect(dispatched[0].filterChanges[0].scope).toEqual({
+    expect(dispatched[0].customizations[0].chartsInScope).toEqual([809]);
+    expect(dispatched[0].customizations[0].tabsInScope).toEqual(['TAB-1']);
+    expect(dispatched[0].customizations[0].scope).toEqual({
       rootPath: ['TAB-1'],
       excluded: [],
     });

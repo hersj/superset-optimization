@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+import threading
 import time
 from collections import OrderedDict
 from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
-from flask import g, has_request_context
+from flask import current_app, g, has_app_context, has_request_context
 from flask_jwt_extended import (
     current_user as jwt_current_user,
     verify_jwt_in_request,
@@ -37,11 +39,14 @@ from superset import db
 from superset.commands.base import BaseCommand
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.connectors.sqla.models import SqlaTable
+from superset.extensions import cache_manager
 from superset.models.dashboard import Dashboard
 from superset.utils.selected_time_ranges import (
     parse_selected_time_ranges,
     PREVIOUS_SELECTED_PERIOD,
 )
+
+logger = logging.getLogger(__name__)
 
 # The compact view carries only these physical option columns and shop_id.
 PROFIT_OPTION_COLUMNS = frozenset(
@@ -123,11 +128,20 @@ def _is_compact_profit_rls(rule: str) -> bool:
     return bool(SHOP_STAFF_RLS.fullmatch(rule) or _is_cacheable_bi_rls(rule))
 
 GENERIC_STRING_TYPE = 1
-CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS = 30
+CASCADE_FILTER_OPTIONS_L1_TTL_SECONDS = 15
+CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS = 300
+CASCADE_FILTER_OPTIONS_STALE_TTL_SECONDS = 1800
 CASCADE_FILTER_OPTIONS_CACHE_MAX_SIZE = 128
+CASCADE_FILTER_OPTIONS_SLOW_MS = 500
+CASCADE_SOURCE_META_TTL_SECONDS = 300
+_cache_lock = threading.Lock()
 _cascade_filter_options_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = (
     OrderedDict()
 )
+_cascade_source_meta_cache: dict[
+    tuple[int, str, str], tuple[float, frozenset[str] | None]
+] = {}
+_inflight_events: dict[str, threading.Event] = {}
 
 
 def quote_identifier(identifier: str) -> str:
@@ -147,29 +161,164 @@ def get_dataset_table_name(dataset: SqlaTable) -> str:
 
 
 def clear_cascade_filter_options_cache() -> None:
-    _cascade_filter_options_cache.clear()
+    with _cache_lock:
+        _cascade_filter_options_cache.clear()
+        _cascade_source_meta_cache.clear()
+        _inflight_events.clear()
+
+
+def _get_shared_cache() -> Any | None:
+    if not has_app_context():
+        return None
+    cache = getattr(cache_manager, "data_cache", None)
+    if cache is None:
+        return None
+    backend = getattr(cache, "cache", None)
+    if backend is None or type(backend).__name__ == "NullCache":
+        return None
+    return cache
+
+
+def _redis_cache_key(cache_key: str) -> str:
+    digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()
+    return f"cascade_opts:v2:{digest}"
+
+
+def _dataset_version_key(dataset_id: int) -> str:
+    return f"cascade_opts:version:{dataset_id}"
+
+
+def _get_cache_ttls() -> tuple[int, int]:
+    if has_app_context():
+        fresh = int(
+            current_app.config.get(
+                "CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS",
+                CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS,
+            )
+        )
+        stale = int(
+            current_app.config.get(
+                "CASCADE_FILTER_OPTIONS_STALE_TTL_SECONDS",
+                CASCADE_FILTER_OPTIONS_STALE_TTL_SECONDS,
+            )
+        )
+        return max(fresh, 1), max(stale, fresh)
+    return (
+        CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS,
+        CASCADE_FILTER_OPTIONS_STALE_TTL_SECONDS,
+    )
+
+
+def _get_l1_cached_options(cache_key: str, ttl: float) -> dict[str, Any] | None:
+    with _cache_lock:
+        cached = _cascade_filter_options_cache.get(cache_key)
+        if not cached:
+            return None
+
+        cached_at, result = cached
+        if time.monotonic() - cached_at > ttl:
+            _cascade_filter_options_cache.pop(cache_key, None)
+            return None
+
+        _cascade_filter_options_cache.move_to_end(cache_key)
+        return deepcopy(result)
+
+
+def _set_l1_cached_options(cache_key: str, result: dict[str, Any]) -> None:
+    with _cache_lock:
+        _cascade_filter_options_cache[cache_key] = (
+            time.monotonic(),
+            deepcopy(result),
+        )
+        _cascade_filter_options_cache.move_to_end(cache_key)
+        while (
+            len(_cascade_filter_options_cache)
+            > CASCADE_FILTER_OPTIONS_CACHE_MAX_SIZE
+        ):
+            _cascade_filter_options_cache.popitem(last=False)
 
 
 def _get_cached_options(cache_key: str) -> dict[str, Any] | None:
-    cached = _cascade_filter_options_cache.get(cache_key)
-    if not cached:
-        return None
-
-    cached_at, result = cached
-    if time.monotonic() - cached_at > CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS:
-        _cascade_filter_options_cache.pop(cache_key, None)
-        return None
-
-    _cascade_filter_options_cache.move_to_end(cache_key)
-    return deepcopy(result)
+    return _get_l1_cached_options(cache_key, CASCADE_FILTER_OPTIONS_CACHE_TTL_SECONDS)
 
 
 def _set_cached_options(cache_key: str, result: dict[str, Any]) -> None:
-    _cascade_filter_options_cache[cache_key] = (time.monotonic(), deepcopy(result))
-    _cascade_filter_options_cache.move_to_end(cache_key)
+    _set_l1_cached_options(cache_key, result)
 
-    while len(_cascade_filter_options_cache) > CASCADE_FILTER_OPTIONS_CACHE_MAX_SIZE:
-        _cascade_filter_options_cache.popitem(last=False)
+
+def _read_cache(
+    cache_key: str,
+    dataset_id: int,
+) -> tuple[dict[str, Any] | None, str, str | None]:
+    """Read L1/Redis cache with optional dataset version check and SWR status.
+
+    Returns (data_or_none, status, current_version) where status is one of:
+    'l1_hit', 'redis_hit', 'redis_stale', or 'miss'.
+    """
+    shared = _get_shared_cache()
+    if shared is None:
+        fresh_ttl, _ = _get_cache_ttls()
+        data = _get_l1_cached_options(cache_key, fresh_ttl)
+        return (data, "l1_hit", None) if data is not None else (None, "miss", None)
+
+    l1_data = _get_l1_cached_options(cache_key, CASCADE_FILTER_OPTIONS_L1_TTL_SECONDS)
+    if l1_data is not None:
+        return l1_data, "l1_hit", None
+
+    fresh_ttl, stale_ttl = _get_cache_ttls()
+    redis_key = _redis_cache_key(cache_key)
+    version_key = _dataset_version_key(dataset_id)
+    version: str | None = None
+    envelope: Any = None
+    try:
+        if hasattr(shared, "get_many"):
+            values = shared.get_many(version_key, redis_key)
+            if isinstance(values, (list, tuple)) and len(values) == 2:
+                version, envelope = values[0], values[1]
+            else:
+                version = shared.get(version_key)
+                envelope = shared.get(redis_key)
+        else:
+            version = shared.get(version_key)
+            envelope = shared.get(redis_key)
+    except Exception:
+        logger.warning("Failed reading cascade filter options from Redis", exc_info=True)
+        return None, "miss", None
+
+    version_str = str(version) if version is not None else None
+    if isinstance(envelope, dict) and "data" in envelope and "ts" in envelope:
+        if envelope.get("ver") != version_str:
+            return None, "miss", version_str
+        age = time.time() - float(envelope["ts"])
+        if age <= fresh_ttl:
+            data = deepcopy(envelope["data"])
+            _set_l1_cached_options(cache_key, data)
+            return data, "redis_hit", version_str
+        if age <= stale_ttl:
+            return deepcopy(envelope["data"]), "redis_stale", version_str
+    return None, "miss", version_str
+
+
+def _write_cache(
+    cache_key: str,
+    dataset_id: int,
+    result: dict[str, Any],
+    version: str | None = None,
+) -> None:
+    _set_l1_cached_options(cache_key, result)
+    shared = _get_shared_cache()
+    if shared is None:
+        return
+    _, stale_ttl = _get_cache_ttls()
+    redis_key = _redis_cache_key(cache_key)
+    try:
+        shared.set(
+            redis_key,
+            {"ts": time.time(), "ver": version, "data": result},
+            timeout=stale_ttl,
+        )
+    except Exception:
+        logger.warning("Failed writing cascade filter options to Redis", exc_info=True)
 
 
 class GetCascadeFilterOptionsCommand(BaseCommand):
@@ -201,6 +350,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         self._time_offsets = time_offsets
         self._limit = min(max(limit, 1), 5000)
         self._filter_metadata: dict[str, Any] | None = None
+        self._last_used_compact_source = False
 
     def validate(self) -> None:
         metadata = self._get_filter_metadata()
@@ -292,36 +442,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
     #   规则均不得扩大可见范围。
     # - 验证方式：级联筛选单测覆盖 RLS 与缓存隔离。
     #   部署后以受限角色实际请求复核。
-    def run(self) -> dict[str, dict[str, Any]]:
-        self.validate()
-        self._activate_request_identity()
-        since, until = self._resolve_time_range()
-        dataset = self._get_dataset()
-        rls_filters = list(dataset.get_sqla_row_level_filters())
-        cache_key = self._get_cache_key()
-        if not rls_filters:
-            cached_result = _get_cached_options(cache_key)
-            if cached_result is not None:
-                return cached_result
-
-        result: dict[str, dict[str, Any]] = {}
-        cacheable_rls = False
-        with dataset.database.get_sqla_engine(
-            catalog=dataset.catalog,
-            schema=dataset.schema,
-        ) as engine:
-            rls_clauses = self._compile_rls_clauses(rls_filters, engine.dialect)
-            if rls_clauses and all(_is_cacheable_bi_rls(rule) for rule in rls_clauses):
-                cacheable_rls = True
-                cache_key = self._get_cache_key(rls_clauses)
-                cached_result = _get_cached_options(cache_key)
-                if cached_result is not None:
-                    return cached_result
-            statement, params = self._build_statement(
-                dataset, since, until, rls_clauses, engine=engine,
-            )
-            rows = engine.execute(statement, params).mappings().all()
-
+    def _format_rows(self, rows: list[Any]) -> dict[str, dict[str, Any]]:
         result = {
             column: {
                 "colnames": [column],
@@ -338,9 +459,214 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             result[column]["data"].append({column: row["__value"]})
         for column_result in result.values():
             column_result["rowcount"] = len(column_result["data"])
+        return result
 
-        if not rls_filters or cacheable_rls:
-            _set_cached_options(cache_key, result)
+    def _schedule_swr_refresh(
+        self,
+        cache_key: str,
+        since: datetime | None,
+        until: datetime | None,
+        rls_clauses: list[str],
+        version: str | None,
+    ) -> None:
+        shared = _get_shared_cache()
+        if shared is None or not has_app_context():
+            return
+        lock_key = f"{_redis_cache_key(cache_key)}:refresh"
+        try:
+            if hasattr(shared, "add") and not shared.add(lock_key, "1", timeout=30):
+                return
+        except Exception:
+            return
+
+        app = current_app._get_current_object()
+        # Capture only immutable scalars + pre-compiled constant RLS strings
+        # so the background thread never touches request context or ORM objects.
+        refresh_command = GetCascadeFilterOptionsCommand(
+            dashboard_id=self._dashboard_id,
+            dataset_id=self._dataset_id,
+            columns=list(self._columns),
+            applied_filters=deepcopy(self._applied_filters),
+            time_range=self._time_range,
+            limit=self._limit,
+            time_ranges=list(self._time_ranges) if self._time_ranges is not None else None,
+            time_column=self._time_column,
+            filter_operators=dict(self._filter_operators),
+            search=dict(self._search) if self._search else None,
+            comparison_time_ranges=(
+                list(self._comparison_time_ranges)
+                if self._comparison_time_ranges is not None
+                else None
+            ),
+            time_offsets=list(self._time_offsets) if self._time_offsets is not None else None,
+        )
+        compiled_rls = list(rls_clauses)
+
+        def _worker() -> None:
+            try:
+                with app.app_context():
+                    dataset = refresh_command._get_dataset()
+                    with dataset.database.get_sqla_engine(
+                        catalog=dataset.catalog,
+                        schema=dataset.schema,
+                    ) as engine:
+                        statement, params = refresh_command._build_statement(
+                            dataset, since, until, compiled_rls, engine=engine
+                        )
+                        rows = engine.execute(statement, params).mappings().all()
+                    fresh_result = refresh_command._format_rows(rows)
+                    _write_cache(cache_key, refresh_command._dataset_id, fresh_result, version)
+            except Exception:
+                logger.warning(
+                    "Background SWR refresh failed for cascade_filter_options "
+                    "dashboard_id=%s dataset_id=%s",
+                    refresh_command._dashboard_id,
+                    refresh_command._dataset_id,
+                    exc_info=True,
+                )
+            finally:
+                try:
+                    shared.delete(lock_key)
+                except Exception:
+                    pass
+                with app.app_context():
+                    db.session.remove()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _log_if_slow(
+        self,
+        started_at: float,
+        cache_status: str,
+    ) -> None:
+        duration_ms = (time.perf_counter() - started_at) * 1000.0
+        if duration_ms >= CASCADE_FILTER_OPTIONS_SLOW_MS:
+            logger.warning(
+                "Slow cascade_filter_options: dashboard_id=%s dataset_id=%s "
+                "columns=%s duration_ms=%.1f cache=%s compact=%s search=%s",
+                self._dashboard_id,
+                self._dataset_id,
+                self._columns,
+                duration_ms,
+                cache_status,
+                self._last_used_compact_source,
+                bool(self._search),
+            )
+
+    def _run_with_singleflight(
+        self,
+        cache_key: str,
+        dataset_id: int,
+        version: str | None,
+        loader: Any,
+    ) -> tuple[dict[str, dict[str, Any]], str]:
+        wait_event: threading.Event | None = None
+        own_event: threading.Event | None = None
+        with _cache_lock:
+            existing = _inflight_events.get(cache_key)
+            if existing is not None:
+                wait_event = existing
+            else:
+                own_event = threading.Event()
+                _inflight_events[cache_key] = own_event
+
+        if wait_event is not None:
+            wait_event.wait(timeout=15.0)
+            cached, status, _ = _read_cache(cache_key, dataset_id)
+            if cached is not None:
+                return cached, f"singleflight_{status}"
+            result = loader()
+            _write_cache(cache_key, dataset_id, result, version)
+            return result, "miss"
+
+        try:
+            result = loader()
+            _write_cache(cache_key, dataset_id, result, version)
+            return result, "miss"
+        finally:
+            with _cache_lock:
+                if _inflight_events.get(cache_key) is own_event:
+                    _inflight_events.pop(cache_key, None)
+            if own_event is not None:
+                own_event.set()
+
+    def run(self) -> dict[str, dict[str, Any]]:
+        started_at = time.perf_counter()
+        self._last_used_compact_source = False
+        self.validate()
+        self._activate_request_identity()
+        since, until = self._resolve_time_range()
+        dataset = self._get_dataset()
+        rls_filters = list(dataset.get_sqla_row_level_filters())
+        cache_key = self._get_cache_key()
+        cache_version: str | None = None
+        if not rls_filters:
+            cached_result, cache_status, cache_version = _read_cache(
+                cache_key, self._dataset_id
+            )
+            if cached_result is not None:
+                if cache_status == "redis_stale":
+                    self._schedule_swr_refresh(
+                        cache_key, since, until, [], cache_version
+                    )
+                self._log_if_slow(started_at, cache_status)
+                return cached_result
+
+            def _load_no_rls() -> dict[str, dict[str, Any]]:
+                with dataset.database.get_sqla_engine(
+                    catalog=dataset.catalog,
+                    schema=dataset.schema,
+                ) as engine:
+                    statement, params = self._build_statement(
+                        dataset, since, until, [], engine=engine
+                    )
+                    rows = engine.execute(statement, params).mappings().all()
+                return self._format_rows(rows)
+
+            result, final_status = self._run_with_singleflight(
+                cache_key, self._dataset_id, cache_version, _load_no_rls
+            )
+            self._log_if_slow(started_at, final_status)
+            return result
+
+        with dataset.database.get_sqla_engine(
+            catalog=dataset.catalog,
+            schema=dataset.schema,
+        ) as engine:
+            rls_clauses = self._compile_rls_clauses(rls_filters, engine.dialect)
+            if rls_clauses and all(_is_cacheable_bi_rls(rule) for rule in rls_clauses):
+                cache_key = self._get_cache_key(rls_clauses)
+                cached_result, cache_status, cache_version = _read_cache(
+                    cache_key, self._dataset_id
+                )
+                if cached_result is not None:
+                    if cache_status == "redis_stale":
+                        self._schedule_swr_refresh(
+                            cache_key, since, until, rls_clauses, cache_version
+                        )
+                    self._log_if_slow(started_at, cache_status)
+                    return cached_result
+
+                def _load_cacheable_rls() -> dict[str, dict[str, Any]]:
+                    statement, params = self._build_statement(
+                        dataset, since, until, rls_clauses, engine=engine
+                    )
+                    rows = engine.execute(statement, params).mappings().all()
+                    return self._format_rows(rows)
+
+                result, final_status = self._run_with_singleflight(
+                    cache_key, self._dataset_id, cache_version, _load_cacheable_rls
+                )
+                self._log_if_slow(started_at, final_status)
+                return result
+
+            statement, params = self._build_statement(
+                dataset, since, until, rls_clauses, engine=engine
+            )
+            rows = engine.execute(statement, params).mappings().all()
+
+        result = self._format_rows(rows)
+        self._log_if_slow(started_at, "bypass_rls")
         return result
 
     def _get_cache_key(self, rls_clauses: list[str] | None = None) -> str:
@@ -489,6 +815,75 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             "time_columns": time_columns,
         }
 
+    def _get_compact_source_config(self, dataset: SqlaTable) -> dict[str, Any] | None:
+        raw_extra = getattr(dataset, "extra", None)
+        if isinstance(raw_extra, str) and raw_extra.strip():
+            try:
+                raw_extra = json.loads(raw_extra)
+            except (TypeError, ValueError):
+                raw_extra = None
+        if isinstance(raw_extra, dict):
+            cfg = raw_extra.get("cascade_source")
+            if isinstance(cfg, dict) and isinstance(cfg.get("table"), str) and cfg["table"].strip():
+                return {
+                    "table": cfg["table"].strip(),
+                    "date_mode": cfg.get("date_mode") or "column",
+                    "time_column": cfg.get("time_column") or getattr(dataset, "main_dttm_col", None),
+                }
+        if (
+            self._dataset_id == 184
+            and dataset.table_name == "profit_dws_daily_v3_usd"
+            and dataset.schema == "public"
+        ):
+            return {
+                "table": "public.profit_v3_cascade_source",
+                "date_mode": "active_days_daterange",
+                "time_column": "biz_day",
+            }
+        return None
+
+    @staticmethod
+    def _resolve_compact_source_columns(
+        engine: Engine,
+        dataset: SqlaTable,
+        source_rel: str,
+        base_rel: str,
+    ) -> frozenset[str] | None:
+        db_id = getattr(dataset, "database_id", None)
+        cache_key = (db_id, source_rel, base_rel) if isinstance(db_id, int) else None
+        if cache_key is not None:
+            with _cache_lock:
+                cached = _cascade_source_meta_cache.get(cache_key)
+                if cached and time.monotonic() - cached[0] <= CASCADE_SOURCE_META_TTL_SECONDS:
+                    return cached[1]
+
+        raw = engine.execute(
+            text(
+                "SELECT CASE "
+                "WHEN has_table_privilege(to_regclass(:source_rel), 'SELECT') "
+                "AND NOT row_security_active(:base_rel) "
+                "THEN COALESCE(("
+                "SELECT string_agg(attname::text, ',') "
+                "FROM pg_attribute "
+                "WHERE attrelid = to_regclass(:source_rel) "
+                "AND attnum > 0 AND NOT attisdropped"
+                "), '') "
+                "ELSE NULL END"
+            ),
+            {"source_rel": source_rel, "base_rel": base_rel},
+        ).scalar()
+        if raw is True:
+            columns: frozenset[str] | None = PROFIT_OPTION_COLUMNS
+        elif isinstance(raw, str) and raw:
+            columns = frozenset(col for col in raw.split(",") if col)
+        else:
+            columns = None
+
+        if cache_key is not None:
+            with _cache_lock:
+                _cascade_source_meta_cache[cache_key] = (time.monotonic(), columns)
+        return columns
+
     def _build_statement(  # noqa: C901
         self,
         dataset: SqlaTable,
@@ -498,6 +893,7 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
         *,
         engine: Engine | None = None,
     ) -> tuple[Any, dict[str, Any]]:
+        self._last_used_compact_source = False
         table_name = get_dataset_table_name(dataset)
         params: dict[str, Any] = {}
         bindparams = []
@@ -556,77 +952,97 @@ class GetCascadeFilterOptionsCommand(BaseCommand):
             source_filters.append(f"{time_expression} < :until")
             params["until"] = until
 
-        # The profit relation is wide. Reuse a narrow, permission-filtered scan
-        # across its option groups; single-column searches keep predicate pushdown.
-        source_cte = ""
-        if (
-            dataset.table_name == "profit_dws_daily_v3_usd"
-            and dataset.schema == "public"
-            and len(self._columns) > 1
-        ):
-            scope_columns = set(self._columns)
-            scope_columns.update(
-                parent
-                for column in self._columns
-                for parent in metadata["parent_columns_by_column"].get(column, [])
-                if self._applied_filters.get(parent)
+        scope_columns = set(self._columns)
+        scope_columns.update(
+            parent
+            for column in self._columns
+            for parent in metadata["parent_columns_by_column"].get(column, [])
+            if self._applied_filters.get(parent)
+        )
+        physical_only = scope_columns.isdisjoint(calculated_columns)
+
+        # Resolve optional compact/pre-aggregated option source (metadata-driven or
+        # built-in profit_v3_cascade_source) for both multi-column batches and
+        # single-column searches.
+        compact_cfg = self._get_compact_source_config(dataset) if physical_only else None
+        if compact_cfg is not None and engine is not None:
+            date_mode = compact_cfg["date_mode"]
+            source_rel = compact_cfg["table"]
+            base_rel = (
+                f"{dataset.schema}.{dataset.table_name}"
+                if dataset.schema
+                else dataset.table_name
             )
-            # Calculated columns may reference qualified fields in the original relation.
-            if scope_columns.isdisjoint(calculated_columns):
-                selected = ranges
-                if selected is None and since is not None and until is not None:
-                    selected = [(since, until)]
-                if (
-                    self._dataset_id == 184
-                    and engine is not None
-                    and selected
-                    and time_expression == '"biz_day"'
-                    and scope_columns <= PROFIT_OPTION_COLUMNS
-                    and all(_is_compact_profit_rls(rule) for rule in rls_clauses)
+            rls_allowed = all(_is_compact_profit_rls(rule) for rule in rls_clauses)
+            selected = ranges
+            if selected is None and since is not None and until is not None:
+                selected = [(since, until)]
+            date_ok = True
+            if date_mode == "active_days_daterange":
+                cfg_time_col = compact_cfg.get("time_column")
+                date_ok = bool(
+                    selected
+                    and cfg_time_col
+                    and time_expression == quote_identifier(cfg_time_col)
                     and all(
                         value.tzinfo is None and value.time() == datetime.min.time()
                         for interval in selected
                         for value in interval
                     )
                     and all(left < right for left, right in selected)
-                    and engine.execute(
-                        text(
-                            "SELECT has_table_privilege(to_regclass("
-                            "'public.profit_v3_cascade_source'), 'SELECT') "
-                            "AND NOT row_security_active('public.profit_dws_daily_v3_usd')"
-                        )
-                    ).scalar()
-                    is True
-                ):
-                    table_name = '"public"."profit_v3_cascade_source"'
-                    day_ranges = []
-                    for index, _ in enumerate(selected):
-                        start = (
-                            f":range_{index}_since" if ranges is not None else ":since"
-                        )
-                        end = (
-                            f":range_{index}_until" if ranges is not None else ":until"
-                        )
-                        day_ranges.append(
-                            f"active_days && daterange(CAST({start} AS date), CAST({end} AS date), '[)')"
-                        )
-                    params["first_month"] = (
-                        min(a for a, _ in selected).date().replace(day=1)
-                    )
-                    params["end_date"] = max(b for _, b in selected).date()
-                    source_filters = [
-                        *rls_clauses,
-                        "month_start >= :first_month AND month_start < :end_date",
-                        "(" + " OR ".join(day_ranges) + ")",
-                    ]
-                projection = ", ".join(map(quote_identifier, sorted(scope_columns)))
-                where = " AND ".join(source_filters) or "TRUE"
-                source_cte = (
-                    f"WITH cascade_source AS MATERIALIZED "
-                    f"(SELECT {projection} FROM {table_name} WHERE {where})"
                 )
-                table_name = "cascade_source"
-                source_filters = []
+            is_real_db = isinstance(getattr(dataset, "database_id", None), int)
+            static_cols_ok = is_real_db or (
+                date_mode != "active_days_daterange"
+                or scope_columns <= PROFIT_OPTION_COLUMNS
+            )
+            if rls_allowed and date_ok and static_cols_ok:
+                available_cols = self._resolve_compact_source_columns(
+                    engine, dataset, source_rel, base_rel
+                )
+                if available_cols is not None and scope_columns <= available_cols:
+                    table_name = quote_table_name(source_rel)
+                    self._last_used_compact_source = True
+                    if date_mode == "active_days_daterange" and selected:
+                        day_ranges = []
+                        for index, _ in enumerate(selected):
+                            start = (
+                                f":range_{index}_since"
+                                if ranges is not None
+                                else ":since"
+                            )
+                            end = (
+                                f":range_{index}_until"
+                                if ranges is not None
+                                else ":until"
+                            )
+                            day_ranges.append(
+                                f"active_days && daterange(CAST({start} AS date), CAST({end} AS date), '[)')"
+                            )
+                        params["first_month"] = (
+                            min(a for a, _ in selected).date().replace(day=1)
+                        )
+                        params["end_date"] = max(b for _, b in selected).date()
+                        source_filters = [
+                            *rls_clauses,
+                            "month_start >= :first_month AND month_start < :end_date",
+                            "(" + " OR ".join(day_ranges) + ")",
+                        ]
+
+        # Default-fast single scan for ALL multi-column datasets (tables & views):
+        # scan and filter the underlying relation once, projecting only required columns.
+        source_cte = ""
+        if len(self._columns) > 1 and physical_only:
+            projection = ", ".join(map(quote_identifier, sorted(scope_columns)))
+            where = " AND ".join(source_filters) or "TRUE"
+            dialect_name = getattr(getattr(engine, "dialect", None), "name", "postgresql")
+            materialized = "MATERIALIZED " if dialect_name == "postgresql" else ""
+            source_cte = (
+                f"WITH cascade_source AS {materialized}"
+                f"(SELECT {projection} FROM {table_name} WHERE {where})"
+            )
+            table_name = "cascade_source"
+            source_filters = []
 
         subqueries = []
         for column_index, column in enumerate(self._columns):

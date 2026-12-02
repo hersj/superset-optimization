@@ -68,6 +68,7 @@ import { useFilterDependencies, useTransitiveParentIds } from './state';
 import { useFilterOutlined } from '../useFilterOutlined';
 import {
   getCascadeFilterOptions,
+  getCascadeFilterOptionsKey,
   getCascadeComparisonContext,
   isCascadeFilter,
 } from './cascadeFilterOptions';
@@ -317,6 +318,7 @@ const FilterValue: FC<FilterValueProps> = ({
   const requestIdRef = useRef(0);
   const searchControllerRef = useRef<AbortController>();
   const comparisonContextRef = useRef('{}');
+  const lastCascadeRequestKeyRef = useRef('');
   const dashboardIdRef = useRef(dashboardId);
   const dispatch = useDispatch();
   useEffect(
@@ -347,6 +349,7 @@ const FilterValue: FC<FilterValueProps> = ({
 
   useEffect(() => {
     requestIdRef.current += 1;
+    lastCascadeRequestKeyRef.current = '';
     setIsRefreshing(false);
     setIsLoading(hasDataSource);
     setHasLoadedOptions(!hasDataSource);
@@ -383,6 +386,7 @@ const FilterValue: FC<FilterValueProps> = ({
       searchControllerRef.current?.abort();
       // A valid restore must reload even when its query matches the last success.
       comparisonContextRef.current = '';
+      lastCascadeRequestKeyRef.current = '';
       // Blocking a dependency also invalidates requests already in flight.
       requestIdRef.current += 1;
       setFormData(newFormData);
@@ -408,6 +412,7 @@ const FilterValue: FC<FilterValueProps> = ({
       );
     } catch (comparisonError) {
       comparisonContextRef.current = '';
+      lastCascadeRequestKeyRef.current = '';
       requestIdRef.current += 1;
       setError(
         getNativeFilterDependencyError(
@@ -471,23 +476,32 @@ const FilterValue: FC<FilterValueProps> = ({
       !isEqualWith(formData, newFormData, customizer) ||
       comparisonContextRef.current !== comparisonKey;
     const ownStateChanged = !isEqual(ownState, filterOwnState);
-    const isContainsSearch =
-      newFormData.allowFuzzyMatch !== false &&
-      filter.dataMask?.filterState?.matchMode === 'contains';
-    const isBatchableFilter =
-      (!filterOwnState.search || isContainsSearch || hasComparisonContext) &&
-      isCascadeFilter(
-        dashboardId,
-        datasetId,
-        filterType,
-        groupby,
-        nativeFilters,
-      );
+    const normalizedSearch =
+      typeof filterOwnState.search === 'string' && filterOwnState.search.trim()
+        ? filterOwnState.search
+        : undefined;
+    // Route all filter_select loads and searches through the single cascade path.
+    const isBatchableFilter = isCascadeFilter(
+      dashboardId,
+      datasetId,
+      filterType,
+      groupby,
+      nativeFilters,
+    );
     const defaultToFirstItem = Boolean(
       newFormData.defaultToFirstItem &&
       filter.dataMask?.filterState?.value === undefined &&
       !clearAllTrigger,
     );
+    // Defer refreshes for hidden (inactive-tab / collapsed) select filters until visible again.
+    if (
+      filterType === 'filter_select' &&
+      !inView &&
+      !defaultToFirstItem &&
+      !shouldRefresh
+    ) {
+      return;
+    }
     const shouldLoadOptions = shouldLoadFilterOptions({
       defaultToFirstItem,
       hasLoadedOptions,
@@ -505,6 +519,50 @@ const FilterValue: FC<FilterValueProps> = ({
       }
       setIsLoading(false);
       return;
+    }
+    let nextCascadeKey = '';
+    if (isBatchableFilter && hasDataSource) {
+      try {
+        nextCascadeKey = getCascadeFilterOptionsKey(
+          dashboardId,
+          datasetId as number,
+          nativeFilters,
+          dataMaskSelected,
+          chartDatasetIds,
+          {
+            childFilterId: id,
+            comparisonEnabled,
+            initializedFilters,
+            chartIds,
+            chartLayoutItems,
+            ...(normalizedSearch
+              ? {
+                  search: {
+                    column: groupby as string,
+                    value: normalizedSearch,
+                  },
+                }
+              : {}),
+          },
+        );
+      } catch {
+        nextCascadeKey = '';
+      }
+      if (
+        !shouldRefresh &&
+        hasLoadedOptions &&
+        !error &&
+        nextCascadeKey &&
+        nextCascadeKey === lastCascadeRequestKeyRef.current
+      ) {
+        if (formDataChanged) {
+          setFormData(newFormData);
+        }
+        if (ownStateChanged) {
+          setOwnState(filterOwnState);
+        }
+        return;
+      }
     }
     if (
       shouldStartFilterOptionsRequest({
@@ -529,7 +587,7 @@ const FilterValue: FC<FilterValueProps> = ({
       const requestId = requestIdRef.current + 1;
       requestIdRef.current = requestId;
       searchControllerRef.current?.abort();
-      const searchController = filterOwnState.search
+      const searchController = normalizedSearch
         ? new AbortController()
         : undefined;
       searchControllerRef.current = searchController;
@@ -615,6 +673,7 @@ const FilterValue: FC<FilterValueProps> = ({
           });
 
       if (isBatchableFilter) {
+        lastCascadeRequestKeyRef.current = nextCascadeKey;
         getCascadeFilterOptions(
           dashboardId,
           datasetId as number,
@@ -628,12 +687,11 @@ const FilterValue: FC<FilterValueProps> = ({
             initializedFilters,
             chartIds,
             chartLayoutItems,
-            ...((isContainsSearch || hasComparisonContext) &&
-            filterOwnState.search
+            ...(normalizedSearch
               ? {
                   search: {
                     column: groupby as string,
-                    value: filterOwnState.search,
+                    value: normalizedSearch,
                   },
                 }
               : {}),
@@ -645,6 +703,7 @@ const FilterValue: FC<FilterValueProps> = ({
             }
             const columnResult = result[groupby as string];
             if (!columnResult) {
+              lastCascadeRequestKeyRef.current = '';
               if (hasComparisonContext)
                 throw new Error(
                   'Comparison filter options response is incomplete',
@@ -660,6 +719,7 @@ const FilterValue: FC<FilterValueProps> = ({
             if (!isCurrentRequest()) {
               return undefined;
             }
+            lastCascadeRequestKeyRef.current = '';
             if (
               error instanceof NativeFilterDependencyError ||
               hasComparisonContext
@@ -680,6 +740,7 @@ const FilterValue: FC<FilterValueProps> = ({
       }
     }
   }, [
+    inView,
     inViewFirstTime,
     dashboardId,
     dependencies,

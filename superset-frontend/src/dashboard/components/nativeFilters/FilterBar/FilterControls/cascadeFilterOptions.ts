@@ -452,6 +452,26 @@ export const getSellerfoxCascadeFilterOptions = async (
   return request;
 };
 
+export const getCascadeFilterOptionsKey = (
+  dashboardId: number,
+  datasetId: number,
+  nativeFilters: NativeFiltersById,
+  dataMaskSelected?: DataMaskStateWithId,
+  chartDatasetIds?: ChartDatasetIdsByChart,
+  options?: CascadeFilterOptions,
+) =>
+  JSON.stringify({
+    dashboardId,
+    ...getPayload(
+      dashboardId,
+      datasetId,
+      nativeFilters,
+      dataMaskSelected,
+      chartDatasetIds,
+      options,
+    ),
+  });
+
 export const getCascadeFilterOptions = async (
   dashboardId: number,
   datasetId: number,
