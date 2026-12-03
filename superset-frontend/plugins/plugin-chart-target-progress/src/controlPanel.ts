@@ -25,7 +25,7 @@ const config: ControlPanelConfig = {
               ...sharedControls.groupby,
               label: '分组维度（可选）',
               description:
-                '留空显示单张汇总进度轨道卡；选择维度（如项目部、店铺）自动渲染多卡网格',
+                '留空显示单张汇总进度卡；选择维度（如项目部、店铺）自动拆分对比',
               multi: true,
               validators: [],
             },
@@ -37,7 +37,7 @@ const config: ControlPanelConfig = {
             config: {
               ...sharedControls.metric,
               label: '实际值指标',
-              description: '当前实际完成值（主数字与进度条位置）',
+              description: '当前实际完成值',
             },
           },
         ],
@@ -64,7 +64,7 @@ const config: ControlPanelConfig = {
             name: 'badge_metric',
             config: optionalMetric(
               '右上角徽章指标（可选）',
-              '例如同比变化率或差额；留空时可自动显示档位状态徽章',
+              '留空时可自动显示档位状态徽章',
             ),
           },
         ],
@@ -72,18 +72,79 @@ const config: ControlPanelConfig = {
       ],
     },
     {
-      label: '卡片样式与三档配置',
+      label: '样式与布局',
       expanded: true,
       controlSetRows: [
+        [
+          {
+            name: 'display_mode',
+            config: {
+              type: 'SelectControl',
+              label: '分组展示形态',
+              default: 'list',
+              clearable: false,
+              renderTrigger: true,
+              choices: [
+                ['list', '紧凑轨道行'],
+                ['cards', '卡片网格'],
+              ],
+            },
+          },
+        ],
+        [
+          {
+            name: 'scale_mode',
+            config: {
+              type: 'SelectControl',
+              label: '轨道刻度比例',
+              default: 'smart',
+              clearable: false,
+              renderTrigger: true,
+              choices: [
+                ['smart', '智能分段（防三档重叠）'],
+                ['linear', '严格线性'],
+              ],
+            },
+          },
+        ],
+        [
+          {
+            name: 'default_visible_count',
+            config: {
+              type: 'SelectControl',
+              label: '未筛选时默认展示条数',
+              default: '5',
+              clearable: false,
+              renderTrigger: true,
+              choices: [
+                ['0', '全部展示'],
+                ['3', '前 3 项（可展开）'],
+                ['5', '前 5 项（可展开）'],
+                ['6', '前 6 项（可展开）'],
+                ['10', '前 10 项（可展开）'],
+              ],
+            },
+          },
+        ],
         [
           {
             name: 'card_title',
             config: {
               type: 'TextControl',
-              label: '卡片标题（单卡模式）',
+              label: '卡内标题（单卡模式）',
               default: '',
               renderTrigger: true,
-              description: '留空时自动使用实际值指标名称',
+            },
+          },
+        ],
+        [
+          {
+            name: 'hide_single_title',
+            config: {
+              type: 'CheckboxControl',
+              label: '单卡隐藏卡内标题（复用看板标题）',
+              default: false,
+              renderTrigger: true,
             },
           },
         ],
@@ -95,7 +156,6 @@ const config: ControlPanelConfig = {
               label: '数值单位后缀',
               default: '',
               renderTrigger: true,
-              description: '显示在主数值右侧，如 万美元、元、件',
             },
           },
         ],
@@ -120,7 +180,6 @@ const config: ControlPanelConfig = {
               label: '徽章前缀文字',
               default: '',
               renderTrigger: true,
-              description: '例如：毛利同比 、较达标 ',
             },
           },
         ],
@@ -145,7 +204,6 @@ const config: ControlPanelConfig = {
               label: '自动显示档位状态徽章',
               default: true,
               renderTrigger: true,
-              description: '未配置徽章指标时，右上角自动显示超挑战/已达标/达底线/未达底线',
             },
           },
         ],
@@ -183,7 +241,7 @@ const config: ControlPanelConfig = {
             name: 'cards_per_row',
             config: {
               type: 'SelectControl',
-              label: '分组模式每行卡片数',
+              label: '卡片网格每行列数',
               default: '3',
               clearable: false,
               renderTrigger: true,
@@ -202,15 +260,16 @@ const config: ControlPanelConfig = {
             name: 'sort_by',
             config: {
               type: 'SelectControl',
-              label: '分组卡片排序',
+              label: '分组排序',
               default: 'target_desc',
               clearable: false,
               renderTrigger: true,
               choices: [
                 ['target_desc', '按达标目标降序'],
                 ['actual_desc', '按实际值降序'],
-                ['rate_desc', '按达标达成率降序'],
-                ['label_asc', '按维度名称升序'],
+                ['rate_desc', '按达成率降序'],
+                ['rate_asc', '按达成率升序'],
+                ['label_asc', '按名称升序'],
               ],
             },
           },

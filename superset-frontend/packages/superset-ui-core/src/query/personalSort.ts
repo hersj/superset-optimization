@@ -54,7 +54,12 @@ export const getPersonalSortMetricId = (metric: QueryFormMetric): string =>
 export function getPersonalSortOptions(
   formData: QueryFormData,
 ): PersonalSortOption[] {
-  if (['big_number', 'big_number_total'].includes(formData.viz_type)) return [];
+  if (
+    ['big_number', 'big_number_total', 'target_progress_card'].includes(
+      formData.viz_type,
+    )
+  )
+    return [];
   const mixed = formData.viz_type === 'mixed_timeseries';
   const options: PersonalSortOption[] = [];
   const addMetrics = (values: QueryFormMetric[], query?: 'A' | 'B') => {

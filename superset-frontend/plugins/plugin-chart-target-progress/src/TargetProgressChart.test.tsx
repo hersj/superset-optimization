@@ -1,83 +1,150 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
 import TargetProgressChart from './TargetProgressChart';
-import transformProps from './transformProps';
+import { TargetProgressCardItem } from './types';
+
+function makeCard(idx: number, title: string): TargetProgressCardItem {
+  return {
+    id: `${title}-${idx}`,
+    rawGroupValue: title,
+    title,
+    actualValue: 100 + idx * 10,
+    formattedActual: `${100 + idx * 10}.0`,
+    unitSuffix: '万美元',
+    actualPct: 68,
+    progressColor: '#94A9B8',
+    tierStatus: 'baseline',
+    tierLabel: '达底线',
+    badgeText: '达底线',
+    badgeTone: 'warning',
+    gapTargetText: '-5.0 万美元',
+    tiers: [
+      {
+        key: 'baseline',
+        label: '底线',
+        value: 90,
+        formattedValue: '90.0',
+        positionPct: 56,
+        progressText: '111.1%',
+        color: '#B6C3CE',
+        textColor: '#8FA3B3',
+      },
+      {
+        key: 'target',
+        label: '达标',
+        value: 110,
+        formattedValue: '110.0',
+        positionPct: 73,
+        progressText: '90.9%',
+        color: '#1E7A8C',
+        textColor: '#1E7A8C',
+      },
+      {
+        key: 'challenge',
+        label: '挑战',
+        value: 130,
+        formattedValue: '130.0',
+        positionPct: 90,
+        progressText: '76.9%',
+        color: '#C89B4F',
+        textColor: '#C89B4F',
+      },
+    ],
+  };
+}
 
 describe('TargetProgressChart component', () => {
-  it('renders single card with track knob, 3 tier ticks, and formatted values', () => {
-    const props = transformProps({
-      width: 440,
-      height: 190,
-      hooks: {},
-      filterState: {},
-      formData: {
-        card_title: '财年累计毛利率',
-        value_format: '.2%',
-        badge_prefix: '毛利同比 ',
-        badge_format: '+,.1%',
-        actual_metric: 'margin',
-        baseline_metric: 'm_base',
-        target_metric: 'm_target',
-        challenge_metric: 'm_chal',
-        badge_metric: 'yoy',
-      },
-      queriesData: [
-        {
-          data: [
-            {
-              margin: 0.0685,
-              m_base: 0.08,
-              m_target: 0.1,
-              m_chal: 0.12,
-              yoy: -0.2,
-            },
-          ],
-        },
-      ],
-    } as any);
-
-    render(<TargetProgressChart {...props} />);
-    expect(screen.getByText('财年累计毛利率')).toBeTruthy();
-    expect(screen.getByTestId('tp-actual-single').textContent).toBe('6.85%');
-    expect(screen.getByTestId('tp-badge-single').textContent).toBe(
-      '毛利同比 -20.0%',
+  it('renders single card without redundant title when hideSingleTitle is true', () => {
+    render(
+      <TargetProgressChart
+        width={400}
+        height={220}
+        isGrouped={false}
+        displayMode="cards"
+        cardsPerRow={1}
+        hideSingleTitle
+        defaultVisibleCount={0}
+        hasExternalFilter={false}
+        groupbyColumn={null}
+        emitCrossFilters={false}
+        selectedValues={[]}
+        cards={[makeCard(0, '月度配送销售额')]}
+      />,
     );
-    expect(screen.getByTestId('tp-knob-single')).toBeTruthy();
-    expect(screen.getByTestId('tp-tick-single-baseline')).toBeTruthy();
-    expect(screen.getByTestId('tp-tick-single-target')).toBeTruthy();
-    expect(screen.getByTestId('tp-tick-single-challenge')).toBeTruthy();
-    expect(screen.getByText('85.6%')).toBeTruthy();
-    expect(screen.getByText('68.5%')).toBeTruthy();
-    expect(screen.getByText('57.1%')).toBeTruthy();
+
+    expect(screen.queryByText('月度配送销售额')).toBeNull();
+    expect(screen.getByTestId('tp-actual-月度配送销售额-0')).toHaveTextContent(
+      '100.0',
+    );
+    expect(screen.getByTestId('tp-badge-月度配送销售额-0')).toHaveTextContent(
+      '达底线',
+    );
   });
 
-  it('renders grouped card grid for multiple departments', () => {
-    const props = transformProps({
-      width: 1100,
-      height: 600,
-      hooks: {},
-      filterState: {},
-      formData: {
-        groupby: ['department_label'],
-        actual_metric: 'actual',
-        target_metric: 'target',
-        cards_per_row: '3',
-        show_summary_card: true,
-      },
-      queriesData: [
-        {
-          data: [
-            { department_label: '极简部', actual: 310, target: 290 },
-            { department_label: '台1部', actual: 180, target: 200 },
-          ],
-        },
-      ],
-    } as any);
+  it('caps compact track list at defaultVisibleCount when unfiltered and expands on click', () => {
+    const cards = ['香薰部', '极简部', '落1部', '台1部', '大EU部', 'BABY部', '壁LED部'].map(
+      (name, idx) => makeCard(idx, name),
+    );
+    const setDataMask = jest.fn();
 
-    render(<TargetProgressChart {...props} />);
-    expect(screen.getByTestId('tp-card-grid')).toBeTruthy();
-    expect(screen.getByText('合计（同口径）')).toBeTruthy();
-    expect(screen.getByText('极简部')).toBeTruthy();
-    expect(screen.getByText('台1部')).toBeTruthy();
+    render(
+      <TargetProgressChart
+        width={960}
+        height={420}
+        isGrouped
+        displayMode="list"
+        cardsPerRow={3}
+        hideSingleTitle={false}
+        defaultVisibleCount={5}
+        hasExternalFilter={false}
+        groupbyColumn="department_label"
+        emitCrossFilters
+        selectedValues={[]}
+        setDataMask={setDataMask}
+        cards={cards}
+      />,
+    );
+
+    expect(screen.getByTestId('tp-track-list')).toBeInTheDocument();
+    expect(screen.getByText('香薰部')).toBeInTheDocument();
+    expect(screen.queryByText('BABY部')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('tp-expand-toggle'));
+    expect(screen.getByText('BABY部')).toBeInTheDocument();
+
+    // Clicking a row emits native Superset cross-filter
+    fireEvent.click(screen.getByTestId('tp-row-香薰部-0'));
+    expect(setDataMask).toHaveBeenCalledWith({
+      extraFormData: {
+        filters: [{ col: 'department_label', op: 'IN', val: ['香薰部'] }],
+      },
+      filterState: { value: ['香薰部'] },
+    });
+  });
+
+  it('shows all filtered rows directly when external filter is active', () => {
+    const cards = ['香薰部', '极简部'].map((name, idx) => makeCard(idx, name));
+    render(
+      <TargetProgressChart
+        width={960}
+        height={320}
+        isGrouped
+        displayMode="cards"
+        cardsPerRow={3}
+        hideSingleTitle={false}
+        defaultVisibleCount={1}
+        hasExternalFilter
+        groupbyColumn="department_label"
+        emitCrossFilters={false}
+        selectedValues={[]}
+        cards={cards}
+      />,
+    );
+
+    expect(screen.getByTestId('tp-card-grid')).toBeInTheDocument();
+    expect(screen.getByText('香薰部')).toBeInTheDocument();
+    expect(screen.getByText('极简部')).toBeInTheDocument();
+    expect(screen.queryByTestId('tp-expand-toggle')).toBeNull();
   });
 });

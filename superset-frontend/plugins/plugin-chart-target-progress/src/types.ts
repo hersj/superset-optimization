@@ -1,4 +1,6 @@
 import {
+  DataMask,
+  FilterState,
   QueryFormColumn,
   QueryFormData,
   QueryFormMetric,
@@ -12,7 +14,15 @@ export type TierStatus =
   | 'no_actual'
   | 'no_target';
 
-export type SortMode = 'target_desc' | 'actual_desc' | 'rate_desc' | 'label_asc';
+export type SortMode =
+  | 'target_desc'
+  | 'actual_desc'
+  | 'rate_desc'
+  | 'rate_asc'
+  | 'label_asc';
+
+export type DisplayMode = 'cards' | 'list';
+export type ScaleMode = 'smart' | 'linear';
 
 export interface TargetProgressFormData extends QueryFormData {
   groupby?: QueryFormColumn[];
@@ -22,6 +32,7 @@ export interface TargetProgressFormData extends QueryFormData {
   challenge_metric?: QueryFormMetric;
   badge_metric?: QueryFormMetric;
   card_title?: string;
+  hide_single_title?: boolean;
   unit_suffix?: string;
   value_format?: string;
   badge_prefix?: string;
@@ -30,9 +41,12 @@ export interface TargetProgressFormData extends QueryFormData {
   baseline_label?: string;
   target_label?: string;
   challenge_label?: string;
+  display_mode?: DisplayMode;
+  scale_mode?: ScaleMode;
+  default_visible_count?: string | number;
   cards_per_row?: string | number;
-  show_summary_card?: boolean;
   sort_by?: SortMode;
+  show_summary_card?: boolean;
 }
 
 export interface TierMarkerItem {
@@ -48,6 +62,7 @@ export interface TierMarkerItem {
 
 export interface TargetProgressCardItem {
   id: string;
+  rawGroupValue?: string;
   title: string;
   isSummary?: boolean;
   actualValue: number | null;
@@ -60,7 +75,7 @@ export interface TargetProgressCardItem {
   badgeText: string | null;
   badgeTone: 'positive' | 'info' | 'warning' | 'negative' | 'neutral';
   tiers: TierMarkerItem[];
-  tooltipLines: string[];
+  gapTargetText: string | null;
 }
 
 export interface TargetProgressChartProps {
@@ -68,5 +83,14 @@ export interface TargetProgressChartProps {
   height: number;
   cards: TargetProgressCardItem[];
   cardsPerRow: number | 'auto';
+  displayMode: DisplayMode;
   isGrouped: boolean;
+  hideSingleTitle: boolean;
+  defaultVisibleCount: number;
+  hasExternalFilter: boolean;
+  groupbyColumn: string | null;
+  emitCrossFilters: boolean;
+  selectedValues: string[];
+  setDataMask?: (dataMask: DataMask) => void;
+  filterState?: FilterState;
 }

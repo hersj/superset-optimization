@@ -6,6 +6,8 @@ import {
   QueryFormMetric,
 } from '@superset-ui/core';
 import {
+  DisplayMode,
+  ScaleMode,
   SortMode,
   TargetProgressCardItem,
   TargetProgressChartProps,
@@ -14,7 +16,6 @@ import {
   TierStatus,
 } from './types';
 
-// Palette calibrated directly to the clean executive target-track mockup
 const TIER_COLORS = {
   baseline: { tick: '#B6C3CE', text: '#8FA3B3' },
   target: { tick: '#1E7A8C', text: '#1E7A8C' },
@@ -55,6 +56,19 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function pickField<T>(
+  raw: Record<string, unknown>,
+  camel: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string,
+): T | undefined {
+  if (raw[snakeKey] !== undefined) return raw[snakeKey] as T;
+  if (camel[camelKey] !== undefined) return camel[camelKey] as T;
+  if (camel[snakeKey] !== undefined) return camel[snakeKey] as T;
+  if (raw[camelKey] !== undefined) return raw[camelKey] as T;
+  return undefined;
+}
+
 function computeTierStatus(
   actual: number | null,
   baseline: number | null,
@@ -71,72 +85,109 @@ function computeTierStatus(
   return 'below_baseline';
 }
 
+function shortUnitLabel(unitSuffix: string): string {
+  if (unitSuffix === '万美元') return '万';
+  return unitSuffix;
+}
+
 function formatTierProgress(
   actual: number | null,
   goal: number,
+  useDeltaMode: boolean,
   isPercentMetric: boolean,
   unitSuffix: string,
 ): string {
   if (actual === null) return '—';
-  if (goal > 0) {
+  if (!useDeltaMode && goal > 0) {
     const pct = (actual / goal) * 100;
     return `${pct.toFixed(1)}%`;
   }
-  // Negative or zero target (e.g., loss-cap profit targets): show signed delta instead of misleading negative %
   const gap = actual - goal;
   const sign = gap >= 0 ? '+' : '';
   if (isPercentMetric) {
     return `${sign}${(gap * 100).toFixed(2)}pp`;
   }
-  const suffix = unitSuffix ? ` ${unitSuffix}` : '';
-  return `${sign}${gap.toFixed(1)}${suffix}`;
+  const shortUnit = shortUnitLabel(unitSuffix);
+  return `${sign}${gap.toFixed(1)}${shortUnit}`;
 }
 
-function buildCardItem(params: {
-  id: string;
-  title: string;
-  isSummary?: boolean;
-  actual: number | null;
-  baseline: number | null;
-  target: number | null;
-  challenge: number | null;
-  badgeValue: number | null;
-  unitSuffix: string;
-  valueFormatter: (v: number) => string;
-  badgeFormatter: (v: number) => string;
-  isPercentMetric: boolean;
-  badgePrefix: string;
-  showTierBadge: boolean;
-  baselineLabel: string;
-  targetLabel: string;
-  challengeLabel: string;
-}): TargetProgressCardItem {
-  const {
-    id,
-    title,
-    isSummary,
-    actual,
-    baseline,
-    target,
-    challenge,
-    badgeValue,
-    unitSuffix,
-    valueFormatter,
-    badgeFormatter,
-    isPercentMetric,
-    badgePrefix,
-    showTierBadge,
-    baselineLabel,
-    targetLabel,
-    challengeLabel,
-  } = params;
-
-  const tierStatus = computeTierStatus(actual, baseline, target, challenge);
-  const tierLabel = TIER_LABELS[tierStatus];
-
+function computeTrackPositions(
+  actual: number | null,
+  baseline: number | null,
+  target: number | null,
+  challenge: number | null,
+  scaleMode: ScaleMode,
+): {
+  actualPct: number | null;
+  tierPct: Partial<Record<'baseline' | 'target' | 'challenge', number>>;
+} {
   const numericValues = [actual, baseline, target, challenge].filter(
     (v): v is number => v !== null,
   );
+
+  // Smart dual-zone piecewise scale prevents adjacent ticks (e.g. 165/170/180) from colliding
+  if (
+    scaleMode === 'smart' &&
+    baseline !== null &&
+    target !== null &&
+    challenge !== null &&
+    baseline <= target &&
+    target <= challenge &&
+    challenge > baseline
+  ) {
+    const basePos = 56;
+    const challPos = 90;
+    const tierSpan = challenge - baseline;
+    const targetRatio = clamp((target - baseline) / tierSpan, 0.25, 0.75);
+    const targetPos = basePos + targetRatio * (challPos - basePos);
+
+    const anchorMin =
+      baseline > 0 && (actual === null || actual >= 0)
+        ? 0
+        : Math.min(baseline, actual ?? baseline) -
+          Math.max(tierSpan * 0.6, Math.abs(baseline) * 0.35, 1);
+
+    let actualPct: number | null = null;
+    if (actual !== null) {
+      if (actual <= baseline) {
+        const ratio = clamp(
+          (actual - anchorMin) / Math.max(baseline - anchorMin, 1e-9),
+          0,
+          1,
+        );
+        actualPct = 3 + ratio * (basePos - 3);
+      } else if (actual <= target) {
+        const ratio = clamp(
+          (actual - baseline) / Math.max(target - baseline, 1e-9),
+          0,
+          1,
+        );
+        actualPct = basePos + ratio * (targetPos - basePos);
+      } else if (actual <= challenge) {
+        const ratio = clamp(
+          (actual - target) / Math.max(challenge - target, 1e-9),
+          0,
+          1,
+        );
+        actualPct = targetPos + ratio * (challPos - targetPos);
+      } else {
+        const over =
+          (actual - challenge) /
+          Math.max(tierSpan, Math.abs(challenge) * 0.15, 1);
+        actualPct =
+          challPos + clamp(Math.atan(over * 1.4) / (Math.PI / 2), 0.15, 1) * 7.5;
+      }
+    }
+
+    return {
+      actualPct,
+      tierPct: {
+        baseline: basePos,
+        target: targetPos,
+        challenge: challPos,
+      },
+    };
+  }
 
   let minScale = 0;
   let maxScale = 1;
@@ -155,6 +206,75 @@ function buildCardItem(params: {
   const range = Math.max(maxScale - minScale, 1e-9);
   const toPct = (v: number) => clamp(((v - minScale) / range) * 100, 2, 98);
 
+  return {
+    actualPct: actual !== null ? toPct(actual) : null,
+    tierPct: {
+      ...(baseline !== null ? { baseline: toPct(baseline) } : {}),
+      ...(target !== null ? { target: toPct(target) } : {}),
+      ...(challenge !== null ? { challenge: toPct(challenge) } : {}),
+    },
+  };
+}
+
+function buildCardItem(params: {
+  id: string;
+  rawGroupValue?: string;
+  title: string;
+  isSummary?: boolean;
+  actual: number | null;
+  baseline: number | null;
+  target: number | null;
+  challenge: number | null;
+  badgeValue: number | null;
+  unitSuffix: string;
+  valueFormatter: (v: number) => string;
+  badgeFormatter: (v: number) => string;
+  isPercentMetric: boolean;
+  badgePrefix: string;
+  showTierBadge: boolean;
+  scaleMode: ScaleMode;
+  baselineLabel: string;
+  targetLabel: string;
+  challengeLabel: string;
+}): TargetProgressCardItem {
+  const {
+    id,
+    rawGroupValue,
+    title,
+    isSummary,
+    actual,
+    baseline,
+    target,
+    challenge,
+    badgeValue,
+    unitSuffix,
+    valueFormatter,
+    badgeFormatter,
+    isPercentMetric,
+    badgePrefix,
+    showTierBadge,
+    scaleMode,
+    baselineLabel,
+    targetLabel,
+    challengeLabel,
+  } = params;
+
+  const tierStatus = computeTierStatus(actual, baseline, target, challenge);
+  const tierLabel = TIER_LABELS[tierStatus];
+  const { actualPct, tierPct } = computeTrackPositions(
+    actual,
+    baseline,
+    target,
+    challenge,
+    scaleMode,
+  );
+
+  // If any configured tier target is <= 0 (e.g., negative profit targets), use signed delta consistently across all tiers
+  const presentTierValues = [baseline, target, challenge].filter(
+    (v): v is number => v !== null,
+  );
+  const useDeltaMode = presentTierValues.some(v => v <= 0);
+
   const tierDefs: Array<{
     key: 'baseline' | 'target' | 'challenge';
     label: string;
@@ -166,16 +286,25 @@ function buildCardItem(params: {
   ];
 
   const tiers: TierMarkerItem[] = tierDefs
-    .filter((item): item is { key: 'baseline' | 'target' | 'challenge'; label: string; value: number } => item.value !== null)
+    .filter(
+      (
+        item,
+      ): item is {
+        key: 'baseline' | 'target' | 'challenge';
+        label: string;
+        value: number;
+      } => item.value !== null,
+    )
     .map(item => ({
       key: item.key,
       label: item.label,
       value: item.value,
       formattedValue: valueFormatter(item.value),
-      positionPct: toPct(item.value),
+      positionPct: tierPct[item.key] ?? 50,
       progressText: formatTierProgress(
         actual,
         item.value,
+        useDeltaMode,
         isPercentMetric,
         unitSuffix,
       ),
@@ -183,13 +312,12 @@ function buildCardItem(params: {
       textColor: TIER_COLORS[item.key].text,
     }));
 
-  const actualPct = actual !== null ? toPct(actual) : null;
-
   let badgeText: string | null = null;
   let badgeTone: TargetProgressCardItem['badgeTone'] = 'neutral';
   if (badgeValue !== null) {
     badgeText = `${badgePrefix}${badgeFormatter(badgeValue)}`;
-    badgeTone = badgeValue > 0 ? 'positive' : badgeValue < 0 ? 'negative' : 'neutral';
+    badgeTone =
+      badgeValue > 0 ? 'positive' : badgeValue < 0 ? 'negative' : 'neutral';
   } else if (showTierBadge) {
     badgeText = tierLabel;
     if (tierStatus === 'challenge') badgeTone = 'positive';
@@ -201,25 +329,18 @@ function buildCardItem(params: {
 
   const formattedActual = actual !== null ? valueFormatter(actual) : '—';
   const unitDisplay = unitSuffix ? ` ${unitSuffix}` : '';
-  const tooltipLines: string[] = [
-    `${title}：实际 ${formattedActual}${actual !== null ? unitDisplay : ''}`,
-  ];
-  for (const tier of tiers) {
-    tooltipLines.push(
-      `${tier.label}：${tier.formattedValue}${unitDisplay}（${tier.progressText}）`,
-    );
-  }
+  let gapTargetText: string | null = null;
   if (target !== null && actual !== null) {
     const gap = actual - target;
     const sign = gap >= 0 ? '+' : '';
-    const gapStr = isPercentMetric
+    gapTargetText = isPercentMetric
       ? `${sign}${(gap * 100).toFixed(2)}pp`
       : `${sign}${gap.toFixed(1)}${unitDisplay}`;
-    tooltipLines.push(`较${targetLabel}差额：${gapStr}`);
   }
 
   return {
     id,
+    rawGroupValue,
     title,
     isSummary,
     actualValue: actual,
@@ -232,36 +353,57 @@ function buildCardItem(params: {
     badgeText,
     badgeTone,
     tiers,
-    tooltipLines,
+    gapTargetText,
   };
-}
-
-function pickField<T>(
-  raw: Record<string, unknown>,
-  camel: Record<string, unknown>,
-  snakeKey: string,
-  camelKey: string,
-): T | undefined {
-  if (raw[snakeKey] !== undefined) return raw[snakeKey] as T;
-  if (camel[camelKey] !== undefined) return camel[camelKey] as T;
-  if (camel[snakeKey] !== undefined) return camel[snakeKey] as T;
-  if (raw[camelKey] !== undefined) return raw[camelKey] as T;
-  return undefined;
 }
 
 export default function transformProps(
   chartProps: ChartProps,
 ): TargetProgressChartProps {
-  const { width, height, formData: camelFormData, rawFormData, queriesData } = chartProps;
+  const {
+    width,
+    height,
+    formData: camelFormData,
+    rawFormData,
+    queriesData,
+    hooks,
+    filterState,
+    emitCrossFilters,
+  } = chartProps;
   const raw = (rawFormData || {}) as Record<string, unknown>;
   const camel = (camelFormData || {}) as Record<string, unknown>;
   const rows: Record<string, unknown>[] = queriesData?.[0]?.data || [];
 
-  const actualMetric = pickField<QueryFormMetric>(raw, camel, 'actual_metric', 'actualMetric');
-  const baselineMetric = pickField<QueryFormMetric>(raw, camel, 'baseline_metric', 'baselineMetric');
-  const targetMetric = pickField<QueryFormMetric>(raw, camel, 'target_metric', 'targetMetric');
-  const challengeMetric = pickField<QueryFormMetric>(raw, camel, 'challenge_metric', 'challengeMetric');
-  const badgeMetric = pickField<QueryFormMetric>(raw, camel, 'badge_metric', 'badgeMetric');
+  const actualMetric = pickField<QueryFormMetric>(
+    raw,
+    camel,
+    'actual_metric',
+    'actualMetric',
+  );
+  const baselineMetric = pickField<QueryFormMetric>(
+    raw,
+    camel,
+    'baseline_metric',
+    'baselineMetric',
+  );
+  const targetMetric = pickField<QueryFormMetric>(
+    raw,
+    camel,
+    'target_metric',
+    'targetMetric',
+  );
+  const challengeMetric = pickField<QueryFormMetric>(
+    raw,
+    camel,
+    'challenge_metric',
+    'challengeMetric',
+  );
+  const badgeMetric = pickField<QueryFormMetric>(
+    raw,
+    camel,
+    'badge_metric',
+    'badgeMetric',
+  );
 
   const actualKey = metricKey(actualMetric);
   const baselineKey = metricKey(baselineMetric);
@@ -269,11 +411,17 @@ export default function transformProps(
   const challengeKey = metricKey(challengeMetric);
   const badgeKey = metricKey(badgeMetric);
 
-  const rawGroupby = pickField<TargetProgressFormData['groupby']>(raw, camel, 'groupby', 'groupby');
+  const rawGroupby = pickField<TargetProgressFormData['groupby']>(
+    raw,
+    camel,
+    'groupby',
+    'groupby',
+  );
   const groupbyCols = (Array.isArray(rawGroupby) ? rawGroupby : [])
     .map(c => getColumnLabel(c))
     .filter(Boolean);
   const isGrouped = groupbyCols.length > 0;
+  const groupbyColumn = groupbyCols.length === 1 ? groupbyCols[0] : null;
 
   const valueFormat =
     pickField<string>(raw, camel, 'value_format', 'valueFormat') || ',.1f';
@@ -289,7 +437,31 @@ export default function transformProps(
   const badgePrefix =
     pickField<string>(raw, camel, 'badge_prefix', 'badgePrefix') || '';
   const showTierBadge =
-    pickField<boolean>(raw, camel, 'show_tier_badge', 'showTierBadge') !== false;
+    pickField<boolean>(raw, camel, 'show_tier_badge', 'showTierBadge') !==
+    false;
+  const hideSingleTitle = Boolean(
+    pickField<boolean>(raw, camel, 'hide_single_title', 'hideSingleTitle'),
+  );
+  const displayMode: DisplayMode =
+    pickField<DisplayMode>(raw, camel, 'display_mode', 'displayMode') ===
+    'cards'
+      ? 'cards'
+      : 'list';
+  const scaleMode: ScaleMode =
+    pickField<ScaleMode>(raw, camel, 'scale_mode', 'scaleMode') === 'linear'
+      ? 'linear'
+      : 'smart';
+  const rawDefaultVisible = pickField<string | number>(
+    raw,
+    camel,
+    'default_visible_count',
+    'defaultVisibleCount',
+  );
+  const defaultVisibleCount =
+    rawDefaultVisible === undefined || rawDefaultVisible === ''
+      ? 5
+      : Math.max(0, Number(rawDefaultVisible) || 0);
+
   const baselineLabel =
     (
       pickField<string>(raw, camel, 'baseline_label', 'baselineLabel') || '底线'
@@ -300,7 +472,8 @@ export default function transformProps(
     ).trim() || '达标';
   const challengeLabel =
     (
-      pickField<string>(raw, camel, 'challenge_label', 'challengeLabel') || '挑战'
+      pickField<string>(raw, camel, 'challenge_label', 'challengeLabel') ||
+      '挑战'
     ).trim() || '挑战';
   const sortBy: SortMode =
     (pickField<SortMode>(raw, camel, 'sort_by', 'sortBy') as SortMode) ||
@@ -323,6 +496,28 @@ export default function transformProps(
       ? 'auto'
       : Math.max(1, Math.min(4, Number(rawCardsPerRow) || 3));
 
+  // Detect whether Superset native/adhoc filters are actively narrowing the grouped dimension or tiers
+  const extraFormData = (pickField<Record<string, unknown>>(
+    raw,
+    camel,
+    'extra_form_data',
+    'extraFormData',
+  ) || {}) as Record<string, unknown>;
+  const extraFilters = Array.isArray(extraFormData.filters)
+    ? (extraFormData.filters as Array<{ col?: unknown }>)
+    : [];
+  const hasDimensionFilter =
+    groupbyColumn !== null &&
+    extraFilters.some(f => {
+      const col = typeof f?.col === 'string' ? f.col : '';
+      return col === groupbyColumn || col.includes('tier') || col.includes('status');
+    });
+  const hasExternalFilter = hasDimensionFilter || extraFilters.length > 1;
+
+  const selectedValues = Array.isArray(filterState?.value)
+    ? filterState.value.map(v => String(v))
+    : [];
+
   const shared = {
     unitSuffix,
     valueFormatter,
@@ -330,6 +525,7 @@ export default function transformProps(
     isPercentMetric,
     badgePrefix,
     showTierBadge,
+    scaleMode,
     baselineLabel,
     targetLabel,
     challengeLabel,
@@ -348,11 +544,27 @@ export default function transformProps(
       badgeValue: badgeKey ? toNumber(row[badgeKey]) : null,
       ...shared,
     });
-    return { width, height, cards: [card], cardsPerRow: 1, isGrouped: false };
+    return {
+      width,
+      height,
+      cards: [card],
+      cardsPerRow: 1,
+      displayMode: 'cards',
+      isGrouped: false,
+      hideSingleTitle,
+      defaultVisibleCount: 0,
+      hasExternalFilter,
+      groupbyColumn: null,
+      emitCrossFilters: false,
+      selectedValues: [],
+      setDataMask: hooks?.setDataMask,
+      filterState,
+    };
   }
 
   type RowEntry = {
     title: string;
+    rawGroupValue?: string;
     actual: number | null;
     baseline: number | null;
     target: number | null;
@@ -362,11 +574,16 @@ export default function transformProps(
   };
 
   const entries: RowEntry[] = rows.map((row, idx) => {
-    const title =
-      groupbyCols
-        .map(col => (row[col] === null || row[col] === undefined ? '' : String(row[col])))
-        .filter(Boolean)
-        .join(' · ') || `未分组 #${idx + 1}`;
+    const groupParts = groupbyCols
+      .map(col =>
+        row[col] === null || row[col] === undefined ? '' : String(row[col]),
+      )
+      .filter(Boolean);
+    const title = groupParts.join(' · ') || `未分组 #${idx + 1}`;
+    const rawGroupValue =
+      groupbyColumn && row[groupbyColumn] !== null && row[groupbyColumn] !== undefined
+        ? String(row[groupbyColumn])
+        : undefined;
     const actual = actualKey ? toNumber(row[actualKey]) : null;
     const baseline = baselineKey ? toNumber(row[baselineKey]) : null;
     const target = targetKey ? toNumber(row[targetKey]) : null;
@@ -376,7 +593,16 @@ export default function transformProps(
       actual !== null && target !== null && target > 0
         ? actual / target
         : -Infinity;
-    return { title, actual, baseline, target, challenge, badgeValue, rate };
+    return {
+      title,
+      rawGroupValue,
+      actual,
+      baseline,
+      target,
+      challenge,
+      badgeValue,
+      rate,
+    };
   });
 
   entries.sort((a, b) => {
@@ -384,7 +610,7 @@ export default function transformProps(
     if (sortBy === 'actual_desc')
       return (b.actual ?? -Infinity) - (a.actual ?? -Infinity);
     if (sortBy === 'rate_desc') return b.rate - a.rate;
-    // default: target_desc
+    if (sortBy === 'rate_asc') return a.rate - b.rate;
     return (b.target ?? -Infinity) - (a.target ?? -Infinity);
   });
 
@@ -394,15 +620,16 @@ export default function transformProps(
       const present = vals.filter((v): v is number => v !== null);
       return present.length > 0 ? present.reduce((acc, v) => acc + v, 0) : null;
     };
-    // Keep summary card strictly same-scope (rows that have both actual & target when comparing)
     const aligned = entries.filter(
-      e => e.actual !== null && (e.target !== null || e.baseline !== null || e.challenge !== null),
+      e =>
+        e.actual !== null &&
+        (e.target !== null || e.baseline !== null || e.challenge !== null),
     );
     const scope = aligned.length > 0 ? aligned : entries;
     cards.push(
       buildCardItem({
         id: '__summary__',
-        title: '合计（同口径）',
+        title: '合计',
         isSummary: true,
         actual: sumOrNull(scope.map(e => e.actual)),
         baseline: sumOrNull(scope.map(e => e.baseline)),
@@ -418,6 +645,7 @@ export default function transformProps(
     cards.push(
       buildCardItem({
         id: `${entry.title}-${idx}`,
+        rawGroupValue: entry.rawGroupValue,
         title: entry.title,
         actual: entry.actual,
         baseline: entry.baseline,
@@ -429,5 +657,20 @@ export default function transformProps(
     );
   });
 
-  return { width, height, cards, cardsPerRow, isGrouped: true };
+  return {
+    width,
+    height,
+    cards,
+    cardsPerRow,
+    displayMode,
+    isGrouped: true,
+    hideSingleTitle: false,
+    defaultVisibleCount,
+    hasExternalFilter,
+    groupbyColumn,
+    emitCrossFilters: Boolean(emitCrossFilters),
+    selectedValues,
+    setDataMask: hooks?.setDataMask,
+    filterState,
+  };
 }

@@ -2,13 +2,13 @@ import transformProps from './transformProps';
 
 describe('plugin-chart-target-progress transformProps', () => {
   const baseProps = {
-    width: 420,
-    height: 180,
+    width: 960,
+    height: 360,
     hooks: {},
     filterState: {},
   } as any;
 
-  it('transforms single KPI card with 3 tiers and optional badge metric', () => {
+  it('transforms single KPI card with smart scale and optional badge metric', () => {
     const result = transformProps({
       ...baseProps,
       formData: {
@@ -51,18 +51,39 @@ describe('plugin-chart-target-progress transformProps', () => {
       ['达标', '61.1%'],
       ['挑战', '56.4%'],
     ]);
-    // Track positions strictly ordered: actual < baseline < target < challenge
     expect(card.actualPct!).toBeLessThan(card.tiers[0].positionPct);
-    expect(card.tiers[0].positionPct).toBeLessThan(card.tiers[1].positionPct);
-    expect(card.tiers[1].positionPct).toBeLessThan(card.tiers[2].positionPct);
+    expect(card.tiers[1].positionPct - card.tiers[0].positionPct).toBeGreaterThanOrEqual(8);
+    expect(card.tiers[2].positionPct - card.tiers[1].positionPct).toBeGreaterThanOrEqual(8);
   });
 
-  it('handles negative profit targets cleanly with delta instead of misleading negative %', () => {
+  it('keeps close tiers well-separated in smart scale mode (no tick collision)', () => {
+    const result = transformProps({
+      ...baseProps,
+      formData: {
+        scale_mode: 'smart',
+        actual_metric: 'actual',
+        baseline_metric: 'base',
+        target_metric: 'target',
+        challenge_metric: 'chall',
+      },
+      queriesData: [
+        { data: [{ actual: 152, base: 165, target: 170, chall: 180 }] },
+      ],
+    });
+
+    const card = result.cards[0];
+    expect(card.tiers[0].positionPct).toBe(56);
+    expect(card.tiers[2].positionPct).toBe(90);
+    expect(card.tiers[1].positionPct - card.tiers[0].positionPct).toBeGreaterThanOrEqual(8.5);
+    expect(card.actualPct!).toBeLessThan(card.tiers[0].positionPct);
+  });
+
+  it('uses signed deltas consistently across all 3 tiers when any target is <= 0', () => {
     const result = transformProps({
       ...baseProps,
       formData: {
         groupby: ['department_label'],
-        unit_suffix: '万',
+        unit_suffix: '万美元',
         value_format: ',.1f',
         actual_metric: 'actual_profit',
         baseline_metric: 'base_profit',
@@ -75,24 +96,27 @@ describe('plugin-chart-target-progress transformProps', () => {
           data: [
             {
               department_label: '香薰部',
-              actual_profit: -21,
-              base_profit: -35,
-              target_profit: -32,
-              challenge_profit: -28,
+              actual_profit: -2.5,
+              base_profit: -10,
+              target_profit: -8,
+              challenge_profit: 4,
             },
           ],
         },
       ],
     });
 
-    expect(result.isGrouped).toBe(true);
     const card = result.cards[0];
-    expect(card.tierStatus).toBe('challenge');
-    expect(card.badgeText).toBe('超挑战');
-    expect(card.badgeTone).toBe('positive');
-    // Actual (-21) sits to the right of challenge (-28)
-    expect(card.actualPct!).toBeGreaterThan(card.tiers[2].positionPct);
-    expect(card.tiers[1].progressText).toBe('+11.0 万');
+    expect(card.tierStatus).toBe('target');
+    expect(card.badgeText).toBe('已达标');
+    // All 3 tiers consistently use signed 万 delta (no mixed % on positive challenge tier)
+    expect(card.tiers.map(t => t.progressText)).toEqual([
+      '+7.5万',
+      '+5.5万',
+      '-6.5万',
+    ]);
+    expect(card.actualPct!).toBeGreaterThan(card.tiers[1].positionPct);
+    expect(card.actualPct!).toBeLessThan(card.tiers[2].positionPct);
   });
 
   it('preserves NULL actuals without rendering fake 0.0', () => {
@@ -124,11 +148,15 @@ describe('plugin-chart-target-progress transformProps', () => {
     expect(card.tiers[0].progressText).toBe('—');
   });
 
-  it('supports camelCased Superset ChartProps.formData at runtime', () => {
+  it('supports camelCased Superset ChartProps.formData and filter detection', () => {
     const result = transformProps({
       ...baseProps,
       formData: {
-        cardTitle: '全公司同口径 · 当月每日自动刷新',
+        groupby: ['department_label'],
+        displayMode: 'list',
+        scaleMode: 'smart',
+        hideSingleTitle: true,
+        defaultVisibleCount: '5',
         unitSuffix: '万美元',
         valueFormat: ',.1f',
         showTierBadge: true,
@@ -136,28 +164,29 @@ describe('plugin-chart-target-progress transformProps', () => {
         baselineMetric: { expressionType: 'SQL', label: '销售底线', sqlExpression: 'SUM(b)' },
         targetMetric: { expressionType: 'SQL', label: '销售达标', sqlExpression: 'SUM(t)' },
         challengeMetric: { expressionType: 'SQL', label: '销售挑战', sqlExpression: 'SUM(c)' },
+        extraFormData: {
+          filters: [{ col: 'department_label', op: 'IN', val: ['香薰部'] }],
+        },
       },
       queriesData: [
         {
           data: [
             {
-              实际销售额: 1219.23,
-              销售底线: 1135,
-              销售达标: 1243.6,
-              销售挑战: 1353,
+              department_label: '香薰部',
+              实际销售额: 273.4,
+              销售底线: 260,
+              销售达标: 280,
+              销售挑战: 300,
             },
           ],
         },
       ],
     });
 
-    const card = result.cards[0];
-    expect(card.title).toBe('全公司同口径 · 当月每日自动刷新');
-    expect(card.formattedActual).toBe('1,219.2');
-    expect(card.unitSuffix).toBe('万美元');
-    expect(card.tierStatus).toBe('baseline');
-    expect(card.badgeText).toBe('达底线');
-    expect(card.tiers).toHaveLength(3);
-    expect(card.tiers[1].progressText).toBe('98.0%');
+    expect(result.displayMode).toBe('list');
+    expect(result.hasExternalFilter).toBe(true);
+    expect(result.groupbyColumn).toBe('department_label');
+    expect(result.cards[0].formattedActual).toBe('273.4');
+    expect(result.cards[0].tierStatus).toBe('baseline');
   });
 });
