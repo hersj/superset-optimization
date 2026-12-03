@@ -123,4 +123,41 @@ describe('plugin-chart-target-progress transformProps', () => {
     expect(card.badgeText).toBe('暂无实际');
     expect(card.tiers[0].progressText).toBe('—');
   });
+
+  it('supports camelCased Superset ChartProps.formData at runtime', () => {
+    const result = transformProps({
+      ...baseProps,
+      formData: {
+        cardTitle: '全公司同口径 · 当月每日自动刷新',
+        unitSuffix: '万美元',
+        valueFormat: ',.1f',
+        showTierBadge: true,
+        actualMetric: { expressionType: 'SQL', label: '实际销售额', sqlExpression: 'SUM(a)' },
+        baselineMetric: { expressionType: 'SQL', label: '销售底线', sqlExpression: 'SUM(b)' },
+        targetMetric: { expressionType: 'SQL', label: '销售达标', sqlExpression: 'SUM(t)' },
+        challengeMetric: { expressionType: 'SQL', label: '销售挑战', sqlExpression: 'SUM(c)' },
+      },
+      queriesData: [
+        {
+          data: [
+            {
+              实际销售额: 1219.23,
+              销售底线: 1135,
+              销售达标: 1243.6,
+              销售挑战: 1353,
+            },
+          ],
+        },
+      ],
+    });
+
+    const card = result.cards[0];
+    expect(card.title).toBe('全公司同口径 · 当月每日自动刷新');
+    expect(card.formattedActual).toBe('1,219.2');
+    expect(card.unitSuffix).toBe('万美元');
+    expect(card.tierStatus).toBe('baseline');
+    expect(card.badgeText).toBe('达底线');
+    expect(card.tiers).toHaveLength(3);
+    expect(card.tiers[1].progressText).toBe('98.0%');
+  });
 });

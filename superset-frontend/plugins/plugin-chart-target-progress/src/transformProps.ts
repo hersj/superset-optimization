@@ -236,39 +236,88 @@ function buildCardItem(params: {
   };
 }
 
+function pickField<T>(
+  raw: Record<string, unknown>,
+  camel: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string,
+): T | undefined {
+  if (raw[snakeKey] !== undefined) return raw[snakeKey] as T;
+  if (camel[camelKey] !== undefined) return camel[camelKey] as T;
+  if (camel[snakeKey] !== undefined) return camel[snakeKey] as T;
+  if (raw[camelKey] !== undefined) return raw[camelKey] as T;
+  return undefined;
+}
+
 export default function transformProps(
   chartProps: ChartProps,
 ): TargetProgressChartProps {
-  const { width, height, formData: rawFormData, queriesData } = chartProps;
-  const formData = (rawFormData || {}) as TargetProgressFormData;
+  const { width, height, formData: camelFormData, rawFormData, queriesData } = chartProps;
+  const raw = (rawFormData || {}) as Record<string, unknown>;
+  const camel = (camelFormData || {}) as Record<string, unknown>;
   const rows: Record<string, unknown>[] = queriesData?.[0]?.data || [];
 
-  const actualKey = metricKey(formData.actual_metric);
-  const baselineKey = metricKey(formData.baseline_metric);
-  const targetKey = metricKey(formData.target_metric);
-  const challengeKey = metricKey(formData.challenge_metric);
-  const badgeKey = metricKey(formData.badge_metric);
+  const actualMetric = pickField<QueryFormMetric>(raw, camel, 'actual_metric', 'actualMetric');
+  const baselineMetric = pickField<QueryFormMetric>(raw, camel, 'baseline_metric', 'baselineMetric');
+  const targetMetric = pickField<QueryFormMetric>(raw, camel, 'target_metric', 'targetMetric');
+  const challengeMetric = pickField<QueryFormMetric>(raw, camel, 'challenge_metric', 'challengeMetric');
+  const badgeMetric = pickField<QueryFormMetric>(raw, camel, 'badge_metric', 'badgeMetric');
 
-  const groupbyCols = (Array.isArray(formData.groupby) ? formData.groupby : [])
+  const actualKey = metricKey(actualMetric);
+  const baselineKey = metricKey(baselineMetric);
+  const targetKey = metricKey(targetMetric);
+  const challengeKey = metricKey(challengeMetric);
+  const badgeKey = metricKey(badgeMetric);
+
+  const rawGroupby = pickField<TargetProgressFormData['groupby']>(raw, camel, 'groupby', 'groupby');
+  const groupbyCols = (Array.isArray(rawGroupby) ? rawGroupby : [])
     .map(c => getColumnLabel(c))
     .filter(Boolean);
   const isGrouped = groupbyCols.length > 0;
 
-  const valueFormat = formData.value_format || ',.1f';
-  const badgeFormat = formData.badge_format || '+,.1%';
+  const valueFormat =
+    pickField<string>(raw, camel, 'value_format', 'valueFormat') || ',.1f';
+  const badgeFormat =
+    pickField<string>(raw, camel, 'badge_format', 'badgeFormat') || '+,.1%';
   const valueFormatter = getNumberFormatter(valueFormat);
   const badgeFormatter = getNumberFormatter(badgeFormat);
   const isPercentMetric = valueFormat.includes('%');
 
-  const unitSuffix = (formData.unit_suffix || '').trim();
-  const badgePrefix = formData.badge_prefix || '';
-  const showTierBadge = formData.show_tier_badge !== false;
-  const baselineLabel = (formData.baseline_label || '底线').trim() || '底线';
-  const targetLabel = (formData.target_label || '达标').trim() || '达标';
-  const challengeLabel = (formData.challenge_label || '挑战').trim() || '挑战';
-  const sortBy: SortMode = (formData.sort_by as SortMode) || 'target_desc';
+  const unitSuffix = (
+    pickField<string>(raw, camel, 'unit_suffix', 'unitSuffix') || ''
+  ).trim();
+  const badgePrefix =
+    pickField<string>(raw, camel, 'badge_prefix', 'badgePrefix') || '';
+  const showTierBadge =
+    pickField<boolean>(raw, camel, 'show_tier_badge', 'showTierBadge') !== false;
+  const baselineLabel =
+    (
+      pickField<string>(raw, camel, 'baseline_label', 'baselineLabel') || '底线'
+    ).trim() || '底线';
+  const targetLabel =
+    (
+      pickField<string>(raw, camel, 'target_label', 'targetLabel') || '达标'
+    ).trim() || '达标';
+  const challengeLabel =
+    (
+      pickField<string>(raw, camel, 'challenge_label', 'challengeLabel') || '挑战'
+    ).trim() || '挑战';
+  const sortBy: SortMode =
+    (pickField<SortMode>(raw, camel, 'sort_by', 'sortBy') as SortMode) ||
+    'target_desc';
+  const showSummaryCard = Boolean(
+    pickField<boolean>(raw, camel, 'show_summary_card', 'showSummaryCard'),
+  );
+  const cardTitleInput = (
+    pickField<string>(raw, camel, 'card_title', 'cardTitle') || ''
+  ).trim();
 
-  const rawCardsPerRow = formData.cards_per_row;
+  const rawCardsPerRow = pickField<string | number>(
+    raw,
+    camel,
+    'cards_per_row',
+    'cardsPerRow',
+  );
   const cardsPerRow: number | 'auto' =
     rawCardsPerRow === 'auto'
       ? 'auto'
@@ -288,8 +337,7 @@ export default function transformProps(
 
   if (!isGrouped) {
     const row = rows[0] || {};
-    const title =
-      (formData.card_title || '').trim() || actualKey || '目标完成进度';
+    const title = cardTitleInput || actualKey || '目标完成进度';
     const card = buildCardItem({
       id: 'single',
       title,
@@ -341,7 +389,7 @@ export default function transformProps(
   });
 
   const cards: TargetProgressCardItem[] = [];
-  if (formData.show_summary_card && entries.length > 1 && !isPercentMetric) {
+  if (showSummaryCard && entries.length > 1 && !isPercentMetric) {
     const sumOrNull = (vals: (number | null)[]) => {
       const present = vals.filter((v): v is number => v !== null);
       return present.length > 0 ? present.reduce((acc, v) => acc + v, 0) : null;

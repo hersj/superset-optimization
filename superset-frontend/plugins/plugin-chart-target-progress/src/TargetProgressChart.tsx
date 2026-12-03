@@ -45,7 +45,7 @@ function ProgressCard({
           ? '1px solid #CBD5E1'
           : '1px solid #E5E9F0',
         borderRadius: 12,
-        padding: '16px 18px 14px',
+        padding: '14px 16px 12px',
         boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)',
         boxSizing: 'border-box',
         fontFamily:
@@ -109,14 +109,14 @@ function ProgressCard({
           display: 'flex',
           alignItems: 'baseline',
           gap: 5,
-          marginBottom: 14,
+          marginBottom: standalone ? 14 : 10,
           lineHeight: 1.15,
         }}
       >
         <span
           data-test={`tp-actual-${card.id}`}
           style={{
-            fontSize: standalone ? 28 : 24,
+            fontSize: standalone ? 28 : 23,
             fontWeight: 700,
             color: '#0F172A',
             fontVariantNumeric: 'tabular-nums',
@@ -143,10 +143,10 @@ function ProgressCard({
         className="tp-track-wrapper"
         style={{
           position: 'relative',
-          height: 20,
+          height: 18,
           display: 'flex',
           alignItems: 'center',
-          marginBottom: 14,
+          marginBottom: standalone ? 14 : 10,
         }}
       >
         {/* Background rail */}
