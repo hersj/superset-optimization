@@ -184,10 +184,94 @@ const Layout = styled.main`
     color: ${({ theme }) => theme.colorSuccessText};
   }
 
+  .sop-jump {
+    margin-top: 10px;
+    font-size: 13px;
+  }
+  .sop-jump a {
+    color: ${({ theme }) => theme.colorPrimary};
+  }
+
+  .sop {
+    margin-top: 16px;
+  }
+  .sop-subtitle {
+    margin-top: 4px;
+    font-size: 13px;
+  }
+  .sop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .sop-card {
+    padding: 16px;
+    background: ${({ theme }) => theme.colorFillQuaternary};
+    border: 1px solid ${({ theme }) => theme.colorBorderSecondary};
+    border-radius: ${({ theme }) => theme.borderRadius}px;
+  }
+  .sop-card-tag {
+    display: inline-block;
+    margin-bottom: 8px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: ${({ theme }) => theme.colorPrimary};
+    background: ${({ theme }) => theme.colorPrimaryBg};
+    border-radius: 999px;
+  }
+  .sop-card h3 {
+    margin-bottom: 8px;
+  }
+  .sop-card ol {
+    margin: 0;
+    padding-left: 18px;
+    color: ${({ theme }) => theme.colorText};
+    font-size: 13px;
+    line-height: 1.75;
+  }
+  .sop-card li + li {
+    margin-top: 4px;
+  }
+  .sop-note {
+    margin-top: 10px;
+    padding: 8px 10px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: ${({ theme }) => theme.colorTextSecondary};
+    background: ${({ theme }) => theme.colorBgContainer};
+    border-radius: ${({ theme }) => theme.borderRadiusSM}px;
+  }
+  .sop-faq {
+    margin-top: 14px;
+    padding: 12px 16px;
+    background: ${({ theme }) => theme.colorFillQuaternary};
+    border: 1px solid ${({ theme }) => theme.colorBorderSecondary};
+    border-radius: ${({ theme }) => theme.borderRadius}px;
+  }
+  .sop-faq summary {
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+    color: ${({ theme }) => theme.colorText};
+  }
+  .sop-faq ul {
+    margin: 10px 0 0;
+    padding-left: 18px;
+    font-size: 13px;
+    line-height: 1.75;
+    color: ${({ theme }) => theme.colorText};
+  }
+  .sop-faq li + li {
+    margin-top: 4px;
+  }
+
   @media (max-width: 700px) {
     padding: 20px 16px;
     .setup,
-    .fields {
+    .fields,
+    .sop-grid {
       grid-template-columns: 1fr;
     }
     h1 {
@@ -420,6 +504,9 @@ export default function McpConnections() {
                 {t('Copy address')}
               </Button>
             </div>
+            <div className="sop-jump">
+              <a href="#mcp-sop">查看接入指南（ChatGPT OAuth / 个人令牌 SOP）</a>
+            </div>
           </div>
         </aside>
       </div>
@@ -483,6 +570,91 @@ export default function McpConnections() {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="sop" id="mcp-sop" aria-labelledby="mcp-sop-title">
+        <h2 id="mcp-sop-title">接入指南（SOP）</h2>
+        <p className="sop-subtitle">
+          统一接入地址：<code>{url}</code>
+          ，同时支持 OAuth 一键登录与个人令牌两种接入方式，均严格沿用您本人的
+          Superset 角色与行级数据权限。
+        </p>
+
+        <div className="sop-grid">
+          <div className="sop-card">
+            <span className="sop-card-tag">方式一 · OAuth 一键登录</span>
+            <h3>ChatGPT 等支持 OAuth 的客户端</h3>
+            <ol>
+              <li>
+                进入客户端自定义 MCP / 插件设置，点击添加自定义 MCP 服务器。
+              </li>
+              <li>
+                服务器 URL 填写 <code>{url}</code>，身份验证选择{' '}
+                <strong>OAuth</strong>（无需展开填写高级 OAuth 设置）。
+              </li>
+              <li>
+                提交后会自动跳转至 Superset 授权页；使用本人账号登录并点击
+                <strong>「同意授权」</strong>，跳回客户端即完成连接。
+              </li>
+            </ol>
+            <div className="sop-note">
+              无需在本页手动新建令牌；授权成功后会在上方「我的连接」自动生成{' '}
+              <code>OAuth:xxx</code> 记录，可随时一键撤销。
+            </div>
+          </div>
+
+          <div className="sop-card">
+            <span className="sop-card-tag">方式二 · 个人令牌（Bearer）</span>
+            <h3>Codex、WorkBuddy 及其他流式 HTTP 客户端</h3>
+            <ol>
+              <li>
+                在上方「新建连接」输入名称并选择有效期，点击创建（令牌仅在创建时显示一次）。
+              </li>
+              <li>
+                <strong>支持 JSON 配置的客户端</strong>：直接点
+                <strong>「复制连接配置」</strong>粘贴即可。
+              </li>
+              <li>
+                <strong>表单配置类客户端（如 Codex 桌面端）</strong>：类型选
+                <strong>「流式 HTTP / Streamable HTTP」</strong>，URL 填{' '}
+                <code>{url}</code>，在「标头 / Headers」添加键{' '}
+                <code>Authorization</code>、值{' '}
+                <code>Bearer &lt;粘贴令牌&gt;</code>（注意 <code>Bearer</code>{' '}
+                后有一个英文空格）。
+              </li>
+            </ol>
+            <div className="sop-note">
+              注意：若客户端有「Bearer 令牌环境变量」输入框，请留空并填在
+              「标头 / Headers」里，不要直接把令牌粘贴到环境变量名框中。
+            </div>
+          </div>
+        </div>
+
+        <details className="sop-faq">
+          <summary>常见问题、取数建议与安全说明（点击展开）</summary>
+          <ul>
+            <li>
+              <strong>浏览器直接打开接入地址报 405</strong>：正常现象，
+              <code>{url}</code> 是 AI 客户端协议接口，不能用浏览器直接访问。
+            </li>
+            <li>
+              <strong>开了代理/梯子后连接超时或报 SSL 错误</strong>
+              ：请在代理软件中将 <code>{window.location.hostname}</code>{' '}
+              加入直连 / 绕过代理（DIRECT）规则后重试。
+            </li>
+            <li>
+              <strong>查宽表明细提示数据过大或耗时较长</strong>
+              ：请在提问中明确月份、项目部或店铺筛选条件，或让 AI
+              仅选取所需的核心指标列分批拉取。
+            </li>
+            <li>
+              <strong>安全与撤销</strong>
+              ：个人令牌等同于您的账号数据权限，请勿发给他人或群聊；换设备、不再使用或怀疑泄露时，在上方「我的连接」点击对应记录的
+              <strong>「撤销」</strong>即可立即失效（OAuth
+              刷新凭证也会同步失效）。
+            </li>
+          </ul>
+        </details>
       </section>
 
       <div className="status-message" role="status">

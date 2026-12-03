@@ -103,3 +103,22 @@ test('creates, copies and revokes a personal MCP connection', async () => {
   post.mockRestore();
   revoke.mockRestore();
 });
+
+test('renders MCP OAuth and Bearer setup SOP guide', async () => {
+  const get = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    response: new Response(),
+    json: { result: [] },
+  });
+  render(<McpConnections />, { useRedux: true });
+
+  await screen.findByText('Create a connection to get started.');
+  expect(
+    screen.getByRole('heading', { name: '接入指南（SOP）' }),
+  ).toBeVisible();
+  expect(screen.getByText(/方式一 · OAuth 一键登录/)).toBeVisible();
+  expect(screen.getByText(/方式二 · 个人令牌（Bearer）/)).toBeVisible();
+  expect(
+    screen.getByText('常见问题、取数建议与安全说明（点击展开）'),
+  ).toBeVisible();
+  get.mockRestore();
+});
