@@ -1,0 +1,15 @@
+{
+  "name": "@superset-ui/plugin-chart-target-progress",
+  "version": "0.1.0",
+  "description": "Target progress track card chart (single KPI or grouped card grid) with Baseline/Target/Challenge markers for Superset 6.1",
+  "license": "Apache-2.0",
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "src/index.ts",
+  "peerDependencies": {
+    "@superset-ui/core": "*",
+    "@superset-ui/chart-controls": "*",
+    "react": "^17.0.2"
+  }
+}

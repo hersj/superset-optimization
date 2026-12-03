@@ -1,0 +1,385 @@
+import {
+  ChartProps,
+  getColumnLabel,
+  getMetricLabel,
+  getNumberFormatter,
+  QueryFormMetric,
+} from '@superset-ui/core';
+import {
+  SortMode,
+  TargetProgressCardItem,
+  TargetProgressChartProps,
+  TargetProgressFormData,
+  TierMarkerItem,
+  TierStatus,
+} from './types';
+
+// Palette calibrated directly to the clean executive target-track mockup
+const TIER_COLORS = {
+  baseline: { tick: '#B6C3CE', text: '#8FA3B3' },
+  target: { tick: '#1E7A8C', text: '#1E7A8C' },
+  challenge: { tick: '#C89B4F', text: '#C89B4F' },
+} as const;
+
+const PROGRESS_BAR_COLORS: Record<TierStatus, string> = {
+  challenge: '#1E8E6E',
+  target: '#1E7A8C',
+  baseline: '#94A9B8',
+  below_baseline: '#94A9B8',
+  no_actual: '#CBD5E1',
+  no_target: '#94A9B8',
+};
+
+const TIER_LABELS: Record<TierStatus, string> = {
+  challenge: '超挑战',
+  target: '已达标',
+  baseline: '达底线',
+  below_baseline: '未达底线',
+  no_actual: '暂无实际',
+  no_target: '未设目标',
+};
+
+function toNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function metricKey(metric?: QueryFormMetric): string | null {
+  if (!metric) return null;
+  const label = getMetricLabel(metric);
+  return label || null;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function computeTierStatus(
+  actual: number | null,
+  baseline: number | null,
+  target: number | null,
+  challenge: number | null,
+): TierStatus {
+  const hasAnyTarget =
+    baseline !== null || target !== null || challenge !== null;
+  if (!hasAnyTarget) return 'no_target';
+  if (actual === null) return 'no_actual';
+  if (challenge !== null && actual >= challenge) return 'challenge';
+  if (target !== null && actual >= target) return 'target';
+  if (baseline !== null && actual >= baseline) return 'baseline';
+  return 'below_baseline';
+}
+
+function formatTierProgress(
+  actual: number | null,
+  goal: number,
+  isPercentMetric: boolean,
+  unitSuffix: string,
+): string {
+  if (actual === null) return '—';
+  if (goal > 0) {
+    const pct = (actual / goal) * 100;
+    return `${pct.toFixed(1)}%`;
+  }
+  // Negative or zero target (e.g., loss-cap profit targets): show signed delta instead of misleading negative %
+  const gap = actual - goal;
+  const sign = gap >= 0 ? '+' : '';
+  if (isPercentMetric) {
+    return `${sign}${(gap * 100).toFixed(2)}pp`;
+  }
+  const suffix = unitSuffix ? ` ${unitSuffix}` : '';
+  return `${sign}${gap.toFixed(1)}${suffix}`;
+}
+
+function buildCardItem(params: {
+  id: string;
+  title: string;
+  isSummary?: boolean;
+  actual: number | null;
+  baseline: number | null;
+  target: number | null;
+  challenge: number | null;
+  badgeValue: number | null;
+  unitSuffix: string;
+  valueFormatter: (v: number) => string;
+  badgeFormatter: (v: number) => string;
+  isPercentMetric: boolean;
+  badgePrefix: string;
+  showTierBadge: boolean;
+  baselineLabel: string;
+  targetLabel: string;
+  challengeLabel: string;
+}): TargetProgressCardItem {
+  const {
+    id,
+    title,
+    isSummary,
+    actual,
+    baseline,
+    target,
+    challenge,
+    badgeValue,
+    unitSuffix,
+    valueFormatter,
+    badgeFormatter,
+    isPercentMetric,
+    badgePrefix,
+    showTierBadge,
+    baselineLabel,
+    targetLabel,
+    challengeLabel,
+  } = params;
+
+  const tierStatus = computeTierStatus(actual, baseline, target, challenge);
+  const tierLabel = TIER_LABELS[tierStatus];
+
+  const numericValues = [actual, baseline, target, challenge].filter(
+    (v): v is number => v !== null,
+  );
+
+  let minScale = 0;
+  let maxScale = 1;
+  if (numericValues.length > 0) {
+    const rawMin = Math.min(...numericValues);
+    const rawMax = Math.max(...numericValues);
+    if (rawMin >= 0) {
+      minScale = 0;
+      maxScale = rawMax > 0 ? rawMax * 1.07 : 1;
+    } else {
+      const span = Math.max(rawMax - rawMin, Math.abs(rawMin) * 0.2, 1);
+      minScale = rawMin - span * 0.14;
+      maxScale = Math.max(rawMax, 0) + span * 0.14;
+    }
+  }
+  const range = Math.max(maxScale - minScale, 1e-9);
+  const toPct = (v: number) => clamp(((v - minScale) / range) * 100, 2, 98);
+
+  const tierDefs: Array<{
+    key: 'baseline' | 'target' | 'challenge';
+    label: string;
+    value: number | null;
+  }> = [
+    { key: 'baseline', label: baselineLabel, value: baseline },
+    { key: 'target', label: targetLabel, value: target },
+    { key: 'challenge', label: challengeLabel, value: challenge },
+  ];
+
+  const tiers: TierMarkerItem[] = tierDefs
+    .filter((item): item is { key: 'baseline' | 'target' | 'challenge'; label: string; value: number } => item.value !== null)
+    .map(item => ({
+      key: item.key,
+      label: item.label,
+      value: item.value,
+      formattedValue: valueFormatter(item.value),
+      positionPct: toPct(item.value),
+      progressText: formatTierProgress(
+        actual,
+        item.value,
+        isPercentMetric,
+        unitSuffix,
+      ),
+      color: TIER_COLORS[item.key].tick,
+      textColor: TIER_COLORS[item.key].text,
+    }));
+
+  const actualPct = actual !== null ? toPct(actual) : null;
+
+  let badgeText: string | null = null;
+  let badgeTone: TargetProgressCardItem['badgeTone'] = 'neutral';
+  if (badgeValue !== null) {
+    badgeText = `${badgePrefix}${badgeFormatter(badgeValue)}`;
+    badgeTone = badgeValue > 0 ? 'positive' : badgeValue < 0 ? 'negative' : 'neutral';
+  } else if (showTierBadge) {
+    badgeText = tierLabel;
+    if (tierStatus === 'challenge') badgeTone = 'positive';
+    else if (tierStatus === 'target') badgeTone = 'info';
+    else if (tierStatus === 'baseline') badgeTone = 'warning';
+    else if (tierStatus === 'below_baseline') badgeTone = 'negative';
+    else badgeTone = 'neutral';
+  }
+
+  const formattedActual = actual !== null ? valueFormatter(actual) : '—';
+  const unitDisplay = unitSuffix ? ` ${unitSuffix}` : '';
+  const tooltipLines: string[] = [
+    `${title}：实际 ${formattedActual}${actual !== null ? unitDisplay : ''}`,
+  ];
+  for (const tier of tiers) {
+    tooltipLines.push(
+      `${tier.label}：${tier.formattedValue}${unitDisplay}（${tier.progressText}）`,
+    );
+  }
+  if (target !== null && actual !== null) {
+    const gap = actual - target;
+    const sign = gap >= 0 ? '+' : '';
+    const gapStr = isPercentMetric
+      ? `${sign}${(gap * 100).toFixed(2)}pp`
+      : `${sign}${gap.toFixed(1)}${unitDisplay}`;
+    tooltipLines.push(`较${targetLabel}差额：${gapStr}`);
+  }
+
+  return {
+    id,
+    title,
+    isSummary,
+    actualValue: actual,
+    formattedActual,
+    unitSuffix,
+    actualPct,
+    progressColor: PROGRESS_BAR_COLORS[tierStatus],
+    tierStatus,
+    tierLabel,
+    badgeText,
+    badgeTone,
+    tiers,
+    tooltipLines,
+  };
+}
+
+export default function transformProps(
+  chartProps: ChartProps,
+): TargetProgressChartProps {
+  const { width, height, formData: rawFormData, queriesData } = chartProps;
+  const formData = (rawFormData || {}) as TargetProgressFormData;
+  const rows: Record<string, unknown>[] = queriesData?.[0]?.data || [];
+
+  const actualKey = metricKey(formData.actual_metric);
+  const baselineKey = metricKey(formData.baseline_metric);
+  const targetKey = metricKey(formData.target_metric);
+  const challengeKey = metricKey(formData.challenge_metric);
+  const badgeKey = metricKey(formData.badge_metric);
+
+  const groupbyCols = (Array.isArray(formData.groupby) ? formData.groupby : [])
+    .map(c => getColumnLabel(c))
+    .filter(Boolean);
+  const isGrouped = groupbyCols.length > 0;
+
+  const valueFormat = formData.value_format || ',.1f';
+  const badgeFormat = formData.badge_format || '+,.1%';
+  const valueFormatter = getNumberFormatter(valueFormat);
+  const badgeFormatter = getNumberFormatter(badgeFormat);
+  const isPercentMetric = valueFormat.includes('%');
+
+  const unitSuffix = (formData.unit_suffix || '').trim();
+  const badgePrefix = formData.badge_prefix || '';
+  const showTierBadge = formData.show_tier_badge !== false;
+  const baselineLabel = (formData.baseline_label || '底线').trim() || '底线';
+  const targetLabel = (formData.target_label || '达标').trim() || '达标';
+  const challengeLabel = (formData.challenge_label || '挑战').trim() || '挑战';
+  const sortBy: SortMode = (formData.sort_by as SortMode) || 'target_desc';
+
+  const rawCardsPerRow = formData.cards_per_row;
+  const cardsPerRow: number | 'auto' =
+    rawCardsPerRow === 'auto'
+      ? 'auto'
+      : Math.max(1, Math.min(4, Number(rawCardsPerRow) || 3));
+
+  const shared = {
+    unitSuffix,
+    valueFormatter,
+    badgeFormatter,
+    isPercentMetric,
+    badgePrefix,
+    showTierBadge,
+    baselineLabel,
+    targetLabel,
+    challengeLabel,
+  };
+
+  if (!isGrouped) {
+    const row = rows[0] || {};
+    const title =
+      (formData.card_title || '').trim() || actualKey || '目标完成进度';
+    const card = buildCardItem({
+      id: 'single',
+      title,
+      actual: actualKey ? toNumber(row[actualKey]) : null,
+      baseline: baselineKey ? toNumber(row[baselineKey]) : null,
+      target: targetKey ? toNumber(row[targetKey]) : null,
+      challenge: challengeKey ? toNumber(row[challengeKey]) : null,
+      badgeValue: badgeKey ? toNumber(row[badgeKey]) : null,
+      ...shared,
+    });
+    return { width, height, cards: [card], cardsPerRow: 1, isGrouped: false };
+  }
+
+  type RowEntry = {
+    title: string;
+    actual: number | null;
+    baseline: number | null;
+    target: number | null;
+    challenge: number | null;
+    badgeValue: number | null;
+    rate: number;
+  };
+
+  const entries: RowEntry[] = rows.map((row, idx) => {
+    const title =
+      groupbyCols
+        .map(col => (row[col] === null || row[col] === undefined ? '' : String(row[col])))
+        .filter(Boolean)
+        .join(' · ') || `未分组 #${idx + 1}`;
+    const actual = actualKey ? toNumber(row[actualKey]) : null;
+    const baseline = baselineKey ? toNumber(row[baselineKey]) : null;
+    const target = targetKey ? toNumber(row[targetKey]) : null;
+    const challenge = challengeKey ? toNumber(row[challengeKey]) : null;
+    const badgeValue = badgeKey ? toNumber(row[badgeKey]) : null;
+    const rate =
+      actual !== null && target !== null && target > 0
+        ? actual / target
+        : -Infinity;
+    return { title, actual, baseline, target, challenge, badgeValue, rate };
+  });
+
+  entries.sort((a, b) => {
+    if (sortBy === 'label_asc') return a.title.localeCompare(b.title, 'zh-CN');
+    if (sortBy === 'actual_desc')
+      return (b.actual ?? -Infinity) - (a.actual ?? -Infinity);
+    if (sortBy === 'rate_desc') return b.rate - a.rate;
+    // default: target_desc
+    return (b.target ?? -Infinity) - (a.target ?? -Infinity);
+  });
+
+  const cards: TargetProgressCardItem[] = [];
+  if (formData.show_summary_card && entries.length > 1 && !isPercentMetric) {
+    const sumOrNull = (vals: (number | null)[]) => {
+      const present = vals.filter((v): v is number => v !== null);
+      return present.length > 0 ? present.reduce((acc, v) => acc + v, 0) : null;
+    };
+    // Keep summary card strictly same-scope (rows that have both actual & target when comparing)
+    const aligned = entries.filter(
+      e => e.actual !== null && (e.target !== null || e.baseline !== null || e.challenge !== null),
+    );
+    const scope = aligned.length > 0 ? aligned : entries;
+    cards.push(
+      buildCardItem({
+        id: '__summary__',
+        title: '合计（同口径）',
+        isSummary: true,
+        actual: sumOrNull(scope.map(e => e.actual)),
+        baseline: sumOrNull(scope.map(e => e.baseline)),
+        target: sumOrNull(scope.map(e => e.target)),
+        challenge: sumOrNull(scope.map(e => e.challenge)),
+        badgeValue: null,
+        ...shared,
+      }),
+    );
+  }
+
+  entries.forEach((entry, idx) => {
+    cards.push(
+      buildCardItem({
+        id: `${entry.title}-${idx}`,
+        title: entry.title,
+        actual: entry.actual,
+        baseline: entry.baseline,
+        target: entry.target,
+        challenge: entry.challenge,
+        badgeValue: entry.badgeValue,
+        ...shared,
+      }),
+    );
+  });
+
+  return { width, height, cards, cardsPerRow, isGrouped: true };
+}
