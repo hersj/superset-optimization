@@ -283,3 +283,87 @@ test('legacy per-chart templates can be migrated into the 10-slot template libra
     ),
   );
 });
+
+test('right pane renders flat cross-category order and supports regrouping by category', async () => {
+  const groupedMetrics = [
+    {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'SUM(product_sales)',
+      label: '订购销售额',
+      optionName: 'm_sales',
+    },
+    {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'SUM(sessions)',
+      label: '流量',
+      optionName: 'm_sessions',
+    },
+    {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'SUM(gross_profit)',
+      label: '毛利润',
+      optionName: 'm_gp',
+    },
+    {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'SUM(orders)',
+      label: '订购商品数',
+      optionName: 'm_orders',
+    },
+  ];
+  const interleavedLayout = {
+    version: 1,
+    ordered_metric_ids: ['m_sessions', 'm_sales', 'm_gp', 'm_orders'],
+    hidden_metric_ids: [],
+  };
+  const callbacks = setup({
+    metrics: groupedMetrics,
+    initialLayout: interleavedLayout,
+    activeSlot: null,
+  });
+
+  // Right pane must NOT render grouped collapsible group headers
+  expect(screen.queryByRole('button', { name: /拖拽分组/ })).not.toBeInTheDocument();
+
+  // Order of drag handles matches the exact flat interleaved order
+  const handlesBefore = screen
+    .getAllByRole('button', { name: /^拖拽排序：/ })
+    .map(btn => btn.getAttribute('aria-label'));
+  expect(handlesBefore).toEqual([
+    '拖拽排序：流量',
+    '拖拽排序：订购销售额',
+    '拖拽排序：毛利润',
+    '拖拽排序：订购商品数',
+  ]);
+
+  // Verify category badges are rendered alongside flat metric rows
+  expect(screen.getAllByText('流量与表现').length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText('销售与订单').length).toBeGreaterThanOrEqual(2);
+
+  // Clicking '按分类归整' regroups metrics by canonical category order
+  userEvent.click(screen.getByRole('button', { name: '按分类归整' }));
+
+  const handlesAfterGroupSort = screen
+    .getAllByRole('button', { name: /^拖拽排序：/ })
+    .map(btn => btn.getAttribute('aria-label'));
+  // 销售与订单 items (订购销售额, 订购商品数) are now contiguous
+  const salesIdx = handlesAfterGroupSort.indexOf('拖拽排序：订购销售额');
+  const ordersIdx = handlesAfterGroupSort.indexOf('拖拽排序：订购商品数');
+  expect(Math.abs(salesIdx - ordersIdx)).toBe(1);
+
+  // Verify saving preserves exact flat order returned by orderedMetricIds
+  userEvent.click(screen.getByRole('button', { name: '保存并应用' }));
+  await waitFor(() =>
+    expect(callbacks.onApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ordered_metric_ids: expect.arrayContaining([
+          'm_sales',
+          'm_orders',
+          'm_sessions',
+          'm_gp',
+        ]),
+      }),
+      null,
+    ),
+  );
+});

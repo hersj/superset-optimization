@@ -28,6 +28,7 @@ import {
 } from './api';
 import {
   computeUserEffectivePermissions,
+  copyTextToClipboard,
   formatDataScopeBadge,
   generateRandomPassword,
   getUserDisplayName,
@@ -35,33 +36,6 @@ import {
 } from './utils';
 
 const SUPERSET_LOGIN_URL = 'https://superset.kakanuo.com/login/';
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback to execCommand below for restricted/non-HTTPS contexts
-    }
-  }
-  if (typeof document === 'undefined') return false;
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.top = '-9999px';
-  textarea.style.left = '-9999px';
-  document.body.appendChild(textarea);
-  textarea.select();
-  try {
-    return document.execCommand('copy');
-  } catch {
-    return false;
-  } finally {
-    document.body.removeChild(textarea);
-  }
-}
 
 const DATA_SCOPE_MODE_OPTIONS: { value: DataScopeMode; label: string }[] = [
   { value: 'NONE', label: '未授权（默认拒绝，无销服利润数据）' },
@@ -105,8 +79,9 @@ function DataScopeEditor({
         style={{ width: '100%', marginTop: 8 }}
         value={mode}
         onChange={val => {
-          onModeChange(val as DataScopeMode);
-          if (val !== 'DEPT' && val !== 'SHOP_LIST') {
+          const nextMode = val as DataScopeMode;
+          onModeChange(nextMode);
+          if (nextMode !== mode) {
             onValuesChange([]);
           }
         }}
@@ -182,6 +157,7 @@ export function QuickCreateUserDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdCredText, setCreatedCredText] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
+  const initializedRolesRef = useRef(false);
 
   const defaultRoleIds = useMemo(() => {
     const viewer = overview?.roles.find(r => r.name === '看板查看者');
@@ -208,15 +184,17 @@ export function QuickCreateUserDrawer({
       setScopeMode('SHOP_STAFF');
       setScopeValues([]);
       setRoleIds(defaultRoleIds);
+      initializedRolesRef.current = defaultRoleIds.length > 0;
     }
     wasOpenRef.current = open;
   }, [open, defaultRoleIds]);
 
   useEffect(() => {
-    if (open && roleIds.length === 0 && defaultRoleIds.length > 0) {
+    if (open && !initializedRolesRef.current && defaultRoleIds.length > 0) {
+      initializedRolesRef.current = true;
       setRoleIds(defaultRoleIds);
     }
-  }, [open, roleIds.length, defaultRoleIds]);
+  }, [open, defaultRoleIds]);
 
   const handleDisplayNameChange = (val: string) => {
     setDisplayName(val);
@@ -506,6 +484,7 @@ export function EditUserDrawer({
   const [saving, setSaving] = useState(false);
   const [resettingPwd, setResettingPwd] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pwdErrorMsg, setPwdErrorMsg] = useState<string | null>(null);
   const [pwdToast, setPwdToast] = useState<string | null>(null);
   const [pwdCopyText, setPwdCopyText] = useState<string | null>(null);
   const lastUserIdRef = useRef<number | null>(null);
@@ -534,6 +513,7 @@ export function EditUserDrawer({
     }
     setNewPassword('');
     setErrorMsg(null);
+    setPwdErrorMsg(null);
     setPwdToast(null);
     setPwdCopyText(null);
   }, [user, overview]);
@@ -592,11 +572,11 @@ export function EditUserDrawer({
 
   const handleResetPassword = async () => {
     if (!user) return;
-    setErrorMsg(null);
+    setPwdErrorMsg(null);
     setPwdToast(null);
     setPwdCopyText(null);
     if (!newPassword || newPassword.length < 6) {
-      setErrorMsg('新密码长度至少为 6 位');
+      setPwdErrorMsg('新密码长度至少为 6 位');
       return;
     }
     setResettingPwd(true);
@@ -612,7 +592,7 @@ export function EditUserDrawer({
       );
       addSuccessToast(`已重置 ${user.username} 的密码`);
     } catch (err) {
-      setErrorMsg(await extractApiError(err, '重置密码失败'));
+      setPwdErrorMsg(await extractApiError(err, '重置密码失败'));
     } finally {
       setResettingPwd(false);
     }
@@ -649,7 +629,7 @@ export function EditUserDrawer({
             loading={saving}
             onClick={handleSave}
           >
-            保存角色与状态
+            保存修改
           </Button>
         </Flex>
       }
@@ -657,26 +637,6 @@ export function EditUserDrawer({
       {user && (
         <Flex vertical gap={16}>
           {errorMsg && <Alert type="error" showIcon message={errorMsg} />}
-          {pwdToast && (
-            <Alert
-              type="success"
-              showIcon
-              message={
-                <Flex justify="space-between" align="center" gap={8}>
-                  <span>{pwdToast}</span>
-                  {pwdCopyText && (
-                    <Button
-                      buttonStyle="link"
-                      size="small"
-                      onClick={handleCopyResetPwd}
-                    >
-                      一键复制新密码
-                    </Button>
-                  )}
-                </Flex>
-              }
-            />
-          )}
 
           <Flex gap={12}>
             <div style={{ flex: 1 }}>
@@ -807,6 +767,35 @@ export function EditUserDrawer({
                 执行重置
               </Button>
             </Flex>
+            {pwdErrorMsg && (
+              <Alert
+                type="error"
+                showIcon
+                message={pwdErrorMsg}
+                style={{ marginTop: 10 }}
+              />
+            )}
+            {pwdToast && (
+              <Alert
+                type="success"
+                showIcon
+                style={{ marginTop: 10 }}
+                message={
+                  <Flex justify="space-between" align="center" gap={8}>
+                    <span>{pwdToast}</span>
+                    {pwdCopyText && (
+                      <Button
+                        buttonStyle="link"
+                        size="small"
+                        onClick={handleCopyResetPwd}
+                      >
+                        一键复制新密码
+                      </Button>
+                    )}
+                  </Flex>
+                }
+              />
+            )}
           </div>
 
           {effective && (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Select as AntdSelect } from 'antd';
 import { css, useTheme } from '@apache-superset/core/theme';
 import {
@@ -163,24 +163,49 @@ export function EditRoleDrawer({
   const [dsDbFilter, setDsDbFilter] = useState<number | 'all'>('all');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastRoleIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (role) {
-      setName(role.name);
-      setUserIds(role.user_ids);
-      setDatabaseIds(role.database_ids);
-      setDatasetIds(role.dataset_ids);
-      setDashboardIds(role.dashboard_ids);
-      setUserFilter('');
-      setDashFilter('');
-      setDsFilter('');
-      setDsDbFilter('all');
-      setErrorMsg(null);
+    if (!role) {
+      lastRoleIdRef.current = null;
+      return;
     }
+    if (lastRoleIdRef.current === role.id) {
+      return;
+    }
+    lastRoleIdRef.current = role.id;
+    setName(role.name);
+    setUserIds(role.user_ids);
+    setDatabaseIds(role.database_ids);
+    setDatasetIds(role.dataset_ids);
+    setDashboardIds(role.dashboard_ids);
+    setUserFilter('');
+    setDashFilter('');
+    setDsFilter('');
+    setDsDbFilter('all');
+    setErrorMsg(null);
   }, [role]);
 
+  const userIdSet = useMemo(() => new Set(userIds), [userIds]);
   const datasetIdSet = useMemo(() => new Set(datasetIds), [datasetIds]);
   const databaseIdSet = useMemo(() => new Set(databaseIds), [databaseIds]);
+  const dashboardIdSet = useMemo(() => new Set(dashboardIds), [dashboardIds]);
+
+  const toggleUserId = (targetId: number) => {
+    setUserIds(prev =>
+      prev.includes(targetId)
+        ? prev.filter(id => id !== targetId)
+        : [...prev, targetId],
+    );
+  };
+
+  const toggleDatasetId = (targetId: number) => {
+    setDatasetIds(prev =>
+      prev.includes(targetId)
+        ? prev.filter(id => id !== targetId)
+        : [...prev, targetId],
+    );
+  };
 
   const filteredUsers = useMemo(() => {
     const q = userFilter.trim().toLowerCase();
@@ -223,15 +248,41 @@ export function EditRoleDrawer({
     return overview.rls.filter(f => f.role_ids.includes(role.id));
   }, [role, overview]);
 
-  const grantDashboardDatasets = (dash: AccessDashboard) => {
-    const next = new Set(datasetIds);
-    dash.dataset_ids.forEach(id => next.add(id));
-    setDatasetIds(Array.from(next));
+  const grantDashboardAccess = (dash: AccessDashboard) => {
+    setDatasetIds(prev => {
+      const next = new Set(prev);
+      dash.dataset_ids.forEach(id => next.add(id));
+      return Array.from(next);
+    });
+    if (overview?.dashboard_rbac_enabled) {
+      setDashboardIds(prev =>
+        prev.includes(dash.id) ? prev : [...prev, dash.id],
+      );
+    }
   };
 
-  const revokeDashboardDatasets = (dash: AccessDashboard) => {
-    const removeSet = new Set(dash.dataset_ids);
-    setDatasetIds(datasetIds.filter(id => !removeSet.has(id)));
+  const revokeDashboardAccess = (dash: AccessDashboard) => {
+    const rbacEnabled = Boolean(overview?.dashboard_rbac_enabled);
+    const nextDashboardIds = rbacEnabled
+      ? dashboardIds.filter(id => id !== dash.id)
+      : dashboardIds;
+    if (rbacEnabled) {
+      setDashboardIds(nextDashboardIds);
+    }
+    // 仅撤销不被当前角色其余已绑看板共用的数据集，避免误伤共享底表的看板
+    const sharedDatasetIds = new Set<number>();
+    if (rbacEnabled && overview) {
+      const remainingDashSet = new Set(nextDashboardIds);
+      overview.dashboards.forEach(other => {
+        if (remainingDashSet.has(other.id)) {
+          other.dataset_ids.forEach(dsId => sharedDatasetIds.add(dsId));
+        }
+      });
+    }
+    const removeSet = new Set(
+      dash.dataset_ids.filter(id => !sharedDatasetIds.has(id)),
+    );
+    setDatasetIds(prev => prev.filter(id => !removeSet.has(id)));
   };
 
   const handleSave = async () => {
@@ -316,6 +367,9 @@ export function EditRoleDrawer({
               <Space>
                 {role.is_system && <Tag color="blue">系统内置角色</Tag>}
                 <Tag>成员 {userIds.length} 人</Tag>
+                {overview.dashboard_rbac_enabled && (
+                  <Tag color="blue">看板包 {dashboardIds.length} 个</Tag>
+                )}
                 <Tag color="cyan">数据集 {datasetIds.length} 个</Tag>
                 <Tag color="purple">RLS {roleRlsList.length} 条</Tag>
               </Space>
@@ -363,7 +417,15 @@ export function EditRoleDrawer({
                                 databaseIdSet.has(ds.database_id),
                             ),
                         ).length;
-                        const allCovered = total > 0 && covered === total;
+                        const allCovered = total === 0 || covered === total;
+                        const rbacEnabled = Boolean(
+                          overview.dashboard_rbac_enabled,
+                        );
+                        const isRbacBound = dashboardIdSet.has(dash.id);
+                        const fullyGranted =
+                          allCovered && (!rbacEnabled || isRbacBound);
+                        const canRevoke =
+                          covered > 0 || (rbacEnabled && isRbacBound);
                         return (
                           <Flex
                             key={dash.id}
@@ -385,9 +447,17 @@ export function EditRoleDrawer({
                                 ) : (
                                   <Tag>草稿</Tag>
                                 )}
+                                {rbacEnabled && isRbacBound && (
+                                  <Tag color="blue">已绑看板包</Tag>
+                                )}
+                                {rbacEnabled &&
+                                  !isRbacBound &&
+                                  dash.role_ids.length > 0 && (
+                                    <Tag>未绑看板包</Tag>
+                                  )}
                                 <Tag
                                   color={
-                                    allCovered
+                                    total > 0 && covered === total
                                       ? 'green'
                                       : covered > 0
                                         ? 'orange'
@@ -398,23 +468,23 @@ export function EditRoleDrawer({
                                 </Tag>
                               </Space>
                             </div>
-                            {role.name !== 'Admin' && total > 0 && (
+                            {role.name !== 'Admin' && (total > 0 || rbacEnabled) && (
                               <Space size={6}>
                                 <Button
                                   buttonStyle={
-                                    allCovered ? 'secondary' : 'primary'
+                                    fullyGranted ? 'secondary' : 'primary'
                                   }
                                   size="small"
-                                  onClick={() => grantDashboardDatasets(dash)}
+                                  onClick={() => grantDashboardAccess(dash)}
                                 >
-                                  授予全部数据集
+                                  {rbacEnabled ? '授权此看板' : '授予全部数据集'}
                                 </Button>
-                                {covered > 0 && (
+                                {canRevoke && (
                                   <Button
                                     buttonStyle="secondary"
                                     size="small"
                                     onClick={() =>
-                                      revokeDashboardDatasets(dash)
+                                      revokeDashboardAccess(dash)
                                     }
                                   >
                                     撤销
@@ -486,6 +556,14 @@ export function EditRoleDrawer({
                           />
                         </Flex>
 
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          当前筛选命中 {filteredDatasets.length} 个 · 已选总计{' '}
+                          {datasetIds.length} 个（搜索/筛选不会清除其他已选项）
+                        </Typography.Text>
+
                         <div
                           css={css`
                             max-height: 330px;
@@ -495,30 +573,28 @@ export function EditRoleDrawer({
                             border-radius: ${theme.borderRadius}px;
                           `}
                         >
-                          <Checkbox.Group
-                            value={datasetIds}
-                            onChange={vals => setDatasetIds(vals as number[])}
-                            style={{ width: '100%' }}
-                          >
-                            <Flex vertical gap={6}>
-                              {filteredDatasets.map(ds => (
-                                <Checkbox key={ds.id} value={ds.id}>
-                                  <Space size={6}>
-                                    <span>{ds.table_name}</span>
-                                    <Tag>{ds.database_name}</Tag>
-                                    {ds.schema && (
-                                      <Typography.Text
-                                        type="secondary"
-                                        style={{ fontSize: 12 }}
-                                      >
-                                        {ds.schema}
-                                      </Typography.Text>
-                                    )}
-                                  </Space>
-                                </Checkbox>
-                              ))}
-                            </Flex>
-                          </Checkbox.Group>
+                          <Flex vertical gap={6}>
+                            {filteredDatasets.map(ds => (
+                              <Checkbox
+                                key={ds.id}
+                                checked={datasetIdSet.has(ds.id)}
+                                onChange={() => toggleDatasetId(ds.id)}
+                              >
+                                <Space size={6}>
+                                  <span>{ds.table_name}</span>
+                                  <Tag>{ds.database_name}</Tag>
+                                  {ds.schema && (
+                                    <Typography.Text
+                                      type="secondary"
+                                      style={{ fontSize: 12 }}
+                                    >
+                                      {ds.schema}
+                                    </Typography.Text>
+                                  )}
+                                </Space>
+                              </Checkbox>
+                            ))}
+                          </Flex>
                         </div>
                       </>
                     )}
@@ -536,6 +612,10 @@ export function EditRoleDrawer({
                       value={userFilter}
                       onChange={e => setUserFilter(e.target.value)}
                     />
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      当前筛选命中 {filteredUsers.length} 人 · 已选总计{' '}
+                      {userIds.length} 人（搜索不会清除其他已选成员）
+                    </Typography.Text>
                     <div
                       css={css`
                         max-height: 410px;
@@ -545,23 +625,21 @@ export function EditRoleDrawer({
                         border-radius: ${theme.borderRadius}px;
                       `}
                     >
-                      <Checkbox.Group
-                        value={userIds}
-                        onChange={vals => setUserIds(vals as number[])}
-                        style={{ width: '100%' }}
-                      >
-                        <Flex vertical gap={6}>
-                          {filteredUsers.map(u => (
-                            <Checkbox key={u.id} value={u.id}>
-                              <Space size={6}>
-                                <strong>{u.username}</strong>
-                                <span>{getUserDisplayName(u)}</span>
-                                {!u.active && <Tag color="red">已停用</Tag>}
-                              </Space>
-                            </Checkbox>
-                          ))}
-                        </Flex>
-                      </Checkbox.Group>
+                      <Flex vertical gap={6}>
+                        {filteredUsers.map(u => (
+                          <Checkbox
+                            key={u.id}
+                            checked={userIdSet.has(u.id)}
+                            onChange={() => toggleUserId(u.id)}
+                          >
+                            <Space size={6}>
+                              <strong>{u.username}</strong>
+                              <span>{getUserDisplayName(u)}</span>
+                              {!u.active && <Tag color="red">已停用</Tag>}
+                            </Space>
+                          </Checkbox>
+                        ))}
+                      </Flex>
                     </div>
                   </Flex>
                 ),

@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@superset-ui/core/components';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
+import { copyTextToClipboard } from './utils';
 import type {
   AccessDataset,
   AccessOverview,
@@ -458,7 +459,7 @@ export function RlsTab({
   onDelete,
 }: RlsTabProps) {
   const theme = useTheme();
-  const { addSuccessToast } = useToasts();
+  const { addDangerToast, addSuccessToast } = useToasts();
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<RlsModeFilter>('all');
   const [roleFilter, setRoleFilter] = useState<number | 'all'>('all');
@@ -527,12 +528,13 @@ export function RlsTab({
     );
   };
 
-  const handleCopySql = (clause: string, e: React.MouseEvent) => {
+  const handleCopySql = async (clause: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(clause).then(() => {
-        addSuccessToast('已复制 SQL 过滤条件');
-      });
+    const copied = await copyTextToClipboard(clause);
+    if (copied) {
+      addSuccessToast('已复制 SQL 过滤条件');
+    } else {
+      addDangerToast('自动复制失败，请展开详情后手动复制');
     }
   };
 

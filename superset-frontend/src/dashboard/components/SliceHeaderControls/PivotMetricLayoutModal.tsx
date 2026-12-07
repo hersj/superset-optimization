@@ -50,11 +50,11 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
-  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
 import {
+  arrayMove,
   SortableContext,
   sortableKeyboardCoordinates,
   useSortable,
@@ -78,17 +78,13 @@ import {
 import {
   buildGroupedMetricSections,
   flattenGroupedMetricSections,
-  reorderMetricGroups,
-  reorderMetricWithinGroup,
   resolveMetricGroups,
   type MetricGroupingDataset,
   type MetricGroupSection,
 } from '../../../../plugins/plugin-chart-pivot-table/src/metricGrouping';
 
-const GROUP_DRAG_PREFIX = 'group::';
 const METRIC_DRAG_PREFIX = 'metric::';
 
-const toGroupDragId = (groupKey: string) => `${GROUP_DRAG_PREFIX}${groupKey}`;
 const toMetricDragId = (metricId: string) => `${METRIC_DRAG_PREFIX}${metricId}`;
 
 const GripDots = () => (
@@ -471,36 +467,6 @@ const RightScrollArea = styled.div`
   `}
 `;
 
-const SelectedGroupContainer = styled.div<{ isDragging?: boolean }>`
-  ${({ theme, isDragging }) => css`
-    margin-bottom: ${theme.sizeUnit * 1.5}px;
-    border-radius: ${theme.borderRadius}px;
-    background: ${isDragging ? theme.colorFillSecondary : 'transparent'};
-    opacity: ${isDragging ? 0.45 : 1};
-  `}
-`;
-
-const SelectedGroupHeaderRow = styled.div`
-  ${({ theme }) => css`
-    display: flex;
-    align-items: center;
-    gap: ${theme.sizeUnit * 1.5}px;
-    padding: ${theme.sizeUnit * 1.5}px ${theme.sizeUnit * 1.5}px;
-    border-radius: ${theme.borderRadius}px;
-    font-size: ${theme.fontSizeSM}px;
-    font-weight: ${theme.fontWeightStrong};
-    color: ${theme.colorText};
-
-    &:hover {
-      background: ${theme.colorFillTertiary};
-    }
-  `}
-`;
-
-const SelectedGroupChildren = styled.div`
-  padding-left: 18px;
-`;
-
 const SelectedItemRow = styled.div<{ isDragging?: boolean }>`
   ${({ theme, isDragging }) => css`
     display: flex;
@@ -544,21 +510,20 @@ const DragHandle = styled.button`
   `}
 `;
 
-const CollapseToggle = styled.button`
+const SelectedGroupBadge = styled.span`
   ${({ theme }) => css`
-    border: 0;
-    background: transparent;
-    color: ${theme.colorTextTertiary};
-    cursor: pointer;
-    padding: 0 2px;
-    display: inline-flex;
-    align-items: center;
     font-size: 11px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: 4px;
+    color: ${theme.colorTextTertiary};
+    background: ${theme.colorFillQuaternary};
+    border: 1px solid ${theme.colorBorderSecondary};
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     flex-shrink: 0;
-
-    &:hover {
-      color: ${theme.colorText};
-    }
   `}
 `;
 
@@ -652,16 +617,16 @@ const EmptyHint = styled.div`
 
 type SortableSelectedMetricRowProps = {
   id: string;
-  groupKey: string;
   label: string;
+  groupLabel?: string;
   disableRemove: boolean;
   onRemove: (metricId: string) => void;
 };
 
 const SortableSelectedMetricRow = ({
   id,
-  groupKey,
   label,
+  groupLabel,
   disableRemove,
   onRemove,
 }: SortableSelectedMetricRowProps) => {
@@ -675,7 +640,7 @@ const SortableSelectedMetricRow = ({
     isDragging,
   } = useSortable({
     id: dragId,
-    data: { type: 'metric', groupKey, metricId: id, label },
+    data: { type: 'metric', metricId: id, label, groupLabel },
   });
 
   const style: CSSProperties = {
@@ -694,6 +659,9 @@ const SortableSelectedMetricRow = ({
         <GripDots />
       </DragHandle>
       <SelectedLabel title={label}>{label}</SelectedLabel>
+      {groupLabel ? (
+        <SelectedGroupBadge title={groupLabel}>{groupLabel}</SelectedGroupBadge>
+      ) : null}
       <RemoveButton
         type="button"
         className="remove-btn"
@@ -704,91 +672,6 @@ const SortableSelectedMetricRow = ({
         ×
       </RemoveButton>
     </SelectedItemRow>
-  );
-};
-
-type SortableSelectedGroupProps = {
-  groupKey: string;
-  label: string;
-  visibleMetrics: Array<{ id: string; label: string }>;
-  collapsed: boolean;
-  disableRemove: boolean;
-  onToggleCollapse: (groupKey: string) => void;
-  onRemoveMetric: (metricId: string) => void;
-};
-
-const SortableSelectedGroup = ({
-  groupKey,
-  label,
-  visibleMetrics,
-  collapsed,
-  disableRemove,
-  onToggleCollapse,
-  onRemoveMetric,
-}: SortableSelectedGroupProps) => {
-  const dragId = toGroupDragId(groupKey);
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id: dragId,
-    data: { type: 'group', groupKey, label, count: visibleMetrics.length },
-  });
-
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  return (
-    <SelectedGroupContainer
-      ref={setNodeRef}
-      style={style}
-      isDragging={isDragging}
-    >
-      <SelectedGroupHeaderRow>
-        <DragHandle
-          type="button"
-          aria-label={t('拖拽分组：%s', label)}
-          {...attributes}
-          {...listeners}
-        >
-          <GripDots />
-        </DragHandle>
-        <CollapseToggle
-          type="button"
-          aria-label={collapsed ? t('展开分组 %s', label) : t('收起分组 %s', label)}
-          onClick={() => onToggleCollapse(groupKey)}
-        >
-          {collapsed ? '▸' : '▾'}
-        </CollapseToggle>
-        <SelectedLabel title={label}>{label}</SelectedLabel>
-        <SubtleTag>({visibleMetrics.length})</SubtleTag>
-      </SelectedGroupHeaderRow>
-      {!collapsed && (
-        <SelectedGroupChildren>
-          <SortableContext
-            items={visibleMetrics.map(item => toMetricDragId(item.id))}
-            strategy={verticalListSortingStrategy}
-          >
-            {visibleMetrics.map(item => (
-              <SortableSelectedMetricRow
-                key={item.id}
-                id={item.id}
-                groupKey={groupKey}
-                label={item.label}
-                disableRemove={disableRemove}
-                onRemove={onRemoveMetric}
-              />
-            ))}
-          </SortableContext>
-        </SelectedGroupChildren>
-      )}
-    </SelectedGroupContainer>
   );
 };
 
@@ -900,14 +783,9 @@ export default function PivotMetricLayoutModal({
   const [renamingSlot, setRenamingSlot] =
     useState<PersonalChartTemplateSlot | null>(null);
   const [renamingName, setRenamingName] = useState('');
-  const [collapsedGroups, setCollapsedGroups] = useState<
-    Record<string, boolean>
-  >({});
-  const [hasReorderedDraft, setHasReorderedDraft] = useState(false);
   const [activeDragItem, setActiveDragItem] = useState<{
-    type: 'group' | 'metric';
     label: string;
-    count?: number;
+    groupLabel?: string;
   } | null>(null);
 
   const initializedEditor = useRef<{ chartId?: number } | null>(null);
@@ -961,7 +839,6 @@ export default function PivotMetricLayoutModal({
     });
     setOrderedMetricIds(reconciled.orderedMetricIds);
     setHiddenMetricIds(reconciled.hiddenMetricIds);
-    setHasReorderedDraft(false);
     setFrozenColumnKey(
       targetLayout?.frozen_column_key !== undefined
         ? targetLayout.frozen_column_key
@@ -1003,7 +880,6 @@ export default function PivotMetricLayoutModal({
     setSaveAsNewOpen(false);
     setNewTemplateName('');
     setRenamingSlot(null);
-    setCollapsedGroups({});
   }, [
     show,
     chartId,
@@ -1097,24 +973,26 @@ export default function PivotMetricLayoutModal({
       .filter(section => section.items.length > 0);
   }, [groupSections, resolvedGroups.defaultGroupOrder, metricsById, searchLower]);
 
-  // Right pane shows ONLY visible metrics in current drag order (unaffected by left search).
-  const rightPaneSections = useMemo(
+  const groupLabelByMetricId = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!resolvedGroups.isGrouped) return map;
+    groupSections.forEach(section => {
+      section.metricIds.forEach(id => map.set(id, section.label));
+    });
+    return map;
+  }, [resolvedGroups.isGrouped, groupSections]);
+
+  // Right pane shows ONLY visible metrics in exact flat column order (unaffected by left search).
+  const visibleSelectedMetrics = useMemo(
     () =>
-      groupSections
-        .map(section => ({
-          ...section,
-          visibleMetrics: section.metricIds
-            .filter(id => !hiddenSet.has(id))
-            .map(id => metricsById.get(id))
-            .filter((item): item is NonNullable<typeof item> => Boolean(item)),
-        }))
-        .filter(section => section.visibleMetrics.length > 0),
-    [groupSections, hiddenSet, metricsById],
+      orderedMetricIds
+        .filter(id => !hiddenSet.has(id))
+        .map(id => metricsById.get(id))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+    [orderedMetricIds, hiddenSet, metricsById],
   );
 
-  const visibleMetricCount = orderedMetricIds.filter(
-    metricId => !hiddenSet.has(metricId),
-  ).length;
+  const visibleMetricCount = visibleSelectedMetrics.length;
 
   const matchingMetricIds = useMemo(
     () =>
@@ -1161,39 +1039,26 @@ export default function PivotMetricLayoutModal({
     });
   };
 
-  // Restrict collisions: groups only collide with groups; metrics only collide within their group.
-  const collisionDetection: CollisionDetection = args => {
-    const activeId = String(args.active.id);
-    if (activeId.startsWith(GROUP_DRAG_PREFIX)) {
-      const groupContainers = args.droppableContainers.filter(container =>
-        String(container.id).startsWith(GROUP_DRAG_PREFIX),
-      );
-      return closestCenter({ ...args, droppableContainers: groupContainers });
-    }
-    if (activeId.startsWith(METRIC_DRAG_PREFIX)) {
-      const activeGroupKey = args.active.data.current?.groupKey;
-      const sameGroupContainers = args.droppableContainers.filter(
-        container =>
-          String(container.id).startsWith(METRIC_DRAG_PREFIX) &&
-          container.data.current?.groupKey === activeGroupKey,
-      );
-      return closestCenter({
-        ...args,
-        droppableContainers: sameGroupContainers,
-      });
-    }
-    return closestCenter(args);
+  const handleGroupSort = () => {
+    setOrderedMetricIds(current =>
+      flattenGroupedMetricSections(
+        buildGroupedMetricSections(
+          current,
+          resolvedGroups.groupByMetricId,
+          resolvedGroups.defaultGroupOrder,
+        ),
+      ),
+    );
   };
 
   const handleDragStart = ({ active }: DragStartEvent) => {
     const data = active.data.current as
-      | { type?: 'group' | 'metric'; label?: string; count?: number }
+      | { label?: string; groupLabel?: string }
       | undefined;
-    if (data?.type && data?.label) {
+    if (data?.label) {
       setActiveDragItem({
-        type: data.type,
         label: data.label,
-        count: data.count,
+        groupLabel: data.groupLabel,
       });
     }
   };
@@ -1205,56 +1070,26 @@ export default function PivotMetricLayoutModal({
     const overId = String(over.id);
 
     if (
-      activeId.startsWith(GROUP_DRAG_PREFIX) &&
-      overId.startsWith(GROUP_DRAG_PREFIX)
+      !activeId.startsWith(METRIC_DRAG_PREFIX) ||
+      !overId.startsWith(METRIC_DRAG_PREFIX)
     ) {
-      const activeGroupKey = activeId.slice(GROUP_DRAG_PREFIX.length);
-      const overGroupKey = overId.slice(GROUP_DRAG_PREFIX.length);
-      const nextSections = reorderMetricGroups(
-        groupSections,
-        activeGroupKey,
-        overGroupKey,
-      );
-      setHasReorderedDraft(true);
-      setOrderedMetricIds(flattenGroupedMetricSections(nextSections));
       return;
     }
 
-    if (
-      activeId.startsWith(METRIC_DRAG_PREFIX) &&
-      overId.startsWith(METRIC_DRAG_PREFIX)
-    ) {
-      const activeGroupKey = active.data.current?.groupKey as
-        | string
-        | undefined;
-      const overGroupKey = over.data.current?.groupKey as string | undefined;
-      if (!activeGroupKey || activeGroupKey !== overGroupKey) {
-        return;
+    const activeMetricId = activeId.slice(METRIC_DRAG_PREFIX.length);
+    const overMetricId = overId.slice(METRIC_DRAG_PREFIX.length);
+    setOrderedMetricIds(current => {
+      const oldIndex = current.indexOf(activeMetricId);
+      const newIndex = current.indexOf(overMetricId);
+      if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) {
+        return current;
       }
-      const activeMetricId = activeId.slice(METRIC_DRAG_PREFIX.length);
-      const overMetricId = overId.slice(METRIC_DRAG_PREFIX.length);
-      const nextSections = reorderMetricWithinGroup(
-        groupSections,
-        activeGroupKey,
-        activeMetricId,
-        overMetricId,
-      );
-      setHasReorderedDraft(true);
-      setOrderedMetricIds(flattenGroupedMetricSections(nextSections));
-    }
+      return arrayMove(current, oldIndex, newIndex);
+    });
   };
 
   const buildDraftLayout = (): PersonalChartLayout => {
-    // Preserve untouched legacy interleaved order until the user explicitly reorders.
-    const nextOrdered = hasReorderedDraft
-      ? flattenGroupedMetricSections(
-          buildGroupedMetricSections(
-            orderedMetricIds,
-            resolvedGroups.groupByMetricId,
-            resolvedGroups.defaultGroupOrder,
-          ),
-        )
-      : orderedMetricIds;
+    const nextOrdered = orderedMetricIds;
     const hiddenOrder = nextOrdered.filter(id => hiddenSet.has(id));
     return {
       ordered_metric_ids: nextOrdered,
@@ -1840,71 +1675,52 @@ export default function PivotMetricLayoutModal({
                 ({visibleMetricCount}/{metricDescriptors.length})
               </span>
             </div>
+            {resolvedGroups.isGrouped && visibleSelectedMetrics.length > 1 && (
+              <InlineActionLink
+                type="button"
+                onClick={handleGroupSort}
+                title={t('按左侧指标分类重新归整当前顺序')}
+              >
+                {t('按分类归整')}
+              </InlineActionLink>
+            )}
           </RightHeader>
           <RightScrollArea>
             <DndContext
               sensors={sensors}
-              collisionDetection={collisionDetection}
+              collisionDetection={closestCenter}
               onDragStart={handleDragStart}
               onDragEnd={handleDragEnd}
               onDragCancel={() => setActiveDragItem(null)}
             >
-              {resolvedGroups.isGrouped ? (
-                <SortableContext
-                  items={rightPaneSections.map(section =>
-                    toGroupDragId(section.key),
-                  )}
-                  strategy={verticalListSortingStrategy}
-                >
-                  {rightPaneSections.map(section => (
-                    <SortableSelectedGroup
-                      key={section.key}
-                      groupKey={section.key}
-                      label={section.label}
-                      visibleMetrics={section.visibleMetrics}
-                      collapsed={Boolean(collapsedGroups[section.key])}
-                      disableRemove={visibleMetricCount <= 1}
-                      onToggleCollapse={key =>
-                        setCollapsedGroups(prev => ({
-                          ...prev,
-                          [key]: !prev[key],
-                        }))
-                      }
-                      onRemoveMetric={handleToggleMetric}
-                    />
-                  ))}
-                </SortableContext>
-              ) : (
-                <SortableContext
-                  items={rightPaneSections.flatMap(section =>
-                    section.visibleMetrics.map(item => toMetricDragId(item.id)),
-                  )}
-                  strategy={verticalListSortingStrategy}
-                >
-                  {rightPaneSections.flatMap(section =>
-                    section.visibleMetrics.map(item => (
-                      <SortableSelectedMetricRow
-                        key={item.id}
-                        id={item.id}
-                        groupKey={section.key}
-                        label={item.label}
-                        disableRemove={visibleMetricCount <= 1}
-                        onRemove={handleToggleMetric}
-                      />
-                    )),
-                  )}
-                </SortableContext>
-              )}
+              <SortableContext
+                items={visibleSelectedMetrics.map(item =>
+                  toMetricDragId(item.id),
+                )}
+                strategy={verticalListSortingStrategy}
+              >
+                {visibleSelectedMetrics.map(item => (
+                  <SortableSelectedMetricRow
+                    key={item.id}
+                    id={item.id}
+                    label={item.label}
+                    groupLabel={groupLabelByMetricId.get(item.id)}
+                    disableRemove={visibleMetricCount <= 1}
+                    onRemove={handleToggleMetric}
+                  />
+                ))}
+              </SortableContext>
 
               <DragOverlay>
                 {activeDragItem ? (
                   <DragOverlayCard>
                     <GripDots />
-                    <SelectedLabel>
-                      {activeDragItem.type === 'group'
-                        ? `${activeDragItem.label} (${activeDragItem.count ?? 0})`
-                        : activeDragItem.label}
-                    </SelectedLabel>
+                    <SelectedLabel>{activeDragItem.label}</SelectedLabel>
+                    {activeDragItem.groupLabel ? (
+                      <SelectedGroupBadge>
+                        {activeDragItem.groupLabel}
+                      </SelectedGroupBadge>
+                    ) : null}
                   </DragOverlayCard>
                 ) : null}
               </DragOverlay>

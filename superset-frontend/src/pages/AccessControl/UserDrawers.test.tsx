@@ -19,6 +19,7 @@
 import { useState } from 'react';
 import {
   act,
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -26,7 +27,7 @@ import {
 } from 'spec/helpers/testing-library';
 import * as api from './api';
 import type { AccessOverview } from './types';
-import { QuickCreateUserDrawer } from './UserDrawers';
+import { EditUserDrawer, QuickCreateUserDrawer } from './UserDrawers';
 
 function makeOverview(extraUserCount = 0): AccessOverview {
   return {
@@ -47,7 +48,9 @@ function makeOverview(extraUserCount = 0): AccessOverview {
         id: 22,
         name: '看板查看者',
         is_system: false,
-        user_count: 1,
+        user_ids: [10],
+        rls_ids: [],
+        perm_count: 10,
         all_datasource_access: false,
         database_ids: [],
         dataset_ids: [],
@@ -57,7 +60,9 @@ function makeOverview(extraUserCount = 0): AccessOverview {
         id: 23,
         name: '看板-销服利润',
         is_system: false,
-        user_count: 1,
+        user_ids: [10],
+        rls_ids: [],
+        perm_count: 10,
         all_datasource_access: false,
         database_ids: [],
         dataset_ids: [],
@@ -68,8 +73,23 @@ function makeOverview(extraUserCount = 0): AccessOverview {
     datasets: [],
     dashboards: [],
     rls: [],
-    data_scopes: {},
-    data_scope_options: { departments: [], shops: [] },
+    data_scopes: {
+      user_0: {
+        username: 'user_0',
+        scope_mode: 'DEPT',
+        scope_values: ['台LED部'],
+        is_active: true,
+        note: '',
+        effective_count: 3,
+        updated_at: null,
+      },
+    },
+    data_scope_options: {
+      departments: ['台LED部', '极简部'],
+      shops: [
+        { shop_id: '1001', shop_name: 'US-Store-A', department_label: '台LED部' },
+      ],
+    },
   };
 }
 
@@ -167,4 +187,72 @@ test('keeps created credentials visible after overview refresh and copies via cl
   });
 
   createSpy.mockRestore();
+});
+
+test('EditUserDrawer displays reset password success and copy button inside the reset card', async () => {
+  const resetSpy = jest
+    .spyOn(api, 'resetAccessUserPassword')
+    .mockResolvedValue({ ok: true, username: 'user_0' });
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const overview = makeOverview(1);
+  render(
+    <EditUserDrawer
+      user={overview.users[0]}
+      overview={overview}
+      onClose={jest.fn()}
+      onSaved={jest.fn().mockResolvedValue(undefined)}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.type(
+    screen.getByPlaceholderText('输入新密码（至少 6 位）'),
+    'ResetPass!88',
+  );
+  await act(async () => {
+    userEvent.click(screen.getByRole('button', { name: '执行重置' }));
+  });
+
+  await waitFor(() => {
+    expect(resetSpy).toHaveBeenCalledWith(10, 'ResetPass!88');
+    expect(screen.getByText(/密码已重置为：ResetPass!88/)).toBeVisible();
+  });
+  expect(screen.getByRole('button', { name: '一键复制新密码' })).toBeVisible();
+  resetSpy.mockRestore();
+});
+
+test('EditUserDrawer clears stale scope values when switching from DEPT to SHOP_LIST', async () => {
+  const updateSpy = jest
+    .spyOn(api, 'updateAccessUser')
+    .mockResolvedValue({ ok: true, user: makeOverview(1).users[0] });
+  const overview = makeOverview(1);
+
+  render(
+    <EditUserDrawer
+      user={overview.users[0]}
+      overview={overview}
+      onClose={jest.fn()}
+      onSaved={jest.fn().mockResolvedValue(undefined)}
+    />,
+    { useRedux: true },
+  );
+
+  // Open the DataScope mode selector and switch from DEPT to SHOP_LIST
+  const comboboxes = screen.getAllByRole('combobox');
+  fireEvent.mouseDown(comboboxes[0]);
+  const shopListOpt = await screen.findByText(/指定店铺白名单/);
+  userEvent.click(shopListOpt);
+
+  // Clicking save without choosing a shop must trigger validation instead of submitting stale '台LED部'
+  userEvent.click(screen.getByRole('button', { name: '保存修改' }));
+  await waitFor(() => {
+    expect(screen.getByText('指定店铺模式请至少选择一个店铺')).toBeVisible();
+  });
+  expect(updateSpy).not.toHaveBeenCalled();
+  updateSpy.mockRestore();
 });
