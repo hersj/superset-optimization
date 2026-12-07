@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Select as AntdSelect, Collapse } from 'antd';
 import { css, useTheme } from '@apache-superset/core/theme';
 import {
@@ -35,6 +35,33 @@ import {
 } from './utils';
 
 const SUPERSET_LOGIN_URL = 'https://superset.kakanuo.com/login/';
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback to execCommand below for restricted/non-HTTPS contexts
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
 
 const DATA_SCOPE_MODE_OPTIONS: { value: DataScopeMode; label: string }[] = [
   { value: 'NONE', label: '未授权（默认拒绝，无销服利润数据）' },
@@ -140,7 +167,7 @@ export function QuickCreateUserDrawer({
   onCreated,
 }: QuickCreateUserDrawerProps) {
   const theme = useTheme();
-  const { addSuccessToast } = useToasts();
+  const { addDangerToast, addSuccessToast } = useToasts();
   const [displayName, setDisplayName] = useState('');
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
@@ -154,6 +181,7 @@ export function QuickCreateUserDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdCredText, setCreatedCredText] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   const defaultRoleIds = useMemo(() => {
     const viewer = overview?.roles.find(r => r.name === '看板查看者');
@@ -165,19 +193,30 @@ export function QuickCreateUserDrawer({
     return gamma ? [gamma.id] : [];
   }, [overview]);
 
+  // 仅在抽屉由关闭变为打开时重置表单与凭证，避免创建后刷新 overview 清空刚展示的凭证
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setErrorMsg(null);
       setCreatedCredText(null);
+      setDisplayName('');
+      setLastName('');
+      setFirstName('');
+      setUsername('');
+      setEmail('');
       setPassword(generateRandomPassword(12));
       setActive(true);
       setScopeMode('SHOP_STAFF');
       setScopeValues([]);
-      if (defaultRoleIds.length > 0) {
-        setRoleIds(defaultRoleIds);
-      }
+      setRoleIds(defaultRoleIds);
     }
+    wasOpenRef.current = open;
   }, [open, defaultRoleIds]);
+
+  useEffect(() => {
+    if (open && roleIds.length === 0 && defaultRoleIds.length > 0) {
+      setRoleIds(defaultRoleIds);
+    }
+  }, [open, roleIds.length, defaultRoleIds]);
 
   const handleDisplayNameChange = (val: string) => {
     setDisplayName(val);
@@ -260,9 +299,13 @@ export function QuickCreateUserDrawer({
   };
 
   const handleCopy = async () => {
-    if (!createdCredText || !navigator.clipboard) return;
-    await navigator.clipboard.writeText(createdCredText);
-    addSuccessToast('已复制账号信息到剪贴板');
+    if (!createdCredText) return;
+    const copied = await copyTextToClipboard(createdCredText);
+    if (copied) {
+      addSuccessToast('已复制账号信息到剪贴板');
+    } else {
+      addDangerToast('自动复制失败，请手动选中上方凭证文本复制');
+    }
   };
 
   const roleOptions = useMemo(
@@ -451,7 +494,7 @@ export function EditUserDrawer({
   onSaved,
 }: EditUserDrawerProps) {
   const theme = useTheme();
-  const { addSuccessToast } = useToasts();
+  const { addDangerToast, addSuccessToast } = useToasts();
   const [roleIds, setRoleIds] = useState<number[]>([]);
   const [active, setActive] = useState(true);
   const [lastName, setLastName] = useState('');
@@ -464,26 +507,35 @@ export function EditUserDrawer({
   const [resettingPwd, setResettingPwd] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pwdToast, setPwdToast] = useState<string | null>(null);
+  const [pwdCopyText, setPwdCopyText] = useState<string | null>(null);
+  const lastUserIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (user) {
-      setRoleIds(user.role_ids);
-      setActive(user.active);
-      setLastName(user.last_name);
-      setFirstName(user.first_name);
-      setEmail(user.email);
-      const curScope = overview?.data_scopes?.[user.username];
-      if (curScope && curScope.is_active) {
-        setScopeMode(curScope.scope_mode);
-        setScopeValues(curScope.scope_values || []);
-      } else {
-        setScopeMode('NONE');
-        setScopeValues([]);
-      }
-      setNewPassword('');
-      setErrorMsg(null);
-      setPwdToast(null);
+    if (!user) {
+      lastUserIdRef.current = null;
+      return;
     }
+    if (lastUserIdRef.current === user.id) {
+      return;
+    }
+    lastUserIdRef.current = user.id;
+    setRoleIds(user.role_ids);
+    setActive(user.active);
+    setLastName(user.last_name);
+    setFirstName(user.first_name);
+    setEmail(user.email);
+    const curScope = overview?.data_scopes?.[user.username];
+    if (curScope && curScope.is_active) {
+      setScopeMode(curScope.scope_mode);
+      setScopeValues(curScope.scope_values || []);
+    } else {
+      setScopeMode('NONE');
+      setScopeValues([]);
+    }
+    setNewPassword('');
+    setErrorMsg(null);
+    setPwdToast(null);
+    setPwdCopyText(null);
   }, [user, overview]);
 
   const previewUser = useMemo<AccessUser | null>(() => {
@@ -542,6 +594,7 @@ export function EditUserDrawer({
     if (!user) return;
     setErrorMsg(null);
     setPwdToast(null);
+    setPwdCopyText(null);
     if (!newPassword || newPassword.length < 6) {
       setErrorMsg('新密码长度至少为 6 位');
       return;
@@ -550,15 +603,28 @@ export function EditUserDrawer({
     try {
       await resetAccessUserPassword(user.id, newPassword);
       const copyStr = `Superset 密码已重置\n登录地址：${SUPERSET_LOGIN_URL}\n用户名：${user.username}\n新密码：${newPassword}`;
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(copyStr).catch(() => {});
-      }
-      setPwdToast(`密码已重置为：${newPassword}（已尝试复制到剪贴板）`);
+      const copied = await copyTextToClipboard(copyStr);
+      setPwdCopyText(copyStr);
+      setPwdToast(
+        copied
+          ? `密码已重置为：${newPassword}（已复制到剪贴板）`
+          : `密码已重置为：${newPassword}`,
+      );
       addSuccessToast(`已重置 ${user.username} 的密码`);
     } catch (err) {
       setErrorMsg(await extractApiError(err, '重置密码失败'));
     } finally {
       setResettingPwd(false);
+    }
+  };
+
+  const handleCopyResetPwd = async () => {
+    if (!pwdCopyText) return;
+    const copied = await copyTextToClipboard(pwdCopyText);
+    if (copied) {
+      addSuccessToast('已复制新密码信息到剪贴板');
+    } else {
+      addDangerToast('自动复制失败，请手动复制上方密码');
     }
   };
 
@@ -591,7 +657,26 @@ export function EditUserDrawer({
       {user && (
         <Flex vertical gap={16}>
           {errorMsg && <Alert type="error" showIcon message={errorMsg} />}
-          {pwdToast && <Alert type="success" showIcon message={pwdToast} />}
+          {pwdToast && (
+            <Alert
+              type="success"
+              showIcon
+              message={
+                <Flex justify="space-between" align="center" gap={8}>
+                  <span>{pwdToast}</span>
+                  {pwdCopyText && (
+                    <Button
+                      buttonStyle="link"
+                      size="small"
+                      onClick={handleCopyResetPwd}
+                    >
+                      一键复制新密码
+                    </Button>
+                  )}
+                </Flex>
+              }
+            />
+          )}
 
           <Flex gap={12}>
             <div style={{ flex: 1 }}>
