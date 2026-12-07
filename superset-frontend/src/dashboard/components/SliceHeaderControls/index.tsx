@@ -467,9 +467,13 @@ const SliceHeaderControls = (
   const isTable = slice.viz_type === VizType.Table;
   const isPivotTable = slice.viz_type === VizType.PivotTable;
   const metrics = (props.formData?.metrics || []) as QueryFormMetric[];
+  const hasExplicitPersonalLayout =
+    Boolean(props.dashboardPivotLayout) ||
+    (Boolean(props.personalChartLayout) &&
+      props.personalChartTemplateActiveSlot !== 'system-default');
   const canCustomizePivotColumns =
     supportsPivotCustomColumns(slice.viz_type) &&
-    (metrics.length > 1 || Boolean(props.personalChartLayout));
+    (metrics.length > 1 || hasExplicitPersonalLayout);
   /*
    * 功能审计（可重写规格）：透视表标题栏个人列模板快捷切换
    * - 功能目的与触发方式：在所有支持的透视表（pivot_table_v2 / antv_s2_pivot）多指标图表标题栏提供当前用户模板的可见选择入口。

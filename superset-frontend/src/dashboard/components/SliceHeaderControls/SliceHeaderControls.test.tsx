@@ -727,10 +727,15 @@ test('shows the active personal column template on a pivot chart and applies ano
 test('restored system-default selection is displayed as system default', () => {
   const props = createProps(VizType.PivotTable);
   Object.assign(props, {
+    formData: {
+      ...props.formData,
+      viz_type: VizType.PivotTable,
+      metrics: ['sales', 'profit'],
+    },
     personalChartTemplateActiveSlot: 'system-default',
     personalChartLayout: {
       version: 1,
-      ordered_metric_ids: ['sales'],
+      ordered_metric_ids: ['sales', 'profit'],
       hidden_metric_ids: [],
       frozen_column_count: 0,
       frozen_column_key: null,
@@ -853,6 +858,15 @@ test('hides customize columns on single-metric pivot chart when no saved layout 
       ...props.formData,
       viz_type: 'antv_s2_pivot',
       metrics: ['only_metric'],
+    },
+    // Chart.tsx passes systemDefaultLayout + 'system-default' when no user layout is saved.
+    personalChartTemplateActiveSlot: 'system-default',
+    personalChartLayout: {
+      version: 1,
+      ordered_metric_ids: ['only_metric'],
+      hidden_metric_ids: [],
+      frozen_column_count: 0,
+      frozen_column_key: null,
     },
   });
   renderWrapper(props);
