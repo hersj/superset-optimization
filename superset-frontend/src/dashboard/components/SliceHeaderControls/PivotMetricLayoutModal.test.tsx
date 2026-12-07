@@ -367,3 +367,90 @@ test('right pane renders flat cross-category order and supports regrouping by ca
     ),
   );
 });
+
+test('hides freeze column control when chart renderer exposes no freeze columns (e.g. antv_s2_pivot)', () => {
+  document.getElementById('chart-id-undefined')?.remove();
+  setup({
+    initialLayout: {
+      version: 1,
+      ordered_metric_ids: ['sales', 'profit'],
+      hidden_metric_ids: [],
+      frozen_column_count: 0,
+      frozen_column_key: null,
+    },
+  });
+  expect(
+    screen.queryByRole('combobox', { name: '冻结到哪一列' }),
+  ).not.toBeInTheDocument();
+});
+
+test('highlights newly added chart metrics and lets user check all new columns in one click', () => {
+  setup({
+    metrics: ['sales', 'profit', 'acos'],
+    initialLayout: {
+      version: 1,
+      ordered_metric_ids: ['sales', 'profit'],
+      hidden_metric_ids: [],
+    },
+    activeSlot: null,
+  });
+
+  expect(
+    screen.getByText('检测到 1 个新增指标（历史布局中默认未勾选）'),
+  ).toBeInTheDocument();
+  const checkNewBtn = screen.getByRole('button', { name: '一键勾选新列' });
+  userEvent.click(checkNewBtn);
+  expect(
+    screen.queryByText('检测到 1 个新增指标（历史布局中默认未勾选）'),
+  ).not.toBeInTheDocument();
+});
+
+test('filters incompatible same-dataset templates from menu while keeping full slot count and allocation', async () => {
+  const callbacks = setup({
+    activeSlot: null,
+    metrics: ['sales', 'profit'],
+    templates: [
+      {
+        slot: 1,
+        name: '同指标模板',
+        is_default: false,
+        layout: {
+          version: 1,
+          ordered_metric_ids: ['sales', 'profit'],
+          hidden_metric_ids: [],
+        },
+      },
+      {
+        slot: 2,
+        name: '同数据集其他图表模板',
+        is_default: false,
+        layout: {
+          version: 1,
+          ordered_metric_ids: ['other_metric_a', 'other_metric_b'],
+          hidden_metric_ids: [],
+        },
+      },
+    ],
+  });
+
+  userEvent.click(screen.getByRole('button', { name: '选择模板' }));
+  expect(screen.getByText('个人模板（2/10）')).toBeInTheDocument();
+  expect(screen.getByText('同指标模板')).toBeInTheDocument();
+  expect(screen.queryByText('同数据集其他图表模板')).not.toBeInTheDocument();
+  expect(
+    screen.getByText('已隐藏 1 个其他图表的同数据集模板'),
+  ).toBeInTheDocument();
+
+  // Saving as new template MUST allocate slot 3 (NOT overwrite slot 2)
+  userEvent.click(screen.getByRole('button', { name: '保存为新模板' }));
+  const input = screen.getByRole('textbox', { name: '新模板名称' });
+  expect(input).toHaveValue('模板 3');
+  userEvent.click(screen.getByRole('button', { name: '确认保存' }));
+  await waitFor(() =>
+    expect(callbacks.onSaveTemplate).toHaveBeenCalledWith(
+      3,
+      '模板 3',
+      expect.any(Object),
+    ),
+  );
+});

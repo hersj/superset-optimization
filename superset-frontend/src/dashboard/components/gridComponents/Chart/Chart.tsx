@@ -68,6 +68,10 @@ import {
   writeLegendState,
 } from 'src/dashboard/util/legendStateStorage';
 import {
+  extractChartDatasourceId,
+  supportsPivotCustomColumns,
+} from 'src/dashboard/util/pivotCustomColumns';
+import {
   pivotTotalsStorageKey,
   readPivotTotals,
   writePivotTotals,
@@ -604,13 +608,34 @@ const Chart = (props: ChartProps) => {
     (state: RootState) =>
       state.dashboardState.personalChartTemplates?.[props.id],
   ) as PersonalChartTemplate[] | undefined;
+  const chartDatasourceId = extractChartDatasourceId(
+    (slice.form_data?.datasource as string | undefined) ||
+      (chart?.form_data?.datasource as string | undefined),
+    (slice as { datasource_id?: number }).datasource_id,
+  );
+  const datasetTemplates = useMemo(() => {
+    if (
+      chartDatasourceId &&
+      library?.templates_by_datasource &&
+      Object.prototype.hasOwnProperty.call(
+        library.templates_by_datasource,
+        chartDatasourceId,
+      )
+    ) {
+      return library.templates_by_datasource[chartDatasourceId] || [];
+    }
+    if (chartDatasourceId && library?.templates_by_datasource) {
+      return [];
+    }
+    return library?.templates || [];
+  }, [chartDatasourceId, library]);
   const personalChartTemplates = useMemo(
     () =>
-      (library?.templates || []).map((template: PersonalChartTemplate) => ({
+      datasetTemplates.map((template: PersonalChartTemplate) => ({
         ...template,
         is_default: library?.selections?.[props.id] === template.slot,
       })),
-    [library, props.id],
+    [datasetTemplates, library?.selections, props.id],
   );
   const personalChartTemplateActiveSlot = useSelector(
     (state: RootState) =>
@@ -960,10 +985,10 @@ const Chart = (props: ChartProps) => {
     (dashboardChartControlQueryMismatch ||
       chartStatus === 'loading' ||
       Boolean(chart?.triggerQuery));
-  const isPivotTable =
-    sliceVizType === 'pivot_table_v2' || sliceVizType === 'antv_s2_pivot';
+  const isPivotTable = supportsPivotCustomColumns(sliceVizType);
   const isS2Pivot =
-    sliceVizType === 'pivot_table_v2' && pivotFormData.pivot_renderer === 's2';
+    sliceVizType === 'antv_s2_pivot' ||
+    (sliceVizType === 'pivot_table_v2' && pivotFormData.pivot_renderer === 's2');
   const requestedPivotDimensions = isPivotTable
     ? [
         ...((pivotFormData.groupbyRows || []) as QueryFormColumn[]),
@@ -1000,7 +1025,7 @@ const Chart = (props: ChartProps) => {
   const activePivotLayout =
     personalChartLayout || dashboardPivotLayout || systemDefaultLayout;
   const { allPivotMetricLabels, requiredPivotColumns } = useMemo(() => {
-    if (sliceVizType !== 'pivot_table_v2') {
+    if (!isPivotTable) {
       return { allPivotMetricLabels: [] as string[], requiredPivotColumns: [] as string[] };
     }
     const allMetrics = (pivotFormData.metrics || []) as QueryFormMetric[];
@@ -1044,11 +1069,11 @@ const Chart = (props: ChartProps) => {
           .filter((name): name is string => Boolean(name)),
       ],
     };
-  }, [activePivotLayout, pivotFormData, sliceVizType]);
+  }, [activePivotLayout, isPivotTable, pivotFormData]);
   // Un-hiding metrics or switching to a broader personal layout requires fetching
   // columns that were pruned from the previous query.
   const pivotColumnsPending =
-    sliceVizType === 'pivot_table_v2' &&
+    isPivotTable &&
     requiredPivotColumns.length > 0 &&
     (queriesResponse || []).some(
       (response: { colnames?: string[] } | undefined) =>
@@ -1105,7 +1130,7 @@ const Chart = (props: ChartProps) => {
   );
   const pivotSortMetrics = useMemo(
     () =>
-      slice.viz_type === 'pivot_table_v2'
+      isPivotTable
         ? reconcileMetricLayout(
             buildMetricDescriptors(
               (pivotFormData.metrics || []) as QueryFormMetric[],
@@ -1114,7 +1139,7 @@ const Chart = (props: ChartProps) => {
             { includeMissingMetricsVisible: true },
           ).visibleMetrics.map(({ metric }) => metric)
         : undefined,
-    [activePivotLayout, pivotFormData.metrics, slice.viz_type],
+    [activePivotLayout, isPivotTable, pivotFormData.metrics],
   );
 
   const chartOwnState = useMemo(() => {
@@ -1137,7 +1162,7 @@ const Chart = (props: ChartProps) => {
       slice.viz_type === 'pivot_table_v2'
         ? { ...ownStateWithChartState, pivot_table_totals: pivotTotals }
         : ownStateWithChartState;
-    return slice.viz_type === 'pivot_table_v2'
+    return isPivotTable
       ? {
           ...ownStateWithTotals,
           pivot_table_metric_layout: activePivotLayout,
@@ -1149,6 +1174,7 @@ const Chart = (props: ChartProps) => {
     chartState,
     dataMask,
     formData,
+    isPivotTable,
     pivotTotals,
     props.id,
     slice.viz_type,
@@ -1397,10 +1423,11 @@ const Chart = (props: ChartProps) => {
         const updated = await editPivotTemplateLibrary(props.dashboardId, {
           action: 'save',
           slot,
+          chart_id: props.id,
           template: {
             name,
             layout: mergeDashboardPivotLayout(
-              library?.templates.find(item => item.slot === slot)?.layout,
+              datasetTemplates.find(item => item.slot === slot)?.layout,
               normalizedLayout,
             ),
           },
@@ -1416,9 +1443,9 @@ const Chart = (props: ChartProps) => {
     },
     [
       boundActionCreators,
+      datasetTemplates,
       dispatch,
       normalizeTemplateLayout,
-      library,
       props.dashboardId,
       props.id,
     ],
@@ -1452,6 +1479,7 @@ const Chart = (props: ChartProps) => {
         const updated = await editPivotTemplateLibrary(props.dashboardId, {
           action: 'delete',
           slot,
+          chart_id: props.id,
         });
         dispatch(setPivotTemplateLibrary(updated, true));
         boundActionCreators.addSuccessToast(t('个人列模板已删除'));
@@ -1655,7 +1683,7 @@ const Chart = (props: ChartProps) => {
             chart.triggerQuery &&
             !(
               !chart.chartUpdateStartTime &&
-              sliceVizType === 'pivot_table_v2' &&
+              isPivotTable &&
               pivotTemplateLibraryLoading
             ) &&
             (Boolean(chart.chartUpdateStartTime) ||

@@ -50,6 +50,7 @@ import { updateDataMask } from 'src/dataMask/actions';
 import { waitForAsyncData } from 'src/middleware/asyncEvent';
 import { ensureAppRoot } from 'src/utils/pathUtils';
 import { safeStringify } from 'src/utils/safeStringify';
+import { supportsPivotCustomColumns } from 'src/dashboard/util/pivotCustomColumns';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import type { Dispatch, Action, AnyAction } from 'redux';
 import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
@@ -969,7 +970,7 @@ export function refreshChart(
       return Promise.resolve();
     }
     let ownState = state.dataMask[chart.id]?.ownState;
-    if (chart.latestQueryFormData?.viz_type === 'pivot_table_v2') {
+    if (supportsPivotCustomColumns(chart.latestQueryFormData?.viz_type)) {
       const dashboardState = (
         state as {
           dashboardState?: {

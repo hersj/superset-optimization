@@ -6,7 +6,11 @@ from sqlalchemy.orm import lazyload
 
 from superset.daos.base import BaseDAO
 from superset.extensions import db
-from superset.models.dashboard_chart_layout import DashboardChartLayout, DashboardPivotLayout
+from superset.models.dashboard_chart_layout import (
+    DashboardChartLayout,
+    DashboardPivotLayout,
+    UserDatasetPivotTemplate,
+)
 from superset.utils import json
 
 
@@ -204,3 +208,59 @@ class DashboardPivotLayoutDAO(BaseDAO[DashboardPivotLayout]):
         if row is not None:
             db.session.delete(row)
             db.session.flush()
+
+
+class UserDatasetPivotTemplateDAO(BaseDAO[UserDatasetPivotTemplate]):
+    @staticmethod
+    def find(user_id: int, datasource_id: int) -> UserDatasetPivotTemplate | None:
+        return (
+            db.session.query(UserDatasetPivotTemplate)
+            .filter_by(user_id=user_id, datasource_id=datasource_id)
+            .one_or_none()
+        )
+
+    @staticmethod
+    def find_for_update(
+        user_id: int, datasource_id: int
+    ) -> UserDatasetPivotTemplate | None:
+        return (
+            db.session.query(UserDatasetPivotTemplate)
+            .options(lazyload("*"))
+            .filter_by(user_id=user_id, datasource_id=datasource_id)
+            .with_for_update()
+            .one_or_none()
+        )
+
+    @staticmethod
+    def find_by_user_and_datasources(
+        user_id: int, datasource_ids: set[int]
+    ) -> dict[int, list[dict[str, Any]]]:
+        if not datasource_ids:
+            return {}
+        rows = (
+            db.session.query(UserDatasetPivotTemplate)
+            .filter(
+                UserDatasetPivotTemplate.user_id == user_id,
+                UserDatasetPivotTemplate.datasource_id.in_(sorted(datasource_ids)),
+            )
+            .all()
+        )
+        result: dict[int, list[dict[str, Any]]] = {}
+        for row in rows:
+            parsed = json.loads(row.templates_json or "[]")
+            if isinstance(parsed, list):
+                result[row.datasource_id] = parsed
+        return result
+
+    @staticmethod
+    def upsert(
+        user_id: int, datasource_id: int, templates: list[dict[str, Any]]
+    ) -> None:
+        row = UserDatasetPivotTemplateDAO.find(user_id, datasource_id)
+        if row is None:
+            row = UserDatasetPivotTemplate(
+                user_id=user_id, datasource_id=datasource_id
+            )
+            db.session.add(row)
+        row.templates_json = json.dumps(templates)
+        db.session.flush()

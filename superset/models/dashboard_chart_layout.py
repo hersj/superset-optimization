@@ -49,3 +49,22 @@ class DashboardPivotLayout(Model, AuditMixinNullable):
     __table_args__ = (
         UniqueConstraint("user_id", "dashboard_id", name="uq_dashboard_pivot_layout_scope"),
     )
+
+
+class UserDatasetPivotTemplate(Model, AuditMixinNullable):
+    """Personal 10-slot pivot column template library shared across dashboards per dataset."""
+
+    __tablename__ = "user_dataset_pivot_templates"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("ab_user.id", ondelete="CASCADE"), nullable=False)
+    datasource_id = Column(Integer, nullable=False, index=True)
+    templates_json = Column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "datasource_id",
+            name="uq_user_dataset_pivot_template_scope",
+        ),
+    )

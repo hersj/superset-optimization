@@ -49,8 +49,9 @@ export type PersonalChartTemplateSelection =
   | null;
 
 export interface PivotTemplateLibrary {
-  version: 2;
+  version: 2 | 3;
   templates: PersonalChartTemplate[];
+  templates_by_datasource?: Record<string, PersonalChartTemplate[]>;
   defaults: Record<string, PersonalChartLayout>;
   legacy_layout: PersonalChartLayout | null;
   selections?: Record<string, PersonalChartTemplateSelection>;

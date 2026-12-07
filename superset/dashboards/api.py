@@ -1231,6 +1231,13 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
                 and type(payload.get("chart_id")) is not int
             ):
                 raise ValueError("Chart ID required")
+            if (
+                payload["action"] in ("save", "delete")
+                and "chart_id" in payload
+                and payload["chart_id"] is not None
+                and type(payload["chart_id"]) is not int
+            ):
+                raise ValueError("Chart ID must be an integer")
             return self.response(200, result=command.edit_library(payload))
         except ValidationError as error:
             return self.response_400(message=error.messages)
@@ -1248,8 +1255,8 @@ class DashboardRestApi(CustomTagsOptimizationMixin, BaseSupersetModelRestApi):
         try:
             current = command.run()
             if request.method == "GET":
-                return self.response(200, result=current.get("legacy_layout") if current and current.get("version") == 2 else current)
-            if current and current.get("version") == 2:
+                return self.response(200, result=current.get("legacy_layout") if current and current.get("version") in (2, 3) else current)
+            if current and current.get("version") in (2, 3):
                 return self.response(409, message="Template library upgraded; reload the page")
             if request.method == "DELETE":
                 command.delete()

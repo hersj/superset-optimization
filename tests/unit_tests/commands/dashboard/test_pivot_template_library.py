@@ -515,3 +515,171 @@ def test_pivot_templates_api_allows_up_to_ten_slots(
     with Flask(__name__).test_request_context(method="PUT", json=payload):
         result = inspect.unwrap(DashboardRestApi.pivot_templates)(api, 44)
     assert result[0] == expected_status
+
+
+def test_dataset_scoped_templates_share_across_dashboards_and_isolate_datasets(
+    mocker: MockerFixture,
+) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from superset.models.dashboard_chart_layout import (
+        DashboardPivotLayout,
+        UserDatasetPivotTemplate,
+    )
+
+    engine = create_engine("sqlite://")
+    DashboardPivotLayout.__table__.create(engine)
+    UserDatasetPivotTemplate.__table__.create(engine)
+    dashboards = {
+        86: SimpleNamespace(
+            id=86,
+            slices=[
+                SimpleNamespace(id=807, datasource_id=184),
+                SimpleNamespace(id=808, datasource_id=184),
+            ],
+        ),
+        87: SimpleNamespace(
+            id=87,
+            slices=[SimpleNamespace(id=823, datasource_id=184)],
+        ),
+        100: SimpleNamespace(
+            id=100,
+            slices=[
+                SimpleNamespace(id=1072, datasource_id=244),
+                SimpleNamespace(id=1080, datasource_id=228),
+            ],
+        ),
+    }
+    try:
+        with Session(engine) as session:
+            mocker.patch("superset.extensions.db.session", session)
+            mocker.patch(
+                "superset.commands.dashboard.chart_layouts.get_user_id",
+                return_value=7,
+            )
+            mocker.patch(
+                "superset.commands.dashboard.chart_layouts.DashboardDAO.get_by_id_or_slug",
+                side_effect=lambda did: dashboards[did],
+            )
+            layout_v3 = {
+                "version": 1,
+                "ordered_metric_ids": ["sales", "profit"],
+                "hidden_metric_ids": [],
+            }
+            layout_v3_v2 = {
+                "version": 1,
+                "ordered_metric_ids": ["profit", "sales"],
+                "hidden_metric_ids": ["sales"],
+            }
+            # 1. Save Slot 1 on Dashboard 86 (dataset 184)
+            cmd86 = DashboardPivotLayoutCommand(86)
+            res86 = cmd86.edit_library(
+                {
+                    "action": "save",
+                    "slot": 1,
+                    "chart_id": 807,
+                    "template": {"name": "核心利润", "layout": layout_v3},
+                }
+            )
+            assert res86["version"] == 3
+            assert res86["templates_by_datasource"]["184"][0]["name"] == "核心利润"
+
+            # 2. Dashboard 87 (same dataset 184) immediately sees Slot 1 and binds chart 823 to it
+            cmd87 = DashboardPivotLayoutCommand(87)
+            lib87 = cmd87.get_library()
+            assert lib87["templates_by_datasource"]["184"][0]["name"] == "核心利润"
+            cmd87.edit_library({"action": "default", "slot": 1, "chart_id": 823})
+            assert cmd87.get_library()["defaults"]["823"] == layout_v3
+
+            # 3. Updating Slot 1 on Dashboard 86 propagates live to Dashboard 87 chart 823
+            cmd86.edit_library(
+                {
+                    "action": "save",
+                    "slot": 1,
+                    "chart_id": 807,
+                    "template": {"name": "核心利润v2", "layout": layout_v3_v2},
+                }
+            )
+            reloaded87 = cmd87.get_library()
+            assert reloaded87["selections"]["823"] == 1
+            assert reloaded87["defaults"]["823"] == layout_v3_v2
+
+            # 4. Multi-dataset Dashboard 100: datasets 244 and 228 each get independent Slot 1
+            cmd100 = DashboardPivotLayoutCommand(100)
+            voc_layout = {
+                "version": 1,
+                "ordered_metric_ids": ["m_voc_1", "m_voc_2"],
+                "hidden_metric_ids": [],
+            }
+            warn_layout = {
+                "version": 1,
+                "ordered_metric_ids": ["m_risk_1"],
+                "hidden_metric_ids": [],
+            }
+            cmd100.edit_library(
+                {
+                    "action": "save",
+                    "slot": 1,
+                    "chart_id": 1072,
+                    "template": {"name": "VOC精简", "layout": voc_layout},
+                }
+            )
+            cmd100.edit_library({"action": "default", "slot": 1, "chart_id": 1072})
+            cmd100.edit_library(
+                {
+                    "action": "save",
+                    "slot": 1,
+                    "chart_id": 1080,
+                    "template": {"name": "预警精简", "layout": warn_layout},
+                }
+            )
+            cmd100.edit_library({"action": "default", "slot": 1, "chart_id": 1080})
+
+            # Deleting Slot 1 on dataset 244 must NOT touch dataset 228 Slot 1 or chart 1080
+            after_del = cmd100.edit_library(
+                {"action": "delete", "slot": 1, "chart_id": 1072}
+            )
+            assert after_del["templates_by_datasource"]["244"] == []
+            assert len(after_del["templates_by_datasource"]["228"]) == 1
+            assert after_del["selections"]["1072"] is None
+            assert after_del["selections"]["1080"] == 1
+            assert after_del["defaults"]["1080"] == warn_layout
+
+            # Multi-dataset dashboard requires chart_id for save/delete
+            with pytest.raises(ValueError, match="Chart ID required"):
+                cmd100.edit_library({"action": "delete", "slot": 1})
+    finally:
+        engine.dispose()
+
+
+def test_pivot_templates_api_rejects_invalid_chart_id_on_save_and_delete(
+    mocker: MockerFixture,
+) -> None:
+    import inspect
+
+    from flask import Flask
+
+    from superset.dashboards.api import DashboardRestApi
+    from superset.dashboards.schemas import (
+        DashboardChartLayoutSchema,
+        DashboardChartTemplateSchema,
+    )
+
+    command = mocker.patch(
+        "superset.dashboards.api.DashboardPivotLayoutCommand"
+    ).return_value
+    api = SimpleNamespace(
+        chart_layout_model_schema=DashboardChartLayoutSchema(),
+        chart_template_model_schema=DashboardChartTemplateSchema(),
+        response=lambda code, **kwargs: (code, kwargs),
+        response_400=lambda **kwargs: (400, kwargs),
+    )
+    for bad_chart_id in (True, "807"):
+        with Flask(__name__).test_request_context(
+            method="PUT",
+            json={"action": "delete", "slot": 1, "chart_id": bad_chart_id},
+        ):
+            result = inspect.unwrap(DashboardRestApi.pivot_templates)(api, 44)
+        assert result[0] == 400
+    command.edit_library.assert_not_called()

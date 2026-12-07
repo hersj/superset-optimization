@@ -798,3 +798,85 @@ test('changed or deleted source template is shown as custom while the snapshot r
     screen.getByRole('button', { name: '列模板：自定义布局' }),
   ).toBeInTheDocument();
 });
+
+test('enables customize columns and column templates on multi-metric antv_s2_pivot without pivot export options', async () => {
+  const props = createProps('antv_s2_pivot');
+  Object.assign(props, {
+    formData: {
+      ...props.formData,
+      viz_type: 'antv_s2_pivot',
+      metrics: ['return_rate', 'refund_rate'],
+    },
+    supersetCanCSV: true,
+    personalChartTemplates: [
+      {
+        slot: 1,
+        name: '品控精简',
+        is_default: false,
+        layout: {
+          version: 1,
+          ordered_metric_ids: ['return_rate', 'refund_rate'],
+          hidden_metric_ids: ['refund_rate'],
+        },
+      },
+      {
+        slot: 2,
+        name: '不兼容模板',
+        is_default: false,
+        layout: {
+          version: 1,
+          ordered_metric_ids: ['other_metric'],
+          hidden_metric_ids: [],
+        },
+      },
+    ],
+    onApplyPersonalChartLayout: jest.fn(),
+  });
+
+  renderWrapper(props);
+  const selector = screen.getByRole('button', { name: '列模板：系统默认' });
+  expect(selector).toBeInTheDocument();
+
+  userEvent.click(selector);
+  expect(await screen.findByText('品控精简')).toBeInTheDocument();
+  expect(screen.queryByText('不兼容模板')).not.toBeInTheDocument();
+
+  userEvent.click(screen.getByRole('button', { name: 'More Options' }));
+  expect(await screen.findByText('Customize columns')).toBeInTheDocument();
+  expect(screen.queryByText('Export to Pivoted .CSV')).not.toBeInTheDocument();
+});
+
+test('hides customize columns on single-metric pivot chart when no saved layout exists', () => {
+  const props = createProps('antv_s2_pivot');
+  Object.assign(props, {
+    formData: {
+      ...props.formData,
+      viz_type: 'antv_s2_pivot',
+      metrics: ['only_metric'],
+    },
+  });
+  renderWrapper(props);
+  expect(
+    screen.queryByRole('button', { name: /列模板/ }),
+  ).not.toBeInTheDocument();
+});
+
+test('shows unseen new metrics badge when chart adds metrics missing from personal layout', () => {
+  const props = createProps(VizType.PivotTable);
+  Object.assign(props, {
+    formData: {
+      ...props.formData,
+      viz_type: VizType.PivotTable,
+      metrics: ['sales', 'profit', 'acos', 'roas'],
+    },
+    personalChartLayout: {
+      version: 1,
+      ordered_metric_ids: ['sales', 'profit'],
+      hidden_metric_ids: [],
+    },
+  });
+  renderWrapper(props);
+  expect(screen.getByRole('button', { name: '有 2 个新增指标未显示' })).toHaveTextContent(
+    '+2新列',
+  );
+});

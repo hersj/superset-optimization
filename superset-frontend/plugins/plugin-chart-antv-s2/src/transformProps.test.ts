@@ -116,3 +116,35 @@ test('keeps custom comparison missing-side semantics', () => {
     rows.find(r => r.lt === 'B' && r.期间对比 === '当前值')?.sales,
   ).toBeNull();
 });
+
+test('applies ownState pivot_table_metric_layout to reorder and hide S2 pivot metrics', () => {
+  const multiMetricFormData = {
+    ...formData,
+    metrics: ['sales', 'profit', 'orders'],
+  };
+  const s2Props = new ChartProps<QueryFormData>({
+    formData: multiMetricFormData,
+    width: 800,
+    height: 500,
+    queriesData: [
+      {
+        data: [{ lt: 'A', sales: 100, profit: 30, orders: 10 }],
+        colnames: ['lt', 'sales', 'profit', 'orders'],
+        coltypes: [1, 0, 0, 0],
+      },
+    ],
+    filterState: { selectedFilters: {} },
+    ownState: {
+      pivot_table_metric_layout: {
+        version: 1,
+        ordered_metric_ids: ['orders', 'sales', 'profit'],
+        hidden_metric_ids: ['profit'],
+      },
+      pivot_table_metric_layout_scope: 'dashboard',
+    },
+    theme: supersetTheme,
+    datasource: { verboseMap: { lt: 'LT' }, columnFormats: {} },
+  });
+  const result = transformProps(s2Props);
+  expect(result.dataConfig.fields.values).toEqual(['orders', 'sales']);
+});

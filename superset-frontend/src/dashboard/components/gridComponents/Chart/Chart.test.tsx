@@ -2011,3 +2011,104 @@ test('defers initial pivot query while pivotTemplateLibraryLoading is true', () 
   });
   expect(capturedChartContainerProps.triggerQuery).toBe(true);
 });
+
+test('supports antv_s2_pivot custom column layout, loading gate, and dataset-scoped template isolation', () => {
+  const ds244Layout = {
+    version: 1,
+    ordered_metric_ids: ['profit', 'sales'],
+    hidden_metric_ids: ['sales'],
+  };
+  const store = createStore(
+    {
+      ...defaultState,
+      sliceEntities: {
+        ...defaultState.sliceEntities,
+        slices: {
+          [queryId]: {
+            ...defaultState.sliceEntities.slices[queryId],
+            viz_type: 'antv_s2_pivot',
+            form_data: {
+              ...defaultState.sliceEntities.slices[queryId].form_data,
+              viz_type: 'antv_s2_pivot',
+              datasource: '244__table',
+              metrics: ['sales', 'profit'],
+            },
+          },
+        },
+      },
+      charts: {
+        ...chartQueries,
+        [queryId]: {
+          ...chartQueries[queryId],
+          triggerQuery: true,
+          chartUpdateStartTime: 0,
+          form_data: {
+            ...chartQueries[queryId].form_data,
+            viz_type: 'antv_s2_pivot',
+            datasource: '244__table',
+            metrics: ['sales', 'profit'],
+          },
+        },
+      },
+      dashboardState: {
+        ...defaultState.dashboardState,
+        pivotTemplateLibraryLoading: true,
+        personalChartLayouts: {
+          [queryId]: ds244Layout,
+        },
+        pivotTemplateLibrary: {
+          version: 3,
+          templates: [
+            {
+              slot: 1,
+              name: '数据集184模板',
+              is_default: false,
+              layout: {
+                version: 1,
+                ordered_metric_ids: ['sales', 'profit'],
+                hidden_metric_ids: [],
+              },
+            },
+          ],
+          templates_by_datasource: {
+            '184': [
+              {
+                slot: 1,
+                name: '数据集184模板',
+                is_default: false,
+                layout: {
+                  version: 1,
+                  ordered_metric_ids: ['sales', 'profit'],
+                  hidden_metric_ids: [],
+                },
+              },
+            ],
+            '244': [
+              {
+                slot: 1,
+                name: '数据集244模板',
+                is_default: false,
+                layout: ds244Layout,
+              },
+            ],
+          },
+          defaults: { [queryId]: ds244Layout },
+          selections: { [queryId]: 1 },
+          legacy_layout: null,
+        },
+      },
+    },
+    reducerIndex,
+  );
+  render(<Chart {...props} isComponentVisible />, { store, useRouter: true });
+  expect(capturedChartContainerProps.triggerQuery).toBe(false);
+  expect(capturedChartContainerProps.ownState).toEqual(
+    expect.objectContaining({
+      pivot_table_metric_layout: ds244Layout,
+      pivot_table_metric_layout_scope: 'dashboard',
+    }),
+  );
+  expect(
+    capturedChartContainerProps.ownState.pivot_table_totals,
+  ).toBeUndefined();
+});

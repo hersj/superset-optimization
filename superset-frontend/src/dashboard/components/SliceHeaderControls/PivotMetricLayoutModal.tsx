@@ -68,6 +68,10 @@ import {
   type PersonalChartTemplate,
   type PersonalChartTemplateSlot,
 } from 'src/dashboard/actions/personalChartLayout';
+import {
+  findNewUnseenMetricIds,
+  isTemplateCompatibleWithMetrics,
+} from 'src/dashboard/util/pivotCustomColumns';
 import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
 import { resolveDimensionChineseLabel } from 'src/dashboard/util/charts/dimensionChineseLabels';
 import {
@@ -363,6 +367,10 @@ const InlineActionLink = styled.button`
 
 const NoticeBanner = styled.div`
   ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: ${theme.sizeUnit * 2}px;
     margin-bottom: ${theme.sizeUnit * 3}px;
     padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
     border-radius: ${theme.borderRadius}px;
@@ -370,6 +378,19 @@ const NoticeBanner = styled.div`
     border: 1px solid ${theme.colorWarningBorder};
     color: ${theme.colorText};
     font-size: ${theme.fontSizeSM}px;
+  `}
+`;
+
+const NewMetricTag = styled.span`
+  ${({ theme }) => css`
+    flex-shrink: 0;
+    font-size: 11px;
+    line-height: 16px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: ${theme.colorWarningBg};
+    border: 1px solid ${theme.colorWarningBorder};
+    color: ${theme.colorWarningText};
   `}
 `;
 
@@ -431,7 +452,7 @@ const GridCheckboxLabel = styled.label<{ disabled?: boolean }>`
     font-size: ${theme.fontSizeSM}px;
     user-select: none;
 
-    > span:last-child {
+    > span.metric-label {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -799,7 +820,10 @@ export default function PivotMetricLayoutModal({
     const numericId = Number(String(datasourceId).split('__')[0]);
     if (!Number.isFinite(numericId) || numericId <= 0) return;
     let cancelled = false;
-    cachedSupersetGet({ endpoint: `/api/v1/dataset/${numericId}` })
+    Promise.resolve()
+      .then(() =>
+        cachedSupersetGet({ endpoint: `/api/v1/dataset/${numericId}` }),
+      )
       .then(({ json }) => {
         if (!cancelled && json?.result) {
           setFetchedDataset(json.result as MetricGroupingDataset);
@@ -1009,6 +1033,10 @@ export default function PivotMetricLayoutModal({
       (!column.metricId || !hiddenSet.has(column.metricId)) &&
       freezeColumns.filter(other => other.key === column.key).length === 1,
   );
+  const showFreezeControl =
+    availableFreezeColumns.length > 0 ||
+    Boolean(frozenColumnKey) ||
+    frozenColumnKey === undefined;
 
   const handleToggleMetric = (metricId: string) => {
     setHiddenMetricIds(current => {
@@ -1116,6 +1144,33 @@ export default function PivotMetricLayoutModal({
     typeof selectedTemplateSlot === 'number'
       ? templates.find(item => item.slot === selectedTemplateSlot)
       : undefined;
+  const compatibleTemplates = useMemo(
+    () =>
+      templates.filter(
+        template =>
+          template.slot === selectedTemplateSlot ||
+          isTemplateCompatibleWithMetrics(template, metrics),
+      ),
+    [metrics, selectedTemplateSlot, templates],
+  );
+  const incompatibleTemplateCount =
+    templates.length - compatibleTemplates.length;
+  const activeBaselineLayout =
+    selectedTemplateSlot === 'system-default'
+      ? null
+      : selectedTemplate?.layout || dashboardSharedLayout || initialLayout;
+  const newUnseenMetricIds = useMemo(
+    () => findNewUnseenMetricIds(metrics, activeBaselineLayout),
+    [activeBaselineLayout, metrics],
+  );
+  const newUnseenMetricIdSet = useMemo(
+    () => new Set(newUnseenMetricIds),
+    [newUnseenMetricIds],
+  );
+  const hiddenNewMetricIds = useMemo(
+    () => newUnseenMetricIds.filter(id => hiddenSet.has(id)),
+    [hiddenSet, newUnseenMetricIds],
+  );
 
   const projectTemplateForCurrentChart = (
     templateLayout: PersonalChartLayout,
@@ -1370,7 +1425,7 @@ export default function PivotMetricLayoutModal({
                     </TemplateMenuSectionTitle>
                   )}
 
-                  {templates.map(template => {
+                  {compatibleTemplates.map(template => {
                     const isRenaming = renamingSlot === template.slot;
                     return (
                       <TemplateMenuItem
@@ -1464,6 +1519,14 @@ export default function PivotMetricLayoutModal({
                     );
                   })}
 
+                  {incompatibleTemplateCount > 0 && (
+                    <TemplateMenuSectionTitle>
+                      {t('已隐藏 %(count)s 个其他图表的同数据集模板', {
+                        count: incompatibleTemplateCount,
+                      })}
+                    </TemplateMenuSectionTitle>
+                  )}
+
                   {legacyTemplates.length > 0 && (
                     <>
                       <TemplateMenuDivider />
@@ -1528,39 +1591,43 @@ export default function PivotMetricLayoutModal({
               />
             </SearchBox>
 
-            <FreezeControl>
-              <span>{t('冻结列')}</span>
-              <select
-                aria-label={t('冻结到哪一列')}
-                value={
-                  frozenColumnKey === undefined
-                    ? '__legacy__'
-                    : frozenColumnKey || ''
-                }
-                disabled={isSaving}
-                onChange={event => setFrozenColumnKey(event.target.value || null)}
-              >
-                <option value="">{t('不冻结')}</option>
-                {frozenColumnKey === undefined && (
-                  <option value="__legacy__" disabled>
-                    {t('保留原冻结设置（请选择列名以更新）')}
-                  </option>
-                )}
-                {availableFreezeColumns.map(column => (
-                  <option key={column.key} value={column.key}>
-                    {column.label}
-                  </option>
-                ))}
-                {frozenColumnKey &&
-                  !availableFreezeColumns.some(
-                    column => column.key === frozenColumnKey,
-                  ) && (
-                    <option value={frozenColumnKey}>
-                      {t('原冻结边界列当前不存在（不冻结）')}
+            {showFreezeControl && (
+              <FreezeControl>
+                <span>{t('冻结列')}</span>
+                <select
+                  aria-label={t('冻结到哪一列')}
+                  value={
+                    frozenColumnKey === undefined
+                      ? '__legacy__'
+                      : frozenColumnKey || ''
+                  }
+                  disabled={isSaving}
+                  onChange={event =>
+                    setFrozenColumnKey(event.target.value || null)
+                  }
+                >
+                  <option value="">{t('不冻结')}</option>
+                  {frozenColumnKey === undefined && (
+                    <option value="__legacy__" disabled>
+                      {t('保留原冻结设置（请选择列名以更新）')}
                     </option>
                   )}
-              </select>
-            </FreezeControl>
+                  {availableFreezeColumns.map(column => (
+                    <option key={column.key} value={column.key}>
+                      {column.label}
+                    </option>
+                  ))}
+                  {frozenColumnKey &&
+                    !availableFreezeColumns.some(
+                      column => column.key === frozenColumnKey,
+                    ) && (
+                      <option value={frozenColumnKey}>
+                        {t('原冻结边界列当前不存在（不冻结）')}
+                      </option>
+                    )}
+                </select>
+              </FreezeControl>
+            )}
           </LeftToolbar>
 
           <LeftScrollArea>
@@ -1569,6 +1636,22 @@ export default function PivotMetricLayoutModal({
                 {t(
                   '当前指标存在重复或缺少稳定标识，仍可查看和调整，但不能保存为个人模板。',
                 )}
+              </NoticeBanner>
+            )}
+
+            {hiddenNewMetricIds.length > 0 && (
+              <NoticeBanner>
+                <span>
+                  {t('检测到 %(count)s 个新增指标（历史布局中默认未勾选）', {
+                    count: hiddenNewMetricIds.length,
+                  })}
+                </span>
+                <InlineActionLink
+                  type="button"
+                  onClick={() => setIdsVisibility(hiddenNewMetricIds, true)}
+                >
+                  {t('一键勾选新列')}
+                </InlineActionLink>
               </NoticeBanner>
             )}
 
@@ -1655,7 +1738,10 @@ export default function PivotMetricLayoutModal({
                               disabled={disableToggle}
                               onChange={() => handleToggleMetric(metric.id)}
                             />
-                            <span>{metric.label}</span>
+                            <span className="metric-label">{metric.label}</span>
+                            {newUnseenMetricIdSet.has(metric.id) && (
+                              <NewMetricTag>{t('新')}</NewMetricTag>
+                            )}
                           </GridCheckboxLabel>
                         );
                       })}
