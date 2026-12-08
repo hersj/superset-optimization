@@ -33,22 +33,31 @@ type Connection = {
 
 const endpoint = '/api/v1/mcp_connections/';
 const CANONICAL_MCP_ORIGIN = 'https://superset.kakanuo.com';
+const DIRECT_BEARER_MCP_URL = 'https://8.163.67.219/mcp';
 
 export function resolveMcpConnectionUrl(
   loc: Pick<Location, 'protocol' | 'hostname' | 'port' | 'origin'>,
-): { url: string; isInsecureDirectIp: boolean } {
-  const isIpHost = /^(\d{1,3}\.){3}\d{1,3}$/.test(loc.hostname);
-  const isInsecureDirectIp =
-    (isIpHost || loc.port === '8088') && loc.hostname !== 'localhost';
-  if (isInsecureDirectIp) {
+): {
+  url: string;
+  oauthUrl: string;
+  isInsecureDirectIp: boolean;
+} {
+  const isLocal = loc.hostname === 'localhost' || loc.hostname === '127.0.0.1';
+  if (isLocal) {
+    const localUrl = new URL('/mcp', loc.origin).href;
     return {
-      url: `${CANONICAL_MCP_ORIGIN}/mcp`,
-      isInsecureDirectIp: true,
+      url: localUrl,
+      oauthUrl: localUrl,
+      isInsecureDirectIp: false,
     };
   }
+  const isIpHost = /^(\d{1,3}\.){3}\d{1,3}$/.test(loc.hostname);
+  const isInsecureDirectIp =
+    loc.protocol === 'http:' && (isIpHost || loc.port === '8088');
   return {
-    url: new URL('/mcp', loc.origin).href,
-    isInsecureDirectIp: false,
+    url: DIRECT_BEARER_MCP_URL,
+    oauthUrl: `${CANONICAL_MCP_ORIGIN}/mcp`,
+    isInsecureDirectIp,
   };
 }
 
@@ -367,7 +376,9 @@ export default function McpConnections() {
   const [available, setAvailable] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const { url, isInsecureDirectIp } = resolveMcpConnectionUrl(window.location);
+  const { url, oauthUrl, isInsecureDirectIp } = resolveMcpConnectionUrl(
+    window.location,
+  );
   const date = new Intl.DateTimeFormat(document.documentElement.lang || 'en', {
     dateStyle: 'medium',
   });
@@ -610,13 +621,26 @@ export default function McpConnections() {
             </div>
           </dl>
           <div className="address">
-            <strong>{t('Connection address')}</strong>
+            <strong>个人令牌直连地址（WorkBuddy / Codex / Windows 推荐）</strong>
             <div className="actions">
               <code>{url}</code>
               <Button buttonStyle="link" onClick={() => copy(url)}>
                 {t('Copy address')}
               </Button>
             </div>
+            {oauthUrl !== url && (
+              <>
+                <strong style={{ display: 'block', marginTop: 10 }}>
+                  OAuth 域名地址（ChatGPT 一键登录）
+                </strong>
+                <div className="actions">
+                  <code>{oauthUrl}</code>
+                  <Button buttonStyle="link" onClick={() => copy(oauthUrl)}>
+                    复制 OAuth 地址
+                  </Button>
+                </div>
+              </>
+            )}
             <div className="sop-jump">
               <a href="#mcp-sop">查看接入指南（ChatGPT OAuth / 个人令牌 SOP）</a>
             </div>
@@ -688,9 +712,10 @@ export default function McpConnections() {
       <section className="sop" id="mcp-sop" aria-labelledby="mcp-sop-title">
         <h2 id="mcp-sop-title">接入指南（SOP）</h2>
         <p className="sop-subtitle">
-          统一接入地址：<code>{url}</code>
-          ，同时支持 OAuth 一键登录与个人令牌两种接入方式，均严格沿用您本人的
-          Superset 角色与行级数据权限。
+          个人令牌客户端（WorkBuddy / Codex / Windows）推荐使用直连 HTTPS 地址{' '}
+          <code>{url}</code>；ChatGPT OAuth 一键登录使用域名地址{' '}
+          <code>{oauthUrl}</code>，两者均严格沿用您本人的 Superset
+          角色与行级数据权限。
         </p>
 
         <div className="sop-grid">
@@ -702,7 +727,7 @@ export default function McpConnections() {
                 进入客户端自定义 MCP / 插件设置，点击添加自定义 MCP 服务器。
               </li>
               <li>
-                服务器 URL 填写 <code>{url}</code>，身份验证选择{' '}
+                服务器 URL 填写 <code>{oauthUrl}</code>，身份验证选择{' '}
                 <strong>OAuth</strong>（无需展开填写高级 OAuth 设置）。
               </li>
               <li>
@@ -755,7 +780,8 @@ export default function McpConnections() {
             </li>
             <li>
               <strong>开了代理/梯子后连接超时或报 SSL 错误</strong>
-              ：请在代理软件中将 <code>{window.location.hostname}</code>{' '}
+              ：请在代理软件中将 <code>8.163.67.219</code> 与{' '}
+              <code>superset.kakanuo.com</code>{' '}
               加入直连 / 绕过代理（DIRECT）规则后重试。
             </li>
             <li>

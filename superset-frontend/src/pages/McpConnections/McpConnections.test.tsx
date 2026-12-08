@@ -177,7 +177,7 @@ test('falls back to execCommand copy and renders selectable JSON preview when cl
   post.mockRestore();
 });
 
-test('resolveMcpConnectionUrl forces canonical HTTPS domain when accessed via direct IP or port 8088', () => {
+test('resolveMcpConnectionUrl uses direct IP HTTPS for Bearer and domain HTTPS for OAuth in production', () => {
   expect(
     resolveMcpConnectionUrl({
       protocol: 'http:',
@@ -186,7 +186,8 @@ test('resolveMcpConnectionUrl forces canonical HTTPS domain when accessed via di
       origin: 'http://8.163.67.219:8088',
     }),
   ).toEqual({
-    url: 'https://superset.kakanuo.com/mcp',
+    url: 'https://8.163.67.219/mcp',
+    oauthUrl: 'https://superset.kakanuo.com/mcp',
     isInsecureDirectIp: true,
   });
 
@@ -198,7 +199,8 @@ test('resolveMcpConnectionUrl forces canonical HTTPS domain when accessed via di
       origin: 'https://superset.kakanuo.com',
     }),
   ).toEqual({
-    url: 'https://superset.kakanuo.com/mcp',
+    url: 'https://8.163.67.219/mcp',
+    oauthUrl: 'https://superset.kakanuo.com/mcp',
     isInsecureDirectIp: false,
   });
 });
