@@ -26,10 +26,10 @@ import {
 } from 'spec/helpers/testing-library';
 import McpConnections, { resolveMcpConnectionUrl } from './index';
 
-test('creates, copies and revokes a personal MCP connection', async () => {
+test('creates, copies JSON and Authorization header, and revokes a personal MCP connection', async () => {
   const connection = {
     id: 'b2a2f266-6f88-4c1c-8450-c17d264e8f6a',
-    label: 'Work laptop',
+    label: 'WorkBuddy',
     status: 'active',
     expires_at: 1893456000,
   };
@@ -38,55 +38,66 @@ test('creates, copies and revokes a personal MCP connection', async () => {
     json: { result: [] },
   });
   const post = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
-    response: new Response(null, { status: 201 }),
-    json: { result: connection, token: 'test-only-credential' },
+    response: new Response(),
+    json: { result: connection, token: 'sfmcp_test_only_credential' },
   });
-  const revoke = jest
-    .spyOn(SupersetClient, 'delete')
-    .mockResolvedValue(new Response(null, { status: 204 }));
+  const revoke = jest.spyOn(SupersetClient, 'delete').mockResolvedValue({
+    response: new Response(null, { status: 204 }),
+  } as never);
   const writeText = jest.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
   });
+
   render(<McpConnections />, { useRedux: true });
 
-  await screen.findByText('Create a connection to get started.');
-  const expiration = screen.getByRole('combobox', { name: 'Expires in' });
-  expect(expiration).toHaveValue('30');
-  expect(
-    within(expiration).getByRole('option', { name: '180 days' }),
-  ).toBeVisible();
+  expect(await screen.findByText(/暂无历史连接/)).toBeVisible();
+
+  const expiration = screen.getByRole('combobox', { name: '有效期' });
+  expect(expiration).toHaveValue('90');
   await userEvent.selectOptions(expiration, '365');
-  await userEvent.type(
-    screen.getByRole('textbox', { name: 'Connection name' }),
-    connection.label,
+
+  // Click quick-fill preset chip instead of typing manually
+  userEvent.click(screen.getByRole('button', { name: 'WorkBuddy' }));
+  expect(screen.getByRole('textbox', { name: '连接备注名称' })).toHaveValue(
+    'WorkBuddy',
   );
+
   await act(async () => {
-    userEvent.click(screen.getByRole('button', { name: 'Create connection' }));
+    userEvent.click(screen.getByRole('button', { name: /生成专属连接配置/ }));
   });
-  const copyConfiguration = await screen.findByRole('button', {
-    name: 'Copy connection configuration',
-  });
-  await act(async () => {
-    userEvent.click(copyConfiguration);
-  });
+
   expect(post).toHaveBeenCalledWith({
     endpoint: '/api/v1/mcp_connections/',
-    jsonPayload: { label: connection.label, days: 365 },
+    jsonPayload: { label: 'WorkBuddy', days: 365 },
+  });
+
+  const copyJsonBtn = await screen.findByRole('button', {
+    name: /复制完整 JSON 配置/,
+  });
+  await act(async () => {
+    userEvent.click(copyJsonBtn);
   });
   expect(JSON.parse(writeText.mock.calls[0][0]).mcpServers.superset).toEqual({
     url: new URL('/mcp', window.location.origin).href,
-    headers: { Authorization: 'Bearer test-only-credential' },
+    headers: { Authorization: 'Bearer sfmcp_test_only_credential' },
   });
 
-  await userEvent.click(
-    screen.getByRole('button', { name: `Revoke ${connection.label}` }),
-  );
+  // Verify copying full Authorization header value (with Bearer prefix)
+  await act(async () => {
+    userEvent.click(
+      screen.getByRole('button', { name: /复制 Authorization 标头值/ }),
+    );
+  });
+  expect(writeText.mock.calls[1][0]).toBe('Bearer sfmcp_test_only_credential');
+
+  // Revoke flow
+  userEvent.click(screen.getByRole('button', { name: '撤销 WorkBuddy' }));
   await act(async () => {
     userEvent.click(
       within(screen.getByRole('dialog')).getByRole('button', {
-        name: 'Revoke connection',
+        name: '确认撤销',
       }),
     );
   });
@@ -94,32 +105,34 @@ test('creates, copies and revokes a personal MCP connection', async () => {
     endpoint: `/api/v1/mcp_connections/${connection.id}`,
     parseMethod: 'raw',
   });
-  expect(await screen.findByText('Revoked')).toBeVisible();
+  expect(await screen.findByText('已撤销')).toBeVisible();
   expect(
-    screen.queryByRole('button', { name: 'Copy connection configuration' }),
+    screen.queryByRole('button', { name: /复制完整 JSON 配置/ }),
   ).not.toBeInTheDocument();
+
   Reflect.deleteProperty(navigator, 'clipboard');
   get.mockRestore();
   post.mockRestore();
   revoke.mockRestore();
 });
 
-test('renders MCP OAuth and Bearer setup SOP guide', async () => {
+test('switches client setup tabs cleanly between WorkBuddy, ChatGPT OAuth, and Codex', async () => {
   const get = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
     response: new Response(),
     json: { result: [] },
   });
   render(<McpConnections />, { useRedux: true });
 
-  await screen.findByText('Create a connection to get started.');
-  expect(
-    screen.getByRole('heading', { name: '接入指南（SOP）' }),
-  ).toBeVisible();
-  expect(screen.getByText(/方式一 · OAuth 一键登录/)).toBeVisible();
-  expect(screen.getByText(/方式二 · 个人令牌（Bearer）/)).toBeVisible();
-  expect(
-    screen.getByText('常见问题、取数建议与安全说明（点击展开）'),
-  ).toBeVisible();
+  await screen.findByText(/暂无历史连接/);
+  expect(screen.getByRole('heading', { name: '连接您的 AI 助手' })).toBeVisible();
+  expect(screen.getByText(/切勿让 AI 自行在本机写脚本/)).toBeVisible();
+
+  userEvent.click(screen.getByRole('tab', { name: /ChatGPT/ }));
+  expect(screen.getByText(/使用 ChatGPT 无需在下方手动新建令牌/)).toBeVisible();
+
+  userEvent.click(screen.getByRole('tab', { name: /Codex 桌面端/ }));
+  expect(screen.getByText(/务必留空不填/)).toBeVisible();
+
   get.mockRestore();
 });
 
@@ -146,32 +159,34 @@ test('falls back to execCommand copy and renders selectable JSON preview when cl
   });
 
   render(<McpConnections />, { useRedux: true });
-  await screen.findByText('Create a connection to get started.');
+  await screen.findByText(/暂无历史连接/);
   await userEvent.type(
-    screen.getByRole('textbox', { name: 'Connection name' }),
+    screen.getByRole('textbox', { name: '连接备注名称' }),
     'Win PC',
   );
   await act(async () => {
-    userEvent.click(screen.getByRole('button', { name: 'Create connection' }));
+    userEvent.click(screen.getByRole('button', { name: /生成专属连接配置/ }));
   });
 
   const preview = (await screen.findByRole('textbox', {
     name: 'MCP 连接配置 JSON',
   })) as HTMLTextAreaElement;
-  expect(JSON.parse(preview.value).mcpServers.superset.headers.Authorization).toBe(
-    'Bearer sfmcp_win_test_token',
-  );
+  expect(
+    JSON.parse(preview.value).mcpServers.superset.headers.Authorization,
+  ).toBe('Bearer sfmcp_win_test_token');
   expect(
     screen.getByRole('button', { name: '下载 mcp.json' }),
   ).toBeVisible();
 
   await act(async () => {
     userEvent.click(
-      screen.getByRole('button', { name: 'Copy connection configuration' }),
+      screen.getByRole('button', { name: /复制完整 JSON 配置/ }),
     );
   });
   expect(execCommand).toHaveBeenCalledWith('copy');
-  expect(await screen.findByText('Copied.')).toBeVisible();
+  expect(
+    await screen.findByRole('button', { name: /✓ 已复制 JSON 配置/ }),
+  ).toBeVisible();
 
   get.mockRestore();
   post.mockRestore();
