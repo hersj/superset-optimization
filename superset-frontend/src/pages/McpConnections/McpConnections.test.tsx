@@ -50,22 +50,21 @@ test('creates, copies JSON and Authorization header, and revokes a personal MCP 
     value: { writeText },
   });
 
-  render(<McpConnections />, { useRedux: true });
+  render(<McpConnections />, { useRedux: true, useRouter: true });
 
-  expect(await screen.findByText(/暂无历史连接/)).toBeVisible();
+  expect(await screen.findByText(/暂无连接记录/)).toBeVisible();
 
   const expiration = screen.getByRole('combobox', { name: '有效期' });
   expect(expiration).toHaveValue('90');
   await userEvent.selectOptions(expiration, '365');
 
-  // Click quick-fill preset chip instead of typing manually
   userEvent.click(screen.getByRole('button', { name: 'WorkBuddy' }));
-  expect(screen.getByRole('textbox', { name: '连接备注名称' })).toHaveValue(
+  expect(screen.getByRole('textbox', { name: '连接名称' })).toHaveValue(
     'WorkBuddy',
   );
 
   await act(async () => {
-    userEvent.click(screen.getByRole('button', { name: /生成专属连接配置/ }));
+    userEvent.click(screen.getByRole('button', { name: '创建连接' }));
   });
 
   expect(post).toHaveBeenCalledWith({
@@ -74,7 +73,7 @@ test('creates, copies JSON and Authorization header, and revokes a personal MCP 
   });
 
   const copyJsonBtn = await screen.findByRole('button', {
-    name: /复制完整 JSON 配置/,
+    name: '复制 JSON 配置',
   });
   await act(async () => {
     userEvent.click(copyJsonBtn);
@@ -84,15 +83,13 @@ test('creates, copies JSON and Authorization header, and revokes a personal MCP 
     headers: { Authorization: 'Bearer sfmcp_test_only_credential' },
   });
 
-  // Verify copying full Authorization header value (with Bearer prefix)
   await act(async () => {
     userEvent.click(
-      screen.getByRole('button', { name: /复制 Authorization 标头值/ }),
+      screen.getByRole('button', { name: '复制 Authorization 标头值' }),
     );
   });
   expect(writeText.mock.calls[1][0]).toBe('Bearer sfmcp_test_only_credential');
 
-  // Revoke flow
   userEvent.click(screen.getByRole('button', { name: '撤销 WorkBuddy' }));
   await act(async () => {
     userEvent.click(
@@ -107,7 +104,7 @@ test('creates, copies JSON and Authorization header, and revokes a personal MCP 
   });
   expect(await screen.findByText('已撤销')).toBeVisible();
   expect(
-    screen.queryByRole('button', { name: /复制完整 JSON 配置/ }),
+    screen.queryByRole('button', { name: '复制 JSON 配置' }),
   ).not.toBeInTheDocument();
 
   Reflect.deleteProperty(navigator, 'clipboard');
@@ -121,17 +118,17 @@ test('switches client setup tabs cleanly between WorkBuddy, ChatGPT OAuth, and C
     response: new Response(),
     json: { result: [] },
   });
-  render(<McpConnections />, { useRedux: true });
+  render(<McpConnections />, { useRedux: true, useRouter: true });
 
-  await screen.findByText(/暂无历史连接/);
-  expect(screen.getByRole('heading', { name: '连接您的 AI 助手' })).toBeVisible();
-  expect(screen.getByText(/切勿让 AI 自行在本机写脚本/)).toBeVisible();
+  await screen.findByText(/暂无连接记录/);
+  expect(screen.getByText('AI 助手接入')).toBeVisible();
+  expect(screen.getByText(/请勿让 AI 在本机自建脚本/)).toBeVisible();
 
   userEvent.click(screen.getByRole('tab', { name: /ChatGPT/ }));
-  expect(screen.getByText(/使用 ChatGPT 无需在下方手动新建令牌/)).toBeVisible();
+  expect(screen.getByText(/无需在上方新建令牌/)).toBeVisible();
 
   userEvent.click(screen.getByRole('tab', { name: /Codex 桌面端/ }));
-  expect(screen.getByText(/务必留空不填/)).toBeVisible();
+  expect(screen.getByText('留空不填')).toBeVisible();
 
   get.mockRestore();
 });
@@ -158,14 +155,14 @@ test('falls back to execCommand copy and renders selectable JSON preview when cl
     value: execCommand,
   });
 
-  render(<McpConnections />, { useRedux: true });
-  await screen.findByText(/暂无历史连接/);
+  render(<McpConnections />, { useRedux: true, useRouter: true });
+  await screen.findByText(/暂无连接记录/);
   await userEvent.type(
-    screen.getByRole('textbox', { name: '连接备注名称' }),
+    screen.getByRole('textbox', { name: '连接名称' }),
     'Win PC',
   );
   await act(async () => {
-    userEvent.click(screen.getByRole('button', { name: /生成专属连接配置/ }));
+    userEvent.click(screen.getByRole('button', { name: '创建连接' }));
   });
 
   const preview = (await screen.findByRole('textbox', {
@@ -179,13 +176,11 @@ test('falls back to execCommand copy and renders selectable JSON preview when cl
   ).toBeVisible();
 
   await act(async () => {
-    userEvent.click(
-      screen.getByRole('button', { name: /复制完整 JSON 配置/ }),
-    );
+    userEvent.click(screen.getByRole('button', { name: '复制 JSON 配置' }));
   });
   expect(execCommand).toHaveBeenCalledWith('copy');
   expect(
-    await screen.findByRole('button', { name: /✓ 已复制 JSON 配置/ }),
+    await screen.findByRole('button', { name: '已复制 JSON' }),
   ).toBeVisible();
 
   get.mockRestore();
