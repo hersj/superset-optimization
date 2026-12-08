@@ -24,7 +24,7 @@ import {
   userEvent,
   within,
 } from 'spec/helpers/testing-library';
-import McpConnections from './index';
+import McpConnections, { resolveMcpConnectionUrl } from './index';
 
 test('creates, copies and revokes a personal MCP connection', async () => {
   const connection = {
@@ -121,4 +121,84 @@ test('renders MCP OAuth and Bearer setup SOP guide', async () => {
     screen.getByText('常见问题、取数建议与安全说明（点击展开）'),
   ).toBeVisible();
   get.mockRestore();
+});
+
+test('falls back to execCommand copy and renders selectable JSON preview when clipboard API is unavailable', async () => {
+  const connection = {
+    id: 'fallback-copy-id',
+    label: 'Win PC',
+    status: 'active',
+    expires_at: 1893456000,
+  };
+  const get = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    response: new Response(),
+    json: { result: [] },
+  });
+  const post = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
+    json: { result: connection, token: 'sfmcp_win_test_token' },
+  });
+  Reflect.deleteProperty(navigator, 'clipboard');
+  const execCommand = jest.fn().mockReturnValue(true);
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: execCommand,
+  });
+
+  render(<McpConnections />, { useRedux: true });
+  await screen.findByText('Create a connection to get started.');
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Connection name' }),
+    'Win PC',
+  );
+  await act(async () => {
+    userEvent.click(screen.getByRole('button', { name: 'Create connection' }));
+  });
+
+  const preview = (await screen.findByRole('textbox', {
+    name: 'MCP 连接配置 JSON',
+  })) as HTMLTextAreaElement;
+  expect(JSON.parse(preview.value).mcpServers.superset.headers.Authorization).toBe(
+    'Bearer sfmcp_win_test_token',
+  );
+  expect(
+    screen.getByRole('button', { name: '下载 mcp.json' }),
+  ).toBeVisible();
+
+  await act(async () => {
+    userEvent.click(
+      screen.getByRole('button', { name: 'Copy connection configuration' }),
+    );
+  });
+  expect(execCommand).toHaveBeenCalledWith('copy');
+  expect(await screen.findByText('Copied.')).toBeVisible();
+
+  get.mockRestore();
+  post.mockRestore();
+});
+
+test('resolveMcpConnectionUrl forces canonical HTTPS domain when accessed via direct IP or port 8088', () => {
+  expect(
+    resolveMcpConnectionUrl({
+      protocol: 'http:',
+      hostname: '8.163.67.219',
+      port: '8088',
+      origin: 'http://8.163.67.219:8088',
+    }),
+  ).toEqual({
+    url: 'https://superset.kakanuo.com/mcp',
+    isInsecureDirectIp: true,
+  });
+
+  expect(
+    resolveMcpConnectionUrl({
+      protocol: 'https:',
+      hostname: 'superset.kakanuo.com',
+      port: '',
+      origin: 'https://superset.kakanuo.com',
+    }),
+  ).toEqual({
+    url: 'https://superset.kakanuo.com/mcp',
+    isInsecureDirectIp: false,
+  });
 });

@@ -32,6 +32,54 @@ type Connection = {
 };
 
 const endpoint = '/api/v1/mcp_connections/';
+const CANONICAL_MCP_ORIGIN = 'https://superset.kakanuo.com';
+
+export function resolveMcpConnectionUrl(
+  loc: Pick<Location, 'protocol' | 'hostname' | 'port' | 'origin'>,
+): { url: string; isInsecureDirectIp: boolean } {
+  const isIpHost = /^(\d{1,3}\.){3}\d{1,3}$/.test(loc.hostname);
+  const isInsecureDirectIp =
+    (isIpHost || loc.port === '8088') && loc.hostname !== 'localhost';
+  if (isInsecureDirectIp) {
+    return {
+      url: `${CANONICAL_MCP_ORIGIN}/mcp`,
+      isInsecureDirectIp: true,
+    };
+  }
+  return {
+    url: new URL('/mcp', loc.origin).href,
+    isInsecureDirectIp: false,
+  };
+}
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to execCommand below for HTTP or restricted Windows browsers
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  textarea.setSelectionRange(0, text.length);
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+}
 
 const Layout = styled.main`
   max-width: 1120px;
@@ -144,6 +192,31 @@ const Layout = styled.main`
   }
   .receipt p {
     margin: 5px 0;
+  }
+  .origin-warning {
+    margin-top: 12px;
+    padding: 10px 14px;
+    border-radius: ${({ theme }) => theme.borderRadius}px;
+    border: 1px solid ${({ theme }) => theme.colorWarningBorder};
+    background: ${({ theme }) => theme.colorWarningBg};
+    color: ${({ theme }) => theme.colorText};
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .config-preview {
+    width: 100%;
+    min-height: 156px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    font-family: ${({ theme }) => theme.fontFamilyCode};
+    font-size: 12px;
+    line-height: 1.5;
+    color: ${({ theme }) => theme.colorText};
+    background: ${({ theme }) => theme.colorBgContainer};
+    border: 1px solid ${({ theme }) => theme.colorBorder};
+    border-radius: ${({ theme }) => theme.borderRadius}px;
+    resize: vertical;
+    box-sizing: border-box;
   }
   .status-message {
     min-height: 22px;
@@ -294,7 +367,7 @@ export default function McpConnections() {
   const [available, setAvailable] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const url = new URL('/mcp', window.location.origin).href;
+  const { url, isInsecureDirectIp } = resolveMcpConnectionUrl(window.location);
   const date = new Intl.DateTimeFormat(document.documentElement.lang || 'en', {
     dateStyle: 'medium',
   });
@@ -368,13 +441,48 @@ export default function McpConnections() {
   async function copy(text: string) {
     setError('');
     setMessage('');
-    try {
-      await navigator.clipboard.writeText(text);
+    const copied = await copyTextWithFallback(text);
+    if (copied) {
       setMessage(t('Copied.'));
-    } catch {
-      setError(t('Clipboard unavailable. Select the text to copy it.'));
+    } else {
+      setError(
+        '自动复制受限，请直接点击下方配置框按 Ctrl+C 手动复制，或点击「下载 mcp.json」。',
+      );
     }
   }
+
+  function downloadConfigFile(jsonText: string) {
+    const blob = new Blob([`${jsonText}\n`], {
+      type: 'application/json;charset=utf-8',
+    });
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = 'mcp.json';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(blobUrl);
+    setError('');
+    setMessage('已下载 mcp.json，可直接覆盖或合并到客户端配置文件。');
+  }
+
+  const createdConfigJson = created
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            superset: {
+              url,
+              headers: {
+                Authorization: `Bearer ${created.token}`,
+              },
+            },
+          },
+        },
+        null,
+        2,
+      )
+    : '';
 
   const statusLabel = {
     active: t('Active'),
@@ -387,6 +495,16 @@ export default function McpConnections() {
       <div className="secondary">{t('Personal settings')}</div>
       <h1>{t('Connect AI Assistant')}</h1>
       <p>{t('Query your Superset charts and data from your AI assistant.')}</p>
+      {isInsecureDirectIp && (
+        <div className="origin-warning" role="note">
+          当前通过 IP/端口（<code>{window.location.origin}</code>
+          ）访问，部分 Windows 浏览器会限制剪贴板且该端口不转发 MCP。建议改用正式域名{' '}
+          <a href={`${CANONICAL_MCP_ORIGIN}/mcp-connections/`}>
+            {CANONICAL_MCP_ORIGIN}/mcp-connections/
+          </a>
+          ；下方 MCP 连接地址已自动修正为 <code>{url}</code>。
+        </div>
+      )}
 
       <div className="setup">
         <section aria-labelledby="mcp-create">
@@ -443,28 +561,23 @@ export default function McpConnections() {
                   {showToken ? t('Hide token') : t('Show token')}
                 </Button>
               </div>
+              <textarea
+                className="config-preview"
+                readOnly
+                aria-label="MCP 连接配置 JSON"
+                value={createdConfigJson}
+                onFocus={event => event.currentTarget.select()}
+                onClick={event => event.currentTarget.select()}
+              />
               <div className="actions">
-                <Button
-                  onClick={() =>
-                    copy(
-                      JSON.stringify(
-                        {
-                          mcpServers: {
-                            superset: {
-                              url,
-                              headers: {
-                                Authorization: `Bearer ${created.token}`,
-                              },
-                            },
-                          },
-                        },
-                        null,
-                        2,
-                      ),
-                    )
-                  }
-                >
+                <Button onClick={() => copy(createdConfigJson)}>
                   {t('Copy connection configuration')}
+                </Button>
+                <Button
+                  buttonStyle="secondary"
+                  onClick={() => downloadConfigFile(createdConfigJson)}
+                >
+                  下载 mcp.json
                 </Button>
                 <Button buttonStyle="link" onClick={() => copy(created.token)}>
                   {t('Copy token')}
@@ -625,7 +738,10 @@ export default function McpConnections() {
             </ol>
             <div className="sop-note">
               注意：若客户端有「Bearer 令牌环境变量」输入框，请留空并填在
-              「标头 / Headers」里，不要直接把令牌粘贴到环境变量名框中。
+              「标头 / Headers」里，不要直接把令牌粘贴到环境变量名框中。Windows
+              用户若客户端内无法直接粘贴，可点「下载 mcp.json」或用记事本打开{' '}
+              <code>C:\Users\&lt;用户名&gt;\.workbuddy\mcp.json</code>{' '}
+              覆盖保存（务必使用 <code>{url}</code>）。
             </div>
           </div>
         </div>
