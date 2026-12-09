@@ -140,6 +140,79 @@ describe('getFormDataWithExtraFilters', () => {
     expect(args.chart.form_data.order_desc).toBe(true);
   });
 
+  test('falls back personal_sort to null when dynamic groupby removes the sorted dimension', () => {
+    const customizationId = 'CHART_CUSTOMIZATION-dynamic-dim';
+    const pivotArgs = {
+      ...mockArgs,
+      sliceId: 823,
+      chart: {
+        ...mockChart,
+        id: 823,
+        form_data: {
+          ...mockChart.form_data,
+          datasource: '184__table',
+          viz_type: 'pivot_table_v2',
+          groupbyRows: ['lt', 'operator_engineer_name', 'kk_sku', 'grade'],
+          groupbyColumns: [],
+          metrics: ['sales'],
+        },
+      },
+      chartCustomizationItems: [
+        {
+          id: customizationId,
+          type: 'CHART_CUSTOMIZATION',
+          filterType: 'chart_customization_dynamic_groupby',
+          name: '分析维度',
+          chartsInScope: [823],
+          targets: [{ datasetId: 184 }],
+          controlValues: { dimensionTarget: 'auto' },
+        } as any,
+      ],
+      personalSort: {
+        mode: 'name' as const,
+        field: 'grade',
+        direction: 'asc' as const,
+      },
+    };
+
+    const withOverride = getFormDataWithExtraFilters({
+      ...pivotArgs,
+      dataMask: {
+        [customizationId]: {
+          id: customizationId,
+          filterState: { value: 'operator_engineer_name' },
+          extraFormData: {},
+          ownState: {},
+        },
+      },
+    });
+    expect(withOverride.groupbyRows).toEqual(['operator_engineer_name']);
+    expect(withOverride.personal_sort).toBeNull();
+
+    const restored = getFormDataWithExtraFilters({
+      ...pivotArgs,
+      dataMask: {
+        [customizationId]: {
+          id: customizationId,
+          filterState: { value: undefined },
+          extraFormData: {},
+          ownState: {},
+        },
+      },
+    });
+    expect(restored.groupbyRows).toEqual([
+      'lt',
+      'operator_engineer_name',
+      'kk_sku',
+      'grade',
+    ]);
+    expect(restored.personal_sort).toEqual({
+      mode: 'name',
+      field: 'grade',
+      direction: 'asc',
+    });
+  });
+
   test('should include filters from the passed filters', () => {
     const result = getFormDataWithExtraFilters(mockArgs);
     expect(result.extra_filters).toHaveLength(2);

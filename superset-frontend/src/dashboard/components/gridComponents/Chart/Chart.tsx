@@ -1566,7 +1566,10 @@ const Chart = (props: ChartProps) => {
         exportPivotExcel={exportPivotExcel as unknown as (arg0: string) => void}
         chartHolderRef={props.chartHolderRef}
         defaultRowLimit={Number(chart?.form_data?.row_limit ?? 10000)}
-        personalSort={personalSort}
+        personalSort={
+          ((formData as JsonObject).personal_sort as PersonalChartSort | null) ??
+          null
+        }
         pivotSortMetrics={pivotSortMetrics}
         sortData={
           (queriesResponse?.flatMap(

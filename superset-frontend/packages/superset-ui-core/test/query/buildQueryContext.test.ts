@@ -211,6 +211,7 @@ test('invalid sorting is not forwarded and original ordering remains untouched',
     () => [{ orderby: [['sales', true]] }],
   );
   expect(result.queries[0]).toEqual({ orderby: [['sales', true]] });
+  expect(result.form_data.personal_sort).toBeNull();
 });
 
 test('Mixed offers only shared categories and never ranks an ungrouped date axis', () => {

@@ -1033,3 +1033,50 @@ def test_postgres_date_bucket_cohort_handles_null_and_large_category_pairs():
     assert "FROM unnest(ARRAY['S0'" in sql
     assert "AS _cohort(c0, c1)" in sql
     assert "lt IS NULL" in sql
+
+
+def test_unavailable_sort_field_after_dynamic_groupby_falls_back_to_default():
+    form = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["operator_engineer_name"],
+        "groupbyColumns": [],
+        "metrics": ["sales"],
+        "row_limit": 100,
+        "personal_sort": {"mode": "name", "field": "grade", "direction": "asc"},
+    }
+    query = QueryObject(
+        columns=["operator_engineer_name"],
+        metrics=["sales"],
+        row_limit=100,
+        orderby=[("sales", False)],
+    )
+    baseline = query.to_dict()
+    processor = SimpleNamespace(
+        _query_context=SimpleNamespace(form_data=form, queries=[query]),
+        _personal_sort_sources=[copy(query)],
+    )
+    assert prepare_personal_sort(processor, query, False) is None
+    assert query.personal_sort is None
+    assert query.to_dict() == baseline
+
+
+def test_mismatched_pivot_column_context_falls_back_to_default():
+    form = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["operator_engineer_name"],
+        "groupbyColumns": [],
+        "metrics": ["sales"],
+        "row_limit": 100,
+        "personal_sort": spec(columnValues=["US"]),
+    }
+    query = QueryObject(
+        columns=["operator_engineer_name"],
+        metrics=["sales"],
+        row_limit=100,
+    )
+    processor = SimpleNamespace(
+        _query_context=SimpleNamespace(form_data=form, queries=[query]),
+        _personal_sort_sources=[copy(query)],
+    )
+    assert prepare_personal_sort(processor, query, False) is None
+    assert query.personal_sort is None

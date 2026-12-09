@@ -272,6 +272,16 @@ def prepare_personal_sort(
     try:
         sort = validate_chart_sort(payload, form)
     except ValueError as ex:
+        # Dynamic groupby or layout overrides can temporarily remove a saved
+        # sort field from the active form_data; fall back to default ordering
+        # instead of failing the chart query while keeping strict validation
+        # for malformed/untrusted keys.
+        if str(ex) in (
+            "Sort field is not available in this chart",
+            "Column context must match this pivot table's column dimensions",
+        ):
+            query.personal_sort = None
+            return None
         raise QueryObjectValidationError(str(ex)) from ex
     options = get_sort_options(form)
     option = next(

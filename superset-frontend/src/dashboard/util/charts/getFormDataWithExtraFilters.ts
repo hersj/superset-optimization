@@ -25,9 +25,12 @@ import {
   getColumnLabel,
   getCustomPeriodComparison,
   JsonObject,
+  normalizePersonalSort,
   PartialFilters,
+  PersonalChartSort,
   ChartCustomization,
   QueryFormColumn,
+  QueryFormData,
   VizType,
 } from '@superset-ui/core';
 import {
@@ -83,6 +86,7 @@ const cachedFormdataByChart: Record<
     nativeFilters: PartialFilters;
     chartCustomizationItems?: ChartCustomization[];
     personalRowLimit?: number;
+    personalSortInput?: PersonalChartSort | null;
   }
 > = {};
 
@@ -689,7 +693,10 @@ export default function getFormDataWithExtraFilters({
       chart.form_data?.temporal_columns_lookup,
       { ignoreUndefined: true },
     ) &&
-    areObjectsEqual(cachedFormData?.personal_sort, personalSort ?? null) &&
+    areObjectsEqual(
+      cachedFormData?.personalSortInput,
+      personalSort ?? null,
+    ) &&
     cachedFormData?.personalRowLimit === rowLimit &&
     cachedFiltersByChart[sliceId] === filters &&
     areObjectsEqual(cachedFormData?.own_color_scheme, ownColorScheme) &&
@@ -846,7 +853,9 @@ export default function getFormDataWithExtraFilters({
     ...(layerFilterScope && { layer_filter_scope: layerFilterScope }),
   };
 
-  formData.personal_sort = personalSort ?? null;
+  formData.personal_sort =
+    normalizePersonalSort(personalSort, formData as unknown as QueryFormData) ??
+    null;
 
   if (Number.isInteger(rowLimit) && rowLimit! > 0) {
     formData.row_limit = rowLimit;
@@ -960,6 +969,7 @@ export default function getFormDataWithExtraFilters({
   cachedFormdataByChart[sliceId] = {
     ...formData,
     personalRowLimit: rowLimit,
+    personalSortInput: personalSort ?? null,
     dataMask,
     extraControls,
     nativeFilters,

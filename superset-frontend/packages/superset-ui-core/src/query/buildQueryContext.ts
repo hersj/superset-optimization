@@ -17,7 +17,10 @@
  * under the License.
  */
 
-import { applyPersonalSortToQuery } from './personalSort';
+import {
+  applyPersonalSortToQuery,
+  normalizePersonalSort,
+} from './personalSort';
 import buildQueryObject from './buildQueryObject';
 import DatasourceKey from './DatasourceKey';
 import { QueryFieldAliases, QueryFormData } from './types/QueryFormData';
@@ -61,12 +64,17 @@ export default function buildQueryContext(
     queries = queries.map(query => normalizeTimeColumn(formData, query));
   }
   queries = queries.map(query => applyPersonalSortToQuery(query, formData));
+  const queryFormData =
+    formData.personal_sort == null ||
+    normalizePersonalSort(formData.personal_sort, formData) !== undefined
+      ? formData
+      : { ...formData, personal_sort: null };
   // --- query mutator end ---
   return {
     datasource: new DatasourceKey(formData.datasource).toObject(),
     force: formData.force || false,
     queries,
-    form_data: formData,
+    form_data: queryFormData,
     result_format: formData.result_format || 'json',
     result_type: formData.result_type || 'full',
   };
